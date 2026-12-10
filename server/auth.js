@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { db, getSecret } from './db.js';
-import { isSuper, startTrial } from './billing.js';
+import { isSuper, isPrincipal, startTrial } from './billing.js';
 
 const SECRET = getSecret();
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -66,6 +66,8 @@ export function publicUser(u) {
     account_id: account.id,
     account_name: getSettings(account.id).business_name || account.name,
     is_super: !u.account_id && isSuper(account),
+    is_principal: !u.account_id && isPrincipal(account),
+    platform_label: u.account_id ? '' : isPrincipal(account) ? 'Administrador principal' : isSuper(account) ? 'Administrador' : '',
   };
 }
 

@@ -69,8 +69,8 @@ CHROME_PATH=/usr/bin/google-chrome
 MP_ACCESS_TOKEN=
 # Endereço público, para o Mercado Pago avisar quando o Pix for pago
 PUBLIC_URL=https://app.seudominio.com.br
-# Administrador da plataforma (se vazio, é a primeira conta criada)
-SUPER_ADMIN_EMAILS=
+# E-mail do administrador principal (se vazio, é a primeira conta criada)
+PRINCIPAL_ADMIN_EMAIL=seu-email@exemplo.com
 # Opcional: voz com IA (também pode ser colocada em Administração › Ajustes)
 # ELEVENLABS_API_KEY=
 ```
@@ -151,8 +151,9 @@ sudo ufw allow OpenSSH && sudo ufw allow 'Nginx Full' && sudo ufw enable
 
 ## 5. Primeiro acesso
 
-**A primeira conta criada vira a administradora da plataforma** (tudo liberado, menu Administração),
-a não ser que `SUPER_ADMIN_EMAILS` esteja preenchido. Crie a sua conta antes de liberar o acesso a clientes.
+**Administrador principal:** a conta com o e-mail de `PRINCIPAL_ADMIN_EMAIL` (peça esse e-mail ao dono do
+sistema). Ela tem acesso total, o menu Administração e é a única que exclui contas, usuários e administradores.
+Sem essa variável, a primeira conta criada vira a principal.
 
 Abra `https://app.seudominio.com.br`, crie a conta e vá em **Configurações › Conexões** para ler o
 QR Code do WhatsApp.

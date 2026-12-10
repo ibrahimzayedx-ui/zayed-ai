@@ -11,7 +11,7 @@ const head = (title, sub) => `<div class="page-head"><div><h1>${title}</h1><p>${
 
 function statusCard(b) {
   if (b.unlimited) {
-    return `<div class="card card-pad bill-status ok">${icon('sparkle')}<div><b>${b.super ? 'Administrador da plataforma' : 'Conta liberada'}</b>
+    return `<div class="card card-pad bill-status ok">${icon(b.super ? 'shield' : 'sparkle')}<div><b>${b.principal ? 'Administrador principal' : b.super ? 'Administrador da plataforma' : 'Conta liberada'}</b>
       <div class="muted small">Tudo liberado, sem limites e sem gastar tokens.</div></div></div>`;
   }
   if (!b.active) {

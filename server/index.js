@@ -19,6 +19,7 @@ const { teamRouter } = await import('./teamApi.js');
 const { configRouter } = await import('./configApi.js');
 const { voiceRouter } = await import('./voice.js');
 const { billingRouter, billingPublic } = await import('./billing.js');
+const { adminRouter } = await import('./adminApi.js');
 
 const app = express();
 app.disable('x-powered-by');
@@ -42,6 +43,7 @@ app.use('/api', teamRouter);
 app.use('/api', configRouter);
 app.use('/api', voiceRouter);
 app.use('/api', billingRouter);
+app.use('/api', adminRouter);
 app.use('/api', salesRouter);
 app.use('/api', api);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));

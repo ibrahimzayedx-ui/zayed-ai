@@ -87,6 +87,7 @@ addColumn('users', 'plan_tokens INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'extra_tokens INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'unlimited INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'on_trial INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'platform_admin INTEGER NOT NULL DEFAULT 0'); // administrador da plataforma (acesso total)
 
 // Planos e pacotes de exemplo (o administrador muda tudo pelo painel).
 if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
@@ -122,11 +123,18 @@ if (newPlanCols) {
 }
 
 // ---------- quem é quem ----------
-const SUPER_EMAILS = String(process.env.SUPER_ADMIN_EMAILS || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+// Administrador principal: o e-mail de PRINCIPAL_ADMIN_EMAIL no .env (ou, sem ele, a primeira conta criada).
+// Só ele promove/remove administradores e exclui contas e usuários.
+// Administradores da plataforma (platform_admin = 1): acesso total, sem limites e com a tela Administração.
+const PRINCIPAL_EMAIL = String(process.env.PRINCIPAL_ADMIN_EMAIL || process.env.SUPER_ADMIN_EMAILS || '').toLowerCase().split(/[,\s]+/).filter(Boolean)[0] || '';
+export function isPrincipal(account) {
+  if (!account || account.account_id) return false;
+  if (PRINCIPAL_EMAIL) return String(account.email).toLowerCase() === PRINCIPAL_EMAIL;
+  return account.id === db.prepare('SELECT MIN(id) AS id FROM users WHERE account_id IS NULL').get().id;
+}
 export function isSuper(account) {
   if (!account || account.account_id) return false;
-  if (SUPER_EMAILS.length) return SUPER_EMAILS.includes(String(account.email).toLowerCase());
-  return account.id === db.prepare('SELECT MIN(id) AS id FROM users WHERE account_id IS NULL').get().id;
+  return isPrincipal(account) || !!account.platform_admin;
 }
 
 const accountRow = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -151,6 +159,7 @@ export function billingState(accountId) {
       : NO_PLAN_LIMITS;
   return {
     super: sup,
+    principal: isPrincipal(a),
     unlimited: free,
     active,
     trial: !!a.on_trial && active && !free,
@@ -451,11 +460,13 @@ const int = (v, min = 0, max = 1e9) => Math.min(max, Math.max(min, Math.round(Nu
 
 billingRouter.get('/admin/overview', superOnly, (req, res) => {
   const p = platform();
-  const accounts = db.prepare(`SELECT id, name, email, created_at, plan_id, plan_until, plan_tokens, extra_tokens, unlimited, on_trial
+  const accounts = db.prepare(`SELECT id, name, email, created_at, plan_id, plan_until, plan_tokens, extra_tokens, unlimited, on_trial, platform_admin
     FROM users WHERE account_id IS NULL ORDER BY id DESC LIMIT 500`).all();
+  const members = db.prepare('SELECT id, account_id, name, email, role, active FROM users WHERE account_id IS NOT NULL ORDER BY id').all();
   const plans = db.prepare('SELECT * FROM plans ORDER BY position, price_cents').all();
   const name = Object.fromEntries(plans.map((x) => [x.id, x.name]));
   res.json({
+    me_principal: isPrincipal(req.user),
     settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY },
     payment: { mercadopago: !!MP_TOKEN(), fake: FAKE_PAY(), public_url: process.env.PUBLIC_URL || '' },
     plans: plans.map(planOut),
@@ -463,7 +474,8 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
     accounts: accounts.map((a) => {
       const st = billingState(a.id);
       return { id: a.id, name: a.name, email: a.email, created_at: a.created_at, plan: name[a.plan_id] || null, plan_until: a.plan_until,
-        active: st.active, trial: st.trial, super: st.super, unlimited: !!a.unlimited, tokens: a.plan_tokens + a.extra_tokens };
+        active: st.active, trial: st.trial, super: st.super, principal: st.principal, platform_admin: !!a.platform_admin, unlimited: !!a.unlimited,
+        tokens: a.plan_tokens + a.extra_tokens, members: members.filter((m) => m.account_id === a.id) };
     }),
     payments: db.prepare(`SELECT p.*, u.name AS user_name, u.email AS user_email FROM payments p JOIN users u ON u.id = p.user_id
       ORDER BY p.id DESC LIMIT 100`).all().map((x) => ({ ...paymentOut(x), user_name: x.user_name, user_email: x.user_email })),

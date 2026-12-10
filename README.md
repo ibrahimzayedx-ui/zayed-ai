@@ -71,7 +71,8 @@ num editor visual e acompanhe as conversas ao vivo.
   Texto repetido reaproveita o áudio sem gastar de novo.
 - **Assinatura**, **Créditos** e **checkout com Pix** (Mercado Pago, `MP_ACCESS_TOKEN`). O sistema confere
   o pagamento sozinho enquanto o cliente está na tela; com `PUBLIC_URL` (https) o Mercado Pago também avisa.
-- **Administração** (só a primeira conta ou `SUPER_ADMIN_EMAILS`): clientes, planos, pacotes, pagamentos,
+- **Administração**: o administrador principal (`PRINCIPAL_ADMIN_EMAIL`) e os administradores que ele nomear
+  têm acesso total; só o principal exclui contas, usuários e administradores. Também: clientes, planos, pacotes, pagamentos,
   dar plano/dias/tokens, liberar uma conta, confirmar pagamento recebido por fora e a chave única da ElevenLabs.
 - Modo de teste (`WA_FAKE=1` sem `MP_ACCESS_TOKEN`): Pix e ElevenLabs simulados.
 

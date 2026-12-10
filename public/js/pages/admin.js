@@ -37,14 +37,20 @@ export default {
       $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes }[tab]();
     }
 
-    const contas = () => `<div class="card"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Válido até</th><th>Tokens</th><th>Criado em</th><th></th></tr></thead><tbody>
+    const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
+    const ROLE = { admin: 'Administrador da conta', agent: 'Atendente' };
+    const contas = () => `${d.me_principal ? '' : `<div class="notice">${icon('shield')}<span>Você é administrador: tem acesso total. Só o administrador principal pode excluir contas, usuários e administradores.</span></div>`}
+      <div class="card"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Válido até</th><th>Tokens</th><th>Criado em</th><th></th></tr></thead><tbody>
       ${d.accounts.map((a) => `<tr>
-        <td><b>${esc(a.name)}</b><div class="muted small">${esc(a.email)}</div></td>
-        <td>${a.super ? '<span class="badge ok">Administrador</span>' : a.unlimited ? '<span class="badge ok">Liberado</span>' : a.active ? `${esc(a.plan || '')} ${a.trial ? '<span class="badge warn">teste</span>' : '<span class="badge ok">ativo</span>'}` : `<span class="badge danger">${a.plan ? 'vencido' : 'sem plano'}</span>`}</td>
+        <td><b>${esc(a.name)}</b> ${roleBadge(a)}<div class="muted small">${esc(a.email)}</div></td>
+        <td>${a.super ? 'Acesso total' : a.unlimited ? '<span class="badge ok">Liberado</span>' : a.active ? `${esc(a.plan || '')} ${a.trial ? '<span class="badge warn">teste</span>' : '<span class="badge ok">ativo</span>'}` : `<span class="badge danger">${a.plan ? 'vencido' : 'sem plano'}</span>`}</td>
         <td>${a.super || a.unlimited ? '—' : date(a.plan_until)}</td>
         <td>${a.super || a.unlimited ? '∞' : num(a.tokens)}</td>
         <td>${date(a.created_at)}</td>
-        <td>${a.super ? '' : `<button class="btn btn-sm" data-acc="${a.id}">Gerenciar</button>`}</td></tr>`).join('')}
+        <td class="nowrap">${a.principal ? '' : `<button class="btn btn-sm" data-acc="${a.id}">Gerenciar</button>`}
+          ${d.me_principal && !a.principal ? `<button class="btn btn-sm btn-ghost btn-icon btn-danger" data-delacc="${a.id}" title="Excluir conta">${icon('trash')}</button>` : ''}</td></tr>
+        ${a.members.map((m) => `<tr class="sub-row"><td colspan="5"><span class="muted">↳</span> ${esc(m.name)} <span class="muted small">${esc(m.email)} · ${ROLE[m.role] || esc(m.role)}${m.active ? '' : ' · desativado'}</span></td>
+          <td>${d.me_principal ? `<button class="btn btn-sm btn-ghost btn-icon btn-danger" data-delmem="${m.id}" title="Excluir usuário">${icon('trash')}</button>` : ''}</td></tr>`).join('')}`).join('')}
       </tbody></table></div>`;
 
     const planos = () => `<div class="row-actions"><button class="btn btn-primary" data-newplan>${icon('plus')} Novo plano</button></div>
@@ -156,9 +162,11 @@ export default {
                 <div class="field"><label>Somar tokens</label><input class="input" type="number" name="tokens" placeholder="ex.: 5000 (ou -5000 para tirar)" /></div>
               </div>
               <label class="check-row"><input type="checkbox" name="unlimited" ${a.unlimited ? 'checked' : ''} /> <span>Liberar tudo (sem limites e sem gastar tokens)</span></label>
+              ${d.me_principal ? `<label class="check-row"><input type="checkbox" name="padmin" ${a.platform_admin ? 'checked' : ''} /> <span><b>Administrador da plataforma</b>: acesso total, inclusive a esta tela de Administração</span></label>` : ''}
               <label class="check-row"><input type="checkbox" name="end_plan" /> <span>Encerrar o plano agora</span></label>`,
             confirm: 'Aplicar',
             onConfirm: async (f) => {
+              if (f.padmin && f.padmin.checked !== a.platform_admin) await api(`/admin/accounts/${a.id}/role`, { method: 'POST', body: { admin: f.padmin.checked } });
               await api(`/admin/accounts/${a.id}`, { method: 'POST', body: {
                 plan_id: f.plan_id.value ? Number(f.plan_id.value) : undefined, days: f.days.value || undefined,
                 tokens: Number(f.tokens.value) || undefined, unlimited: f.unlimited.checked, end_plan: f.end_plan.checked,
@@ -167,6 +175,29 @@ export default {
               await load();
             },
           });
+        }
+        const da = e.target.closest('[data-delacc]');
+        if (da) {
+          const a = d.accounts.find((x) => x.id === Number(da.dataset.delacc));
+          return modal({
+            title: `Excluir a conta de ${a.name}?`, danger: true, confirm: 'Excluir para sempre',
+            body: `<p>Apaga a conta, a equipe dela (${a.members.length} ${a.members.length === 1 ? 'pessoa' : 'pessoas'}), os números de WhatsApp, conversas, contatos, automações e arquivos. <b>Não dá para desfazer.</b></p>
+              <div class="field"><label>Digite EXCLUIR para confirmar</label><input class="input" name="confirm" autocomplete="off" /></div>`,
+            onConfirm: async (f) => {
+              await api(`/admin/accounts/${a.id}`, { method: 'DELETE', body: { confirm: f.confirm.value.trim() } });
+              toast('Conta excluída.');
+              await load();
+            },
+          });
+        }
+        const dm = e.target.closest('[data-delmem]');
+        if (dm) {
+          const m = d.accounts.flatMap((x) => x.members).find((x) => x.id === Number(dm.dataset.delmem));
+          return modal({ title: `Excluir ${m.name}?`, text: `${m.email} perde o acesso na hora. As conversas que estavam com essa pessoa voltam para a fila.`, danger: true, confirm: 'Excluir', onConfirm: async () => {
+            await api(`/admin/members/${m.id}`, { method: 'DELETE' });
+            toast('Usuário excluído.');
+            await load();
+          } });
         }
         const st = e.target.closest('[data-settle]');
         if (st) {

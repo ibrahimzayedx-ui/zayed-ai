@@ -162,7 +162,8 @@ function refreshBadges() {
 function paintUser() {
   const user = auth.user || {};
   document.getElementById('userName').textContent = user.name || '';
-  document.getElementById('userEmail').textContent = user.role && user.role !== 'owner' ? `${user.role_label} · ${user.email}` : user.email || '';
+  document.getElementById('userEmail').textContent = user.platform_label ? user.platform_label : user.role && user.role !== 'owner' ? `${user.role_label} · ${user.email}` : user.email || '';
+  document.querySelector('.user-card')?.classList.toggle('is-admin', !!user.platform_label);
   document.getElementById('userAvatar').textContent = initials(user.name);
   document.getElementById('companyName').textContent = user.account_name || user.name || '';
 }
@@ -239,7 +240,7 @@ function boot() {
   // Atualiza os dados do acesso (papel pode ter mudado); se mudou, redesenha o menu.
   api('/auth/me')
     .then(({ user, token }) => {
-      const changed = user.role !== auth.user?.role || !!user.is_super !== !!auth.user?.is_super;
+      const changed = user.role !== auth.user?.role || !!user.is_super !== !!auth.user?.is_super || user.platform_label !== auth.user?.platform_label;
       auth.save({ token: token || auth.token, user });
       paintUser();
       if (changed) render();
