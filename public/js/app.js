@@ -1,19 +1,19 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js';
-import { icon, initials, esc } from './ui.js';
-import overview from './pages/overview.js';
-import chats from './pages/chats.js';
-import contacts from './pages/contacts.js';
-import flows from './pages/flows.js';
-import editor from './pages/editor.js';
-import metrics from './pages/metrics.js';
-import orders from './pages/orders.js';
-import config from './pages/config.js';
-import referral from './pages/referral.js';
-import news from './pages/news.js';
-import help from './pages/help.js';
-import admin from './pages/admin.js';
-import { checkout, lockedPage } from './pages/billing.js';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612102001';
+import { icon, initials, esc } from './ui.js?v=202612102001';
+import overview from './pages/overview.js?v=202612102001';
+import chats from './pages/chats.js?v=202612102001';
+import contacts from './pages/contacts.js?v=202612102001';
+import flows from './pages/flows.js?v=202612102001';
+import editor from './pages/editor.js?v=202612102001';
+import metrics from './pages/metrics.js?v=202612102001';
+import orders from './pages/orders.js?v=202612102001';
+import config from './pages/config.js?v=202612102001';
+import referral from './pages/referral.js?v=202612102001';
+import news from './pages/news.js?v=202612102001';
+import help from './pages/help.js?v=202612102001';
+import admin from './pages/admin.js?v=202612102001';
+import { checkout, lockedPage } from './pages/billing.js?v=202612102001';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [

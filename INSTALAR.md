@@ -194,3 +194,7 @@ O sistema funciona sem nenhuma alteração nos arquivos de três jeitos:
 
 Não altere os arquivos do sistema no servidor: as atualizações do GitHub substituem tudo. Se já houver
 alterações locais, descarte-as antes de atualizar (`sudo git checkout -- . && sudo git pull`).
+
+**Cloudflare / cache:** os endereços dos arquivos da tela levam a versão (`?v=...`), então cada atualização
+usa arquivos novos mesmo com cache. Se o site ainda mostrar a versão antiga, limpe o cache do Cloudflare
+(Caching › Purge Everything). Não deixe o Cloudflare guardar os `.html` (eles precisam vir sempre do servidor).

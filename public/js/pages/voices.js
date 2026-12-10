@@ -1,6 +1,6 @@
 // Agentes de voz: ligar a ElevenLabs, clonar vozes e ouvir uma amostra.
-import { api, auth, apiUrl } from '../api.js';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js';
+import { api, auth, apiUrl } from '../api.js?v=202612102001';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102001';
 
 const MAX_FILES = 10;
 const MAX_ONE = 11 * 1024 * 1024;

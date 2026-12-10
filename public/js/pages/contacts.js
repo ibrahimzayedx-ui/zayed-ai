@@ -1,6 +1,6 @@
-import { api, auth, query } from '../api.js';
-import { dispatchFlow } from '../dispatch.js';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js';
+import { api, auth, query } from '../api.js?v=202612102001';
+import { dispatchFlow } from '../dispatch.js?v=202612102001';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js?v=202612102001';
 
 export default {
   mount(root, params, ctx) {

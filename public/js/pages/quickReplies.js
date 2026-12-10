@@ -1,6 +1,6 @@
 // Respostas prontas: textos (e arquivos) que você chama no chat digitando "/atalho".
-import { api, auth, apiUrl } from '../api.js';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js';
+import { api, auth, apiUrl } from '../api.js?v=202612102001';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102001';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 

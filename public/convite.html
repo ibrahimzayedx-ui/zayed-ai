@@ -22,7 +22,7 @@
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg" />
-  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/style.css?v=202612102001" />
 </head>
 <body>
   <main class="auth-page">
@@ -57,7 +57,7 @@
   </main>
 
   <script type="module">
-    import { api, auth } from './js/api.js';
+    import { api, auth } from './js/api.js?v=202612102001';
 
     const $ = (id) => document.getElementById(id);
     const token = location.hash.slice(1) || location.pathname.split('/').pop();
