@@ -25,7 +25,17 @@ sudo apt-get install -y ./google-chrome-stable_current_amd64.deb
 ## 2. Instalar o sistema
 
 O código está num repositório **privado** do GitHub: `https://github.com/ibrahimzayedx-ui/zayed-ai`.
-Para a VPS conseguir baixar, use uma *deploy key* (chave só de leitura deste repositório):
+**Enquanto o repositório estiver público**, basta:
+
+```bash
+sudo apt-get install -y git
+sudo git clone https://github.com/ibrahimzayedx-ui/zayed-ai.git /opt/zayed-ai
+cd /opt/zayed-ai
+sudo PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
+sudo cp .env.example .env
+```
+
+**Se o repositório voltar a ser privado**, a VPS precisa de uma *deploy key* (chave só de leitura deste repositório):
 
 ```bash
 sudo apt-get install -y git
