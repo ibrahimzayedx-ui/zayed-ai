@@ -19,6 +19,7 @@
 // As variáveis ficam guardadas no contato (contacts.fields) e valem para todos os fluxos.
 import { db } from './db.js';
 import { synthesize } from './voice.js';
+import { planActive } from './billing.js';
 import { sendToContact, sendMediaToContact, autoAssign } from './chat.js';
 import { addTags, removeTags, hasTag, getFields, setField, updateContact, parseTags } from './leads.js';
 import { execStart, execVisit, execNodeError, execSet, execStop, execFail } from './metrics.js';
@@ -450,6 +451,7 @@ async function onDue(run) {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(run.contact_id);
   const flow = db.prepare('SELECT * FROM flows WHERE id = ? AND archived = 0').get(run.flow_id);
   if (!contact || !flow || contact.bot_paused || (!flow.active && !run.is_test)) return endRun(run.contact_id);
+  if (!run.is_test && !planActive(run.user_id)) return endRun(run.contact_id); // plano vencido: robô parado
 
   const ctx = contextFor(run.user_id, contact, flow, !!run.is_test);
   ctx.execId = run.execution_id || null;
@@ -471,6 +473,8 @@ async function processMessage(userId, contact, text, { testFlowId, isNew } = {})
   if (contact.bot_paused) return;
   // Robô desligado no número desta conversa (Configurações > Conexões): só a equipe responde.
   if (!testFlowId && contact.connection_id && db.prepare('SELECT paused FROM connections WHERE id = ?').get(contact.connection_id)?.paused) return;
+  // Sem plano ativo o robô não responde (o simulador continua funcionando para testar).
+  if (!testFlowId && !planActive(userId)) return;
   const run = db.prepare('SELECT * FROM flow_runs WHERE contact_id = ?').get(contact.id);
 
   // No teste do editor, qualquer mensagem inicia o fluxo aberto (mesmo pausado).

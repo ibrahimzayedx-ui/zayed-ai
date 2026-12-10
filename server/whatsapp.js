@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { db, DATA_DIR } from './db.js';
 import { publish } from './events.js';
+import { limitsOf } from './billing.js';
 import { upsertWaContact, receive, saveIncomingMedia, applyAck, applyRemoteChange } from './chat.js';
 
 // WA_FAKE=1: modo de desenvolvimento sem WhatsApp de verdade. Os envios só são registrados e as
@@ -62,9 +63,17 @@ function connStatus(row) {
   return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, ...extra };
 }
 
+/** Números que a conta pode ter: o do plano, sem passar do limite do servidor. */
+export function maxConnections(userId) {
+  return Math.min(MAX_CONNECTIONS, limitsOf(userId).connections);
+}
+
 export function createConnection(userId, name) {
   const n = db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(userId).n;
-  if (n >= MAX_CONNECTIONS) throw Object.assign(new Error(`O limite é de ${MAX_CONNECTIONS} números por conta.`), { status: 400 });
+  const max = maxConnections(userId);
+  if (n >= max) {
+    throw Object.assign(new Error(max < MAX_CONNECTIONS ? `Seu plano permite ${max} ${max === 1 ? 'número' : 'números'}. Mude de plano em Configurações › Assinatura para conectar mais.` : `O limite é de ${max} números por conta.`), { status: 402 });
+  }
   const key = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const { lastInsertRowid } = db
     .prepare('INSERT INTO connections (user_id, name, session_key) VALUES (?, ?, ?)')

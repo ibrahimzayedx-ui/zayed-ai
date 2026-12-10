@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
+import { limitsOf } from './billing.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -47,6 +48,11 @@ teamRouter.post('/team/invites', adminOnly, wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 80);
   const pending = db.prepare('SELECT COUNT(*) AS n FROM invites WHERE account_id = ? AND used_at IS NULL').get(req.user.id).n;
   if (pending >= 20) throw fail(400, 'Muitos convites esperando. Cancele os que não vai usar.');
+  const members = 1 + db.prepare('SELECT COUNT(*) AS n FROM users WHERE account_id = ?').get(req.user.id).n;
+  const maxMembers = limitsOf(req.user.id).members;
+  if (members + pending >= maxMembers) {
+    throw fail(402, `Seu plano permite ${maxMembers} ${maxMembers === 1 ? 'pessoa' : 'pessoas'} na equipe (contando você e os convites pendentes). Mude de plano em Configurações › Assinatura.`);
+  }
   const token = crypto.randomBytes(20).toString('hex');
   const { lastInsertRowid } = db.prepare('INSERT INTO invites (account_id, token, role, name) VALUES (?, ?, ?, ?)').run(req.user.id, token, role, name);
   res.status(201).json(db.prepare('SELECT id, token, role, name, created_at FROM invites WHERE id = ?').get(lastInsertRowid));
@@ -144,7 +150,7 @@ teamRouter.patch('/settings', adminOnly, wrap(async (req, res) => {
 }));
 
 // ---------- números de WhatsApp ----------
-teamRouter.get('/connections', (req, res) => res.json({ max: wa.MAX_CONNECTIONS, ...wa.getStatus(req.user.id) }));
+teamRouter.get('/connections', (req, res) => res.json({ max: wa.maxConnections(req.user.id), ...wa.getStatus(req.user.id) }));
 
 teamRouter.post('/connections', adminOnly, wrap(async (req, res) => {
   const id = wa.createConnection(req.user.id, req.body?.name);

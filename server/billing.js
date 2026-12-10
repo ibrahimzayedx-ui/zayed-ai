@@ -1,0 +1,549 @@
+// Planos, tokens de voz e pagamentos (Pix pelo Mercado Pago).
+//
+// - Cada conta tem um plano com validade (plan_until). Sem plano ativo, o robô não responde e a voz fica travada.
+// - Tokens: 1 token = 1 caractere transformado em áudio. Clonar uma voz custa um valor fixo.
+//   plan_tokens vêm com o plano e são renovados a cada pagamento; extra_tokens (pacotes) não expiram,
+//   mas só podem ser usados com um plano ativo. Gasta primeiro os do plano.
+// - O administrador da plataforma (a primeira conta criada, ou SUPER_ADMIN_EMAILS) tem tudo liberado
+//   e cria os planos e pacotes. Ele também pode liberar uma conta (unlimited) ou dar dias e tokens.
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { db } from './db.js';
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const wrap = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (!err.status) console.error('[cobrança]', err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Erro interno. Tente novamente.' });
+  }
+};
+
+// ---------- banco ----------
+function addColumn(table, def) {
+  const name = def.split(' ')[0];
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (cols.includes(name)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${def}`);
+  return true;
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS platform (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS plans (
+    id              INTEGER PRIMARY KEY,
+    name            TEXT NOT NULL,
+    description     TEXT NOT NULL DEFAULT '',
+    price_cents     INTEGER NOT NULL,
+    days            INTEGER NOT NULL DEFAULT 30,
+    max_connections INTEGER NOT NULL DEFAULT 1,
+    max_members     INTEGER NOT NULL DEFAULT 1,
+    voice           INTEGER NOT NULL DEFAULT 0,
+    max_voices      INTEGER NOT NULL DEFAULT 0,
+    monthly_tokens  INTEGER NOT NULL DEFAULT 0,
+    featured        INTEGER NOT NULL DEFAULT 0,
+    active          INTEGER NOT NULL DEFAULT 1,
+    position        INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS token_packs (
+    id          INTEGER PRIMARY KEY,
+    tokens      INTEGER NOT NULL,
+    price_cents INTEGER NOT NULL,
+    featured    INTEGER NOT NULL DEFAULT 0,
+    active      INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS token_ledger (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    delta      INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS token_ledger_user ON token_ledger(user_id, id);
+  CREATE TABLE IF NOT EXISTS payments (
+    id           INTEGER PRIMARY KEY,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,
+    item_id      INTEGER NOT NULL,
+    description  TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'pending',
+    provider     TEXT NOT NULL,
+    provider_id  TEXT,
+    pix_code     TEXT,
+    pix_qr       TEXT,
+    payer        TEXT NOT NULL DEFAULT '{}',
+    expires_at   TEXT,
+    paid_at      TEXT,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS payments_user ON payments(user_id, id);
+`);
+addColumn('users', 'plan_id INTEGER');
+const newPlanCols = addColumn('users', 'plan_until TEXT');
+addColumn('users', 'plan_tokens INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'extra_tokens INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'unlimited INTEGER NOT NULL DEFAULT 0');
+addColumn('users', 'on_trial INTEGER NOT NULL DEFAULT 0');
+
+// Planos e pacotes de exemplo (o administrador muda tudo pelo painel).
+if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
+  const ins = db.prepare(`INSERT INTO plans (name, description, price_cents, max_connections, max_members, voice, max_voices, monthly_tokens, featured, position)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  ins.run('Essencial', 'Para começar a automatizar um número.', 9700, 1, 2, 0, 0, 0, 0, 1);
+  ins.run('Profissional', 'Mais números, equipe maior e áudios com voz clonada.', 19700, 3, 5, 1, 2, 10000, 1, 2);
+  ins.run('Escala', 'Para operações com vários números e muitos atendentes.', 39700, 5, 15, 1, 5, 30000, 0, 3);
+}
+if (!db.prepare('SELECT 1 FROM token_packs LIMIT 1').get()) {
+  const ins = db.prepare('INSERT INTO token_packs (tokens, price_cents, featured) VALUES (?, ?, ?)');
+  [[10000, 1990, 0], [25000, 4490, 0], [50000, 8490, 0], [100000, 15990, 1], [150000, 22990, 0], [200000, 28990, 0]].forEach((p) => ins.run(...p));
+}
+
+// ---------- configurações da plataforma ----------
+const PLATFORM_DEFAULTS = { trial_days: 7, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '' };
+export function platform() {
+  const out = { ...PLATFORM_DEFAULTS };
+  for (const r of db.prepare('SELECT key, value FROM platform').all()) {
+    if (r.key in out) out[r.key] = typeof PLATFORM_DEFAULTS[r.key] === 'number' ? Number(r.value) : r.value;
+  }
+  return out;
+}
+function setPlatform(key, value) {
+  db.prepare('INSERT OR REPLACE INTO platform (key, value) VALUES (?, ?)').run(key, String(value));
+}
+
+// Contas que já existiam antes dos planos ganham o período de teste a partir de hoje.
+if (newPlanCols) {
+  const p = platform();
+  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime('now', ?), plan_tokens = ?, on_trial = 1
+    WHERE account_id IS NULL AND plan_id IS NULL`).run(p.trial_plan_id, `+${p.trial_days} days`, p.trial_tokens);
+}
+
+// ---------- quem é quem ----------
+const SUPER_EMAILS = String(process.env.SUPER_ADMIN_EMAILS || '').toLowerCase().split(/[,\s]+/).filter(Boolean);
+export function isSuper(account) {
+  if (!account || account.account_id) return false;
+  if (SUPER_EMAILS.length) return SUPER_EMAILS.includes(String(account.email).toLowerCase());
+  return account.id === db.prepare('SELECT MIN(id) AS id FROM users WHERE account_id IS NULL').get().id;
+}
+
+const accountRow = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+const NO_PLAN_LIMITS = { connections: 1, members: 1, voice: false, voices: 0 };
+const BIG = 9999;
+
+const parseUtc = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z') : null);
+
+/** Situação do plano e dos tokens de uma conta. */
+export function billingState(accountId) {
+  const a = accountRow(accountId);
+  if (!a) return null;
+  const sup = isSuper(a);
+  const free = sup || !!a.unlimited;
+  const plan = a.plan_id ? db.prepare('SELECT * FROM plans WHERE id = ?').get(a.plan_id) : null;
+  const until = parseUtc(a.plan_until);
+  const active = free || (!!plan && !!until && until > new Date());
+  const limits = free
+    ? { connections: BIG, members: BIG, voice: true, voices: BIG }
+    : active
+      ? { connections: plan.max_connections, members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices }
+      : NO_PLAN_LIMITS;
+  return {
+    super: sup,
+    unlimited: free,
+    active,
+    trial: !!a.on_trial && active && !free,
+    plan: plan ? planOut(plan) : null,
+    plan_until: a.plan_until,
+    days_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 86400000)) : null,
+    tokens: { plan: a.plan_tokens, extra: a.extra_tokens, total: a.plan_tokens + a.extra_tokens },
+    limits,
+    clone_cost: platform().clone_cost,
+  };
+}
+
+/** Robô e voz só funcionam com plano ativo. */
+export function planActive(accountId) {
+  return !!billingState(accountId)?.active;
+}
+
+export function limitsOf(accountId) {
+  return billingState(accountId)?.limits || NO_PLAN_LIMITS;
+}
+
+function ledger(userId, delta, kind, note = '') {
+  db.prepare('INSERT INTO token_ledger (user_id, delta, kind, note) VALUES (?, ?, ?, ?)').run(userId, delta, kind, String(note).slice(0, 200));
+}
+
+/** Confere se dá para gastar (sem gastar). */
+export function canSpend(accountId, n, what = 'isso') {
+  const st = billingState(accountId);
+  if (st.unlimited) return st;
+  if (!st.active) throw fail(402, `Seu plano não está ativo. Assine um plano para usar ${what}.`);
+  if (!st.limits.voice) throw fail(402, `Seu plano não inclui voz com IA. Mude para um plano com voz para usar ${what}.`);
+  if (st.tokens.total < n) throw fail(402, `Tokens insuficientes: precisa de ${n.toLocaleString('pt-BR')} e você tem ${st.tokens.total.toLocaleString('pt-BR')}. Compre mais em Configurações › Créditos.`);
+  return st;
+}
+
+/** Desconta tokens (primeiro os do plano, depois os extras). O dono da plataforma não gasta. */
+export function spendTokens(accountId, n, kind, note) {
+  n = Math.max(0, Math.ceil(n));
+  const st = canSpend(accountId, n, note || 'a voz');
+  if (st.unlimited || !n) return;
+  const fromPlan = Math.min(st.tokens.plan, n);
+  db.prepare('UPDATE users SET plan_tokens = plan_tokens - ?, extra_tokens = extra_tokens - ? WHERE id = ?').run(fromPlan, n - fromPlan, accountId);
+  ledger(accountId, -n, kind, note);
+}
+
+/** Devolve tokens (ex.: a ElevenLabs falhou depois de descontar). */
+export function refundTokens(accountId, n, note) {
+  const st = billingState(accountId);
+  if (st.unlimited || !n) return;
+  db.prepare('UPDATE users SET extra_tokens = extra_tokens + ? WHERE id = ?').run(n, accountId);
+  ledger(accountId, n, 'refund', note);
+}
+
+/** Cadastro novo: período de teste. */
+export function startTrial(accountId) {
+  const p = platform();
+  if (!p.trial_days || !db.prepare('SELECT 1 FROM plans WHERE id = ?').get(p.trial_plan_id)) return;
+  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime('now', ?), plan_tokens = ?, on_trial = 1 WHERE id = ?`)
+    .run(p.trial_plan_id, `+${p.trial_days} days`, p.trial_tokens, accountId);
+  if (p.trial_tokens) ledger(accountId, p.trial_tokens, 'trial', `Teste grátis de ${p.trial_days} dias`);
+}
+
+/** Plano pago (ou dado pelo administrador): soma os dias à validade atual e renova os tokens do plano. */
+function grantPlan(accountId, plan, days, note) {
+  const a = accountRow(accountId);
+  const until = parseUtc(a.plan_until);
+  const keep = a.plan_id === plan.id && !a.on_trial && until && until > new Date(); // renovação do mesmo plano: soma
+  const base = keep ? a.plan_until : null;
+  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(COALESCE(?, 'now'), ?), plan_tokens = ?, on_trial = 0 WHERE id = ?`)
+    .run(plan.id, base, `+${days} days`, plan.monthly_tokens, accountId);
+  if (plan.monthly_tokens) ledger(accountId, plan.monthly_tokens, 'plan', `${note} (tokens do plano renovados)`);
+}
+
+function grantTokens(accountId, tokens, kind, note) {
+  db.prepare('UPDATE users SET extra_tokens = extra_tokens + ? WHERE id = ?').run(tokens, accountId);
+  ledger(accountId, tokens, kind, note);
+}
+
+// ---------- saída ----------
+const reais = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+function planOut(p) {
+  return {
+    id: p.id, name: p.name, description: p.description, price_cents: p.price_cents, price: reais(p.price_cents), days: p.days,
+    max_connections: p.max_connections, max_members: p.max_members, voice: !!p.voice, max_voices: p.max_voices,
+    monthly_tokens: p.monthly_tokens, featured: !!p.featured, active: !!p.active, position: p.position,
+  };
+}
+const packOut = (p) => ({ id: p.id, tokens: p.tokens, price_cents: p.price_cents, price: reais(p.price_cents), featured: !!p.featured, active: !!p.active });
+function paymentOut(p) {
+  return {
+    id: p.id, kind: p.kind, item_id: p.item_id, description: p.description, amount_cents: p.amount_cents, amount: reais(p.amount_cents),
+    status: p.status, provider: p.provider, pix_code: p.status === 'pending' ? p.pix_code : null, pix_qr: p.status === 'pending' ? p.pix_qr : null,
+    expires_at: p.expires_at, paid_at: p.paid_at, created_at: p.created_at,
+  };
+}
+
+// ---------- validação dos dados de quem paga ----------
+export function validDoc(raw) {
+  const d = String(raw || '').replace(/\D/g, '');
+  if (/^(\d)\1+$/.test(d)) return null;
+  const calc = (base, weights) => {
+    const s = base.split('').reduce((a, n, i) => a + Number(n) * weights[i], 0) % 11;
+    return s < 2 ? 0 : 11 - s;
+  };
+  if (d.length === 11) {
+    const w1 = [10, 9, 8, 7, 6, 5, 4, 3, 2];
+    const w2 = [11, 10, 9, 8, 7, 6, 5, 4, 3, 2];
+    return calc(d.slice(0, 9), w1) === +d[9] && calc(d.slice(0, 10), w2) === +d[10] ? { type: 'CPF', number: d } : null;
+  }
+  if (d.length === 14) {
+    const w1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    return calc(d.slice(0, 12), w1) === +d[12] && calc(d.slice(0, 13), w2) === +d[13] ? { type: 'CNPJ', number: d } : null;
+  }
+  return null;
+}
+
+// ---------- Mercado Pago (Pix) ----------
+const MP = 'https://api.mercadopago.com';
+const MP_TOKEN = () => process.env.MP_ACCESS_TOKEN || '';
+const FAKE_PAY = () => process.env.BILLING_FAKE === '1' || (!MP_TOKEN() && process.env.WA_FAKE === '1');
+export const payReady = () => !!MP_TOKEN() || FAKE_PAY();
+const PIX_MINUTES = 30;
+
+async function mp(path, init = {}) {
+  let r;
+  try {
+    r = await fetch(MP + path, {
+      ...init,
+      headers: { Authorization: `Bearer ${MP_TOKEN()}`, 'Content-Type': 'application/json', ...(init.headers || {}) },
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch {
+    throw fail(502, 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.');
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    console.warn('[cobrança] Mercado Pago recusou:', r.status, j.message || '', JSON.stringify(j.cause || ''));
+    throw fail(502, `O Mercado Pago recusou o pagamento: ${j.message || `erro ${r.status}`}`);
+  }
+  return j;
+}
+
+async function createPix(pay, payer) {
+  const expires = new Date(Date.now() + PIX_MINUTES * 60000);
+  if (FAKE_PAY()) {
+    return { provider: 'fake', provider_id: `fake-${pay.id}`, pix_code: `00020126FAKE-PIX-ZAYED-${pay.id}-${crypto.randomBytes(4).toString('hex')}`, pix_qr: null, expires };
+  }
+  const [first, ...rest] = payer.name.split(/\s+/);
+  const base = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+  const j = await mp('/v1/payments', {
+    method: 'POST',
+    headers: { 'X-Idempotency-Key': `zayed-${pay.id}` },
+    body: JSON.stringify({
+      transaction_amount: pay.amount_cents / 100,
+      description: pay.description,
+      payment_method_id: 'pix',
+      external_reference: `zayed-${pay.id}`,
+      date_of_expiration: expires.toISOString().replace('Z', '+00:00'),
+      ...(base.startsWith('https://') ? { notification_url: `${base}/api/public/billing/mercadopago` } : {}),
+      payer: { email: payer.email, first_name: first, last_name: rest.join(' ') || first, identification: payer.doc },
+    }),
+  });
+  const t = j.point_of_interaction?.transaction_data || {};
+  if (!t.qr_code) throw fail(502, 'O Mercado Pago não devolveu o código Pix. Confira se a conta aceita Pix.');
+  return { provider: 'mercadopago', provider_id: String(j.id), pix_code: t.qr_code, pix_qr: t.qr_code_base64 ? `data:image/png;base64,${t.qr_code_base64}` : null, expires };
+}
+
+const sqlTime = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+
+/** Marca como pago e libera o que foi comprado (uma vez só). */
+export function settlePayment(paymentId, how = 'pix') {
+  const done = db.prepare("UPDATE payments SET status = 'paid', paid_at = datetime('now') WHERE id = ? AND status IN ('pending', 'expired')").run(paymentId);
+  if (!done.changes) return false;
+  const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
+  if (p.kind === 'plan') {
+    const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(p.item_id);
+    if (plan) grantPlan(p.user_id, plan, plan.days, `Plano ${plan.name} pago (${how})`);
+  } else {
+    const pack = db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
+    const tokens = pack?.tokens || Number(JSON.parse(p.payer || '{}').tokens) || 0;
+    if (tokens) grantTokens(p.user_id, tokens, 'pack', `Pacote de ${tokens.toLocaleString('pt-BR')} tokens (${how})`);
+  }
+  return true;
+}
+
+/** Consulta o Mercado Pago para pagamentos ainda pendentes (funciona mesmo sem o aviso automático). */
+async function refresh(p) {
+  if (p.status !== 'pending') return p;
+  if (p.provider === 'mercadopago' && MP_TOKEN()) {
+    try {
+      const j = await mp(`/v1/payments/${encodeURIComponent(p.provider_id)}`);
+      if (j.status === 'approved') settlePayment(p.id);
+      else if (['cancelled', 'rejected', 'refunded', 'charged_back'].includes(j.status)) db.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").run(p.id);
+    } catch {}
+  }
+  if (parseUtc(p.expires_at) < new Date(Date.now() - 5 * 60000)) {
+    db.prepare("UPDATE payments SET status = 'expired' WHERE id = ? AND status = 'pending'").run(p.id);
+  }
+  return db.prepare('SELECT * FROM payments WHERE id = ?').get(p.id);
+}
+
+// ---------- rotas sem login: aviso do Mercado Pago ----------
+export const billingPublic = Router();
+billingPublic.post('/mercadopago', wrap(async (req, res) => {
+  // Não confiamos no corpo do aviso: só usamos o id para consultar o pagamento direto no Mercado Pago.
+  const id = String(req.body?.data?.id || req.query['data.id'] || req.query.id || '').replace(/\D/g, '');
+  res.status(200).json({ ok: true });
+  if (!id || !MP_TOKEN()) return;
+  const p = db.prepare("SELECT * FROM payments WHERE provider = 'mercadopago' AND provider_id = ?").get(id);
+  if (p) await refresh(p);
+}));
+
+// ---------- rotas da conta ----------
+export const billingRouter = Router();
+const ownerOnly = (req, res, next) => (req.role === 'agent' ? res.status(403).json({ error: 'Só administradores podem fazer isso.' }) : next());
+
+billingRouter.get('/billing', (req, res) => {
+  const st = billingState(req.user.id);
+  res.json({
+    ...st,
+    pay_ready: payReady(),
+    pay_fake: FAKE_PAY(),
+    plans: db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut),
+    packs: db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
+    usage: {
+      connections: db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(req.user.id).n,
+      members: 1 + db.prepare('SELECT COUNT(*) AS n FROM users WHERE account_id = ?').get(req.user.id).n,
+      voices: db.prepare('SELECT COUNT(*) AS n FROM voices WHERE user_id = ?').get(req.user.id)?.n || 0,
+    },
+  });
+});
+
+billingRouter.get('/billing/ledger', ownerOnly, (req, res) => {
+  res.json(db.prepare('SELECT id, delta, kind, note, created_at FROM token_ledger WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(req.user.id));
+});
+
+billingRouter.get('/billing/payments', ownerOnly, (req, res) => {
+  res.json(db.prepare('SELECT * FROM payments WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(req.user.id).map(paymentOut));
+});
+
+billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
+  if (!payReady()) throw fail(503, 'O pagamento online ainda não foi configurado. Fale com o suporte para ativar seu plano.');
+  const b = req.body || {};
+  const kind = b.kind === 'pack' ? 'pack' : 'plan';
+  const item = kind === 'plan'
+    ? db.prepare('SELECT * FROM plans WHERE id = ? AND active = 1').get(Number(b.item_id))
+    : db.prepare('SELECT * FROM token_packs WHERE id = ? AND active = 1').get(Number(b.item_id));
+  if (!item) throw fail(404, kind === 'plan' ? 'Plano não encontrado.' : 'Pacote não encontrado.');
+  if (kind === 'pack' && !billingState(req.user.id).active) throw fail(402, 'Os tokens extras só podem ser usados com um plano ativo. Assine um plano primeiro.');
+  const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (name.split(' ').length < 2) throw fail(400, 'Informe o nome completo.');
+  const email = String(b.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'E-mail inválido.');
+  const doc = validDoc(b.doc);
+  if (!doc) throw fail(400, 'CPF ou CNPJ inválido.');
+  const phone = String(b.phone || '').replace(/\D/g, '').slice(0, 13);
+  const recent = db.prepare("SELECT COUNT(*) AS n FROM payments WHERE user_id = ? AND created_at > datetime('now', '-1 hour')").get(req.user.id).n;
+  if (recent >= 10) throw fail(429, 'Muitas tentativas de pagamento. Espere um pouco e tente de novo.');
+
+  const description = kind === 'plan' ? `Zayed AI · Plano ${item.name} (${item.days} dias)` : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
+  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}) };
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(req.user.id, kind, item.id, description, item.price_cents, 'pending', JSON.stringify(payer));
+  const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(lastInsertRowid);
+  try {
+    const pix = await createPix(pay, payer);
+    db.prepare('UPDATE payments SET provider = ?, provider_id = ?, pix_code = ?, pix_qr = ?, expires_at = ? WHERE id = ?')
+      .run(pix.provider, pix.provider_id, pix.pix_code, pix.pix_qr, sqlTime(pix.expires), pay.id);
+  } catch (e) {
+    db.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").run(pay.id);
+    throw e;
+  }
+  res.status(201).json(paymentOut(db.prepare('SELECT * FROM payments WHERE id = ?').get(pay.id)));
+}));
+
+billingRouter.get('/billing/payments/:id', ownerOnly, wrap(async (req, res) => {
+  const p = db.prepare('SELECT * FROM payments WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!p) throw fail(404, 'Pagamento não encontrado.');
+  res.json(paymentOut(await refresh(p)));
+}));
+
+// Só no modo de teste: simula o Pix pago.
+billingRouter.post('/billing/payments/:id/fake-pay', ownerOnly, wrap(async (req, res) => {
+  if (!FAKE_PAY()) throw fail(404, 'Rota não encontrada.');
+  const p = db.prepare("SELECT * FROM payments WHERE id = ? AND user_id = ? AND provider = 'fake'").get(req.params.id, req.user.id);
+  if (!p) throw fail(404, 'Pagamento não encontrado.');
+  settlePayment(p.id, 'teste');
+  res.json(paymentOut(db.prepare('SELECT * FROM payments WHERE id = ?').get(p.id)));
+}));
+
+// ---------- administração da plataforma ----------
+const superOnly = (req, res, next) =>
+  req.role !== 'agent' && req.member.id === req.user.id && isSuper(req.user) ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' });
+
+const int = (v, min = 0, max = 1e9) => Math.min(max, Math.max(min, Math.round(Number(v) || 0)));
+
+billingRouter.get('/admin/overview', superOnly, (req, res) => {
+  const p = platform();
+  const accounts = db.prepare(`SELECT id, name, email, created_at, plan_id, plan_until, plan_tokens, extra_tokens, unlimited, on_trial
+    FROM users WHERE account_id IS NULL ORDER BY id DESC LIMIT 500`).all();
+  const plans = db.prepare('SELECT * FROM plans ORDER BY position, price_cents').all();
+  const name = Object.fromEntries(plans.map((x) => [x.id, x.name]));
+  res.json({
+    settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY },
+    payment: { mercadopago: !!MP_TOKEN(), fake: FAKE_PAY(), public_url: process.env.PUBLIC_URL || '' },
+    plans: plans.map(planOut),
+    packs: db.prepare('SELECT * FROM token_packs ORDER BY tokens').all().map(packOut),
+    accounts: accounts.map((a) => {
+      const st = billingState(a.id);
+      return { id: a.id, name: a.name, email: a.email, created_at: a.created_at, plan: name[a.plan_id] || null, plan_until: a.plan_until,
+        active: st.active, trial: st.trial, super: st.super, unlimited: !!a.unlimited, tokens: a.plan_tokens + a.extra_tokens };
+    }),
+    payments: db.prepare(`SELECT p.*, u.name AS user_name, u.email AS user_email FROM payments p JOIN users u ON u.id = p.user_id
+      ORDER BY p.id DESC LIMIT 100`).all().map((x) => ({ ...paymentOut(x), user_name: x.user_name, user_email: x.user_email })),
+    revenue_30d: db.prepare("SELECT COALESCE(SUM(amount_cents), 0) AS c FROM payments WHERE status = 'paid' AND paid_at > datetime('now', '-30 days')").get().c,
+  });
+});
+
+billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
+  const b = req.body || {};
+  if (b.trial_days !== undefined) setPlatform('trial_days', int(b.trial_days, 0, 90));
+  if (b.trial_tokens !== undefined) setPlatform('trial_tokens', int(b.trial_tokens, 0, 1e7));
+  if (b.trial_plan_id !== undefined) {
+    if (!db.prepare('SELECT 1 FROM plans WHERE id = ?').get(Number(b.trial_plan_id))) throw fail(400, 'Plano de teste não existe.');
+    setPlatform('trial_plan_id', Number(b.trial_plan_id));
+  }
+  if (b.clone_cost !== undefined) setPlatform('clone_cost', int(b.clone_cost, 0, 1e7));
+  if (b.eleven_key !== undefined) setPlatform('eleven_key', String(b.eleven_key).trim().slice(0, 200));
+  res.json({ ok: true });
+}));
+
+function planFields(b) {
+  const name = String(b.name || '').trim().slice(0, 60);
+  if (!name) throw fail(400, 'Dê um nome ao plano.');
+  const price = int(b.price_cents, 100, 1e8);
+  return [name, String(b.description || '').trim().slice(0, 200), price, int(b.days, 1, 366) || 30, int(b.max_connections, 1, 50), int(b.max_members, 1, 500),
+    b.voice ? 1 : 0, int(b.max_voices, 0, 100), int(b.monthly_tokens, 0, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1, int(b.position, 0, 999)];
+}
+billingRouter.post('/admin/plans', superOnly, wrap(async (req, res) => {
+  const { lastInsertRowid } = db.prepare(`INSERT INTO plans (name, description, price_cents, days, max_connections, max_members, voice, max_voices, monthly_tokens, featured, active, position)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...planFields(req.body || {}));
+  res.status(201).json(planOut(db.prepare('SELECT * FROM plans WHERE id = ?').get(lastInsertRowid)));
+}));
+billingRouter.put('/admin/plans/:id', superOnly, wrap(async (req, res) => {
+  const r = db.prepare(`UPDATE plans SET name = ?, description = ?, price_cents = ?, days = ?, max_connections = ?, max_members = ?, voice = ?, max_voices = ?,
+    monthly_tokens = ?, featured = ?, active = ?, position = ? WHERE id = ?`).run(...planFields(req.body || {}), req.params.id);
+  if (!r.changes) throw fail(404, 'Plano não encontrado.');
+  res.json(planOut(db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id)));
+}));
+
+function packFields(b) {
+  return [int(b.tokens, 100, 1e9), int(b.price_cents, 100, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1];
+}
+billingRouter.post('/admin/packs', superOnly, wrap(async (req, res) => {
+  const { lastInsertRowid } = db.prepare('INSERT INTO token_packs (tokens, price_cents, featured, active) VALUES (?, ?, ?, ?)').run(...packFields(req.body || {}));
+  res.status(201).json(packOut(db.prepare('SELECT * FROM token_packs WHERE id = ?').get(lastInsertRowid)));
+}));
+billingRouter.put('/admin/packs/:id', superOnly, wrap(async (req, res) => {
+  const r = db.prepare('UPDATE token_packs SET tokens = ?, price_cents = ?, featured = ?, active = ? WHERE id = ?').run(...packFields(req.body || {}), req.params.id);
+  if (!r.changes) throw fail(404, 'Pacote não encontrado.');
+  res.json(packOut(db.prepare('SELECT * FROM token_packs WHERE id = ?').get(req.params.id)));
+}));
+
+// Ajustes manuais numa conta: dar plano/dias, tokens, liberar tudo ou tirar o plano.
+billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
+  const a = db.prepare('SELECT * FROM users WHERE id = ? AND account_id IS NULL').get(req.params.id);
+  if (!a) throw fail(404, 'Conta não encontrada.');
+  const b = req.body || {};
+  if (b.plan_id) {
+    const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(Number(b.plan_id));
+    if (!plan) throw fail(400, 'Plano não existe.');
+    grantPlan(a.id, plan, int(b.days, 1, 3660) || plan.days, `Plano ${plan.name} liberado pelo administrador`);
+  }
+  if (b.tokens) {
+    const n = int(Math.abs(b.tokens), 1, 1e9) * (b.tokens < 0 ? -1 : 1);
+    if (n < 0) {
+      const take = Math.min(-n, a.extra_tokens + a.plan_tokens);
+      const fromExtra = Math.min(a.extra_tokens, take);
+      db.prepare('UPDATE users SET extra_tokens = extra_tokens - ?, plan_tokens = plan_tokens - ? WHERE id = ?').run(fromExtra, take - fromExtra, a.id);
+      ledger(a.id, -take, 'admin', 'Removidos pelo administrador');
+    } else grantTokens(a.id, n, 'admin', 'Dados pelo administrador');
+  }
+  if (b.unlimited !== undefined) db.prepare('UPDATE users SET unlimited = ? WHERE id = ?').run(b.unlimited ? 1 : 0, a.id);
+  if (b.end_plan) db.prepare("UPDATE users SET plan_until = datetime('now', '-1 second'), on_trial = 0 WHERE id = ?").run(a.id);
+  res.json(billingState(a.id));
+}));
+
+// Pagamento recebido por fora (transferência, dinheiro): libera na mão.
+billingRouter.post('/admin/payments/:id/settle', superOnly, wrap(async (req, res) => {
+  const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(req.params.id);
+  if (!p) throw fail(404, 'Pagamento não encontrado.');
+  if (!settlePayment(p.id, 'confirmado pelo administrador')) throw fail(400, 'Este pagamento já foi liberado ou falhou.');
+  res.json({ ok: true });
+}));

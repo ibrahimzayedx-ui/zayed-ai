@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { db, getSecret } from './db.js';
+import { isSuper, startTrial } from './billing.js';
 
 const SECRET = getSecret();
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -64,6 +65,7 @@ export function publicUser(u) {
     role_label: ROLE_LABEL[u.account_id ? u.role : 'owner'],
     account_id: account.id,
     account_name: getSettings(account.id).business_name || account.name,
+    is_super: !u.account_id && isSuper(account),
   };
 }
 
@@ -139,6 +141,7 @@ authRouter.post('/register', async (req, res) => {
   const { lastInsertRowid } = db
     .prepare('INSERT INTO users (name, email, password_hash, referred_by) VALUES (?, ?, ?, ?)')
     .run(name, email, hash, referrer?.id || null);
+  startTrial(Number(lastInsertRowid)); // teste grátis do plano escolhido pelo administrador
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(lastInsertRowid);
   res.status(201).json({ token: sign(user, req), user: publicUser(user) });
 });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { db, MEDIA_DIR } from './db.js';
 import { adminOnly } from './auth.js';
+import { platform, isSuper, canSpend, spendTokens, limitsOf } from './billing.js';
 
 const API = 'https://api.elevenlabs.io/v1';
 const MODEL = process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
@@ -40,13 +41,21 @@ const wrap = (fn) => async (req, res) => {
   }
 };
 
-function keyOf(userId) {
-  return db.prepare('SELECT api_key FROM voice_keys WHERE user_id = ?').get(userId)?.api_key || process.env.ELEVENLABS_API_KEY || '';
+// Uma chave só, da plataforma: os clientes pagam em tokens e não usam conta própria na ElevenLabs.
+const keyOf = () => platform().eleven_key || process.env.ELEVENLABS_API_KEY || '';
+const FAKE = () => !keyOf() && process.env.WA_FAKE === '1';
+
+/** Modo de teste: finge a ElevenLabs (nada sai do computador). */
+function fakeEleven(p, init) {
+  if (p === '/voices/add') return new Response(JSON.stringify({ voice_id: `fake-${crypto.randomBytes(6).toString('hex')}` }));
+  if (p.startsWith('/text-to-speech/')) return new Response(Buffer.from('ID3fake-audio-' + (init.body || '')));
+  return new Response('{}');
 }
 
 /** Chama a ElevenLabs e traduz os erros mais comuns. */
-async function eleven(userId, p, init = {}, key = keyOf(userId)) {
-  if (!key) throw fail(400, 'Ligue sua conta da ElevenLabs primeiro (Configurações › Agentes de voz).');
+async function eleven(userId, p, init = {}, key = keyOf()) {
+  if (FAKE() && arguments.length < 4) return fakeEleven(p, init);
+  if (!key) throw fail(503, 'A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.');
   let r;
   try {
     r = await fetch(API + p, { ...init, headers: { 'xi-api-key': key, ...(init.headers || {}) }, signal: AbortSignal.timeout(120000) });
@@ -73,7 +82,8 @@ export async function synthesize(userId, voiceRowId, text) {
   if (!clean) throw fail(400, 'Escreva o texto do áudio.');
   const hash = crypto.createHash('sha256').update(`${v.voice_id}|${MODEL}|${clean}`).digest('hex');
   const hit = db.prepare('SELECT c.media_id FROM voice_cache c JOIN media m ON m.id = c.media_id WHERE c.hash = ? AND c.user_id = ?').get(hash, userId);
-  if (hit) return hit.media_id;
+  if (hit) return hit.media_id; // texto repetido: reaproveita o áudio sem gastar tokens
+  canSpend(userId, clean.length, 'a voz com IA');
   const r = await eleven(userId, `/text-to-speech/${encodeURIComponent(v.voice_id)}?output_format=mp3_44100_128`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
@@ -86,6 +96,7 @@ export async function synthesize(userId, voiceRowId, text) {
     .prepare('INSERT INTO media (user_id, file, original_name, mime, size, hidden) VALUES (?, ?, ?, ?, ?, 1)')
     .run(userId, file, `voz-${v.name}.mp3`.replace(/[\\/:*?"<>|]+/g, '_'), 'audio/mpeg', buf.length);
   db.prepare('INSERT OR REPLACE INTO voice_cache (hash, user_id, media_id) VALUES (?, ?, ?)').run(hash, userId, Number(lastInsertRowid));
+  spendTokens(userId, clean.length, 'tts', `Áudio com a voz ${v.name} (${clean.length} caracteres)`);
   return Number(lastInsertRowid);
 }
 
@@ -94,26 +105,33 @@ export const voiceRouter = Router();
 const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at });
 
 voiceRouter.get('/voices', (req, res) => {
-  const own = db.prepare('SELECT api_key FROM voice_keys WHERE user_id = ?').get(req.user.id)?.api_key;
-  const key = own || process.env.ELEVENLABS_API_KEY || '';
+  const key = keyOf();
+  const sup = isSuper(req.user) && req.member.id === req.user.id;
   res.json({
-    configured: !!key,
-    from_env: !own && !!process.env.ELEVENLABS_API_KEY,
-    key_hint: key ? `••••${key.slice(-4)}` : '',
+    configured: !!key || FAKE(),
+    fake: FAKE(),
+    super: sup,
+    from_env: !platform().eleven_key && !!process.env.ELEVENLABS_API_KEY,
+    key_hint: sup && key ? `••••${key.slice(-4)}` : '',
+    clone_cost: platform().clone_cost,
+    max_voices: limitsOf(req.user.id).voices,
     voices: db.prepare('SELECT * FROM voices WHERE user_id = ? ORDER BY id DESC').all(req.user.id).map(voiceOut),
   });
 });
 
-voiceRouter.put('/voices/key', adminOnly, wrap(async (req, res) => {
+const superOnly = (req, res, next) =>
+  isSuper(req.user) && req.member.id === req.user.id ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' });
+
+voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
   const key = String(req.body?.api_key || '').trim();
   if (key.length < 20) throw fail(400, 'Cole a chave da API da ElevenLabs (começa com sk_).');
   await eleven(req.user.id, '/user', {}, key); // confere se a chave funciona
-  db.prepare('INSERT OR REPLACE INTO voice_keys (user_id, api_key) VALUES (?, ?)').run(req.user.id, key);
+  db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('eleven_key', ?)").run(key);
   res.json({ ok: true });
 }));
 
-voiceRouter.delete('/voices/key', adminOnly, (req, res) => {
-  db.prepare('DELETE FROM voice_keys WHERE user_id = ?').run(req.user.id);
+voiceRouter.delete('/voices/key', superOnly, (req, res) => {
+  db.prepare("DELETE FROM platform WHERE key = 'eleven_key'").run();
   res.json({ ok: true });
 });
 
@@ -127,12 +145,18 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
   if (files.some((m) => !m.mime.startsWith('audio/') && !m.mime.startsWith('video/'))) throw fail(400, 'Só gravações de áudio (ou vídeo com fala).');
   if (files.some((m) => m.size > 11 * 1024 * 1024)) throw fail(400, 'Cada gravação pode ter no máximo 11 MB.');
   if (files.reduce((a, m) => a + m.size, 0) > 55 * 1024 * 1024) throw fail(400, 'As gravações somam mais de 55 MB.');
+  const maxVoices = limitsOf(req.user.id).voices;
+  const have = db.prepare('SELECT COUNT(*) AS n FROM voices WHERE user_id = ?').get(req.user.id).n;
+  if (have >= maxVoices) throw fail(402, maxVoices ? `Seu plano permite ${maxVoices} ${maxVoices === 1 ? 'voz' : 'vozes'}. Apague uma ou mude de plano.` : 'Seu plano não inclui voz com IA. Mude de plano em Configurações › Assinatura.');
+  const cost = platform().clone_cost;
+  canSpend(req.user.id, cost, 'a clonagem de voz');
   const form = new FormData();
   form.append('name', name);
   form.append('description', 'Clonada pelo Zayed AI');
   for (const m of files) form.append('files', new Blob([fs.readFileSync(path.join(MEDIA_DIR, m.file))], { type: m.mime }), m.original_name);
   const r = await eleven(req.user.id, '/voices/add', { method: 'POST', body: form });
   const { voice_id } = await r.json();
+  spendTokens(req.user.id, cost, 'clone', `Voz clonada: ${name}`);
   const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples) VALUES (?, ?, ?, ?)').run(req.user.id, name, voice_id, files.length);
   // As gravações não são mais necessárias aqui.
   for (const m of files) {
