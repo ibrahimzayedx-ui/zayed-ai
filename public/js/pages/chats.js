@@ -1,5 +1,5 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth } from '../api.js';
+import { api, auth, apiUrl, url } from '../api.js';
 import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js';
 import { dispatchFlow } from '../dispatch.js';
 
@@ -35,7 +35,7 @@ const STAGE_BADGE = {
   bot: '',
 };
 
-const mediaUrl = (id) => `/api/media/${id}/file?token=${encodeURIComponent(auth.token || '')}`;
+const mediaUrl = (id) => apiUrl(`/api/media/${id}/file?token=${encodeURIComponent(auth.token || '')}`);
 
 function fieldsOf(c) {
   try {
@@ -54,7 +54,7 @@ function fillVars(text, c) {
 
 async function uploadBlob(blob, name) {
   const type = (blob.type || 'application/octet-stream').split(';')[0];
-  const res = await fetch(`/api/media?hidden=1&name=${encodeURIComponent(name)}`, {
+  const res = await fetch(apiUrl(`/api/media?hidden=1&name=${encodeURIComponent(name)}`), {
     method: 'POST',
     headers: { 'Content-Type': type, Authorization: `Bearer ${auth.token}` },
     body: blob,
@@ -169,7 +169,7 @@ export default {
       if (!np.muted) beep();
       if ('Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) {
         try {
-          new Notification(contactName(c), { body: c.last_message || 'Nova mensagem', icon: '/img/logo-mark.svg', tag: `c${c.id}` });
+          new Notification(contactName(c), { body: c.last_message || 'Nova mensagem', icon: 'img/logo-mark.svg', tag: `c${c.id}` });
         } catch {}
       }
     }
@@ -264,7 +264,7 @@ export default {
       wrap.classList.add('no-info');
       $('#info').hidden = true;
       $('#mainPane').innerHTML = `<div class="empty chat-pick"><div class="card pick-card">
-        <img src="/img/logo-mark.svg" alt="" />
+        <img src="img/logo-mark.svg" alt="" />
         <h3>Escolha uma conversa</h3>
         <div class="small muted">Aqui você vê tudo o que o cliente escreveu e o que a automação respondeu, e pode entrar na conversa quando quiser.</div>
       </div></div>`;
@@ -831,7 +831,7 @@ export default {
       const item = e.target.closest('.chat-item');
       if (!item) return;
       const id = Number(item.dataset.id);
-      history.pushState({}, '', `/app/conversas/${id}`);
+      history.pushState({}, '', url(`/app/conversas/${id}`));
       open(id);
     });
 
@@ -841,7 +841,7 @@ export default {
       if (t.closest('#back')) {
         openId = null;
         contact = null;
-        history.pushState({}, '', '/app/conversas');
+        history.pushState({}, '', url('/app/conversas'));
         renderList();
         return renderEmptyMain();
       }
@@ -864,7 +864,7 @@ export default {
             toast('Marcada como não lida.');
             openId = null;
             contact = null;
-            history.pushState({}, '', '/app/conversas');
+            history.pushState({}, '', url('/app/conversas'));
             renderList();
             renderEmptyMain();
             ctx.refreshBadges();
@@ -887,7 +887,7 @@ export default {
               },
             });
           } else if (mi.dataset.m === 'replies') {
-            history.pushState({}, '', '/app/configuracoes/respostas');
+            history.pushState({}, '', url('/app/configuracoes/respostas'));
             dispatchEvent(new PopStateEvent('popstate'));
           }
         } catch (err) {

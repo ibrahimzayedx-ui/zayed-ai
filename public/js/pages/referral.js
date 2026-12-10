@@ -1,5 +1,5 @@
 // Indique e Ganhe: link pessoal de indicação e quem já se cadastrou por ele.
-import { api } from '../api.js';
+import { api, url } from '../api.js';
 import { icon, esc, toast, parseDate } from '../ui.js';
 
 export default {
@@ -29,7 +29,7 @@ export default {
       </div></div>`;
     const $ = (s) => root.querySelector(s);
     api('/referral').then((r) => {
-      const link = `${location.origin}/login?ref=${r.code}`;
+      const link = `${location.origin}${url('/login')}?ref=${r.code}`;
       $('#link').value = link;
       $('#code').textContent = r.code;
       $('#count').textContent = r.count;

@@ -1,5 +1,5 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth } from '../api.js';
+import { api, auth, apiUrl } from '../api.js';
 import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js';
 import { mountPanel } from './flowsPanel.js';
 
@@ -545,7 +545,7 @@ export default {
         if (file.size > 16 * 1024 * 1024) return toast('Arquivo maior que 16 MB.', 'error');
         toast('Enviando arquivo…');
         try {
-          const res = await fetch(`/api/media?name=${encodeURIComponent(file.name)}`, {
+          const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(file.name)}`), {
             method: 'POST',
             headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type || 'application/octet-stream' },
             body: file,

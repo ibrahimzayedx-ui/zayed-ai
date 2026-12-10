@@ -1,5 +1,5 @@
 // Webhooks de venda: o endereço que o checkout chama, regras por situação, histórico e teste.
-import { api } from '../api.js';
+import { api, apiUrl } from '../api.js';
 import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js';
 import { ORDER_STATUS, money, sourceLabel } from '../charts.js';
 
@@ -37,7 +37,7 @@ export default {
       `<option value="">— nenhuma —</option>${flows.map((f) => `<option value="${f.id}" ${Number(sel) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}`;
 
     function hookCard(w) {
-      const url = location.origin + w.path;
+      const url = location.origin + apiUrl(w.path);
       const isOpen = open.has(w.id);
       return `<div class="card hook" data-id="${w.id}">
         <div class="hook-head">

@@ -24,6 +24,12 @@ const { adminRouter } = await import('./adminApi.js');
 const app = express();
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY) app.set('trust proxy', 1); // atrás do Nginx: IP real do visitante
+// Se o Nginx repassar o endereço com a pasta (ex.: /zayed-app/api/...), tira a pasta. BASE_PATH=/zayed-app no .env.
+const BASE_PATH = String(process.env.BASE_PATH || '').replace(/\/+$/, '');
+if (BASE_PATH) app.use((req, res, next) => {
+  if (req.url === BASE_PATH || req.url.startsWith(BASE_PATH + '/') || req.url.startsWith(BASE_PATH + '?')) req.url = req.url.slice(BASE_PATH.length) || '/';
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 
 app.use((req, res, next) => {
@@ -49,8 +55,14 @@ app.use('/api', api);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
 
 const pub = path.join(ROOT, 'public');
+// Arquivos pedidos a partir de uma página interna (ex.: /app/conversas/css/style.css) apontam para o arquivo certo.
+app.use((req, res, next) => {
+  const m = req.path.match(/^\/(?:app|convite)\/(?:.*\/)?((?:css|js|img)\/[^?]+)$/);
+  if (m) req.url = '/' + m[1];
+  next();
+});
 app.use(express.static(pub, { extensions: ['html'] }));
-app.get('/', (req, res) => res.redirect('/login'));
+app.get('/', (req, res) => res.redirect('login')); // relativo: funciona também dentro de uma pasta
 // Link de convite da equipe: a página lê o código da URL.
 app.get(/^\/convite\/[a-f0-9]{24,64}$/, (req, res) => res.sendFile(path.join(pub, 'convite.html')));
 // Rotas do painel (/app/...) são resolvidas no navegador.

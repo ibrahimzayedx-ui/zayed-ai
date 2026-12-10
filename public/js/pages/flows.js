@@ -1,11 +1,11 @@
 // Automações: painel de fluxos ao lado e a lista em linhas (arrastar para ordenar, estrela = padrão do número).
-import { api } from '../api.js';
+import { api, query } from '../api.js';
 import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js';
 import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js';
 
 export default {
   mount(root, params, ctx) {
-    const showArchived = new URLSearchParams(location.search).has('arquivadas');
+    const showArchived = query().has('arquivadas');
     root.innerHTML = `
       <div class="auto-layout">
         <aside class="flows-panel" id="panel"></aside>

@@ -33,9 +33,50 @@ const CHROME_CANDIDATES = [
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 ];
 
+// Tipos de mensagem que são avisos do próprio WhatsApp, não algo que o cliente escreveu.
+const IGNORED_TYPES = new Set(['e2e_notification', 'notification_template', 'notification', 'gp2', 'protocol', 'call_log', 'ciphertext', 'broadcast_notification', 'newsletter_notification']);
+
 function chromePath() {
   return CHROME_CANDIDATES.find((p) => p && fs.existsSync(p));
 }
+
+// Sem Chrome instalado no servidor, o sistema baixa sozinho uma cópia (Chrome for Testing, ~170 MB, só na 1ª vez)
+// para a pasta do Zayed AI. Assim basta atualizar pelo GitHub, sem precisar instalar nada à mão.
+const CHROME_DIR = path.join(WA_DIR, 'chrome');
+let chromeDownload = null;
+async function ensureChrome() {
+  const found = chromePath();
+  if (found) return found;
+  if (!chromeDownload) {
+    chromeDownload = (async () => {
+      const b = await import('@puppeteer/browsers');
+      const platform = b.detectBrowserPlatform();
+      if (!platform) throw new Error('Este servidor não é compatível com o download automático do Chrome.');
+      let buildId;
+      try {
+        const { createRequire } = await import('node:module');
+        buildId = createRequire(import.meta.url)('puppeteer-core/lib/puppeteer/revisions.js').PUPPETEER_REVISIONS.chrome;
+      } catch {
+        buildId = await b.resolveBuildId(b.Browser.CHROME, platform, 'stable');
+      }
+      const installed = await b.getInstalledBrowsers({ cacheDir: CHROME_DIR }).catch(() => []);
+      const have = installed.find((i) => i.browser === b.Browser.CHROME && fs.existsSync(i.executablePath));
+      if (have) return have.executablePath;
+      console.log(`[whatsapp] baixando o Chrome ${buildId} para ${CHROME_DIR}…`);
+      const got = await b.install({ browser: b.Browser.CHROME, buildId, cacheDir: CHROME_DIR, platform });
+      console.log('[whatsapp] Chrome pronto:', got.executablePath);
+      return got.executablePath;
+    })().catch((err) => {
+      chromeDownload = null; // deixa tentar de novo
+      throw err;
+    });
+  }
+  return chromeDownload;
+}
+
+// Mensagem clara quando o Chrome não abre por falta de bibliotecas do sistema (VPS "pelada").
+const LIBS_HINT = 'O Chrome não abriu porque faltam bibliotecas no servidor. Peça para rodar uma vez: sudo apt-get install -y libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2 libpango-1.0-0 libcairo2 fonts-liberation';
+const launchError = (err) => (/shared librar|error while loading|libnss|libatk|libgbm/i.test(String(err?.message || err)) ? LIBS_HINT : 'Falha ao iniciar o WhatsApp. Tente novamente.');
 
 export const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 10;
 
@@ -60,7 +101,7 @@ function connStatus(row) {
   const extra = { color: row.color || null, paused: !!row.paused, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
   if (FAKE) return { id: row.id, name: row.name, status: 'connected', qr: null, phone: row.phone || `55000000000${row.id}`, error: null, fake: true, ...extra };
   const s = state(row.id);
-  return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, ...extra };
+  return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, note: s.status === 'starting' ? s.note || null : null, ...extra };
 }
 
 /** Números que a conta pode ter: o do plano, sem passar do limite do servidor. */
@@ -142,9 +183,21 @@ export async function connect(cid) {
     return connStatus(row);
   }
 
-  const executablePath = chromePath();
+  let executablePath = chromePath();
   if (!executablePath) {
-    setStatus(cid, 'error', { error: 'Nenhum Google Chrome encontrado. Instale o Chrome ou defina CHROME_PATH no .env.' });
+    // Primeira vez num servidor sem Chrome: baixa em segundo plano e conecta quando terminar.
+    setStatus(cid, 'starting', { qr: null, error: null, note: 'Preparando o navegador do WhatsApp (só na primeira vez, pode levar alguns minutos)…' });
+    ensureChrome()
+      .then(() => {
+        const st = state(cid);
+        if (st.manualStop || st.client) return;
+        st.status = 'disconnected';
+        connect(cid);
+      })
+      .catch((err) => {
+        console.error('[whatsapp] download do Chrome falhou:', err?.message || err);
+        setStatus(cid, 'error', { error: `Não foi possível baixar o Chrome no servidor (${err?.message || err}). Instale o Google Chrome ou defina CHROME_PATH no .env.` });
+      });
     return connStatus(row);
   }
 
@@ -154,7 +207,7 @@ export async function connect(cid) {
   // um perfil antigo ou corrompido faz o WhatsApp Web mostrar erro em vez do QR Code.
   if (!row.phone) fs.rmSync(profileDir, { recursive: true, force: true });
 
-  setStatus(cid, 'starting', { qr: null });
+  setStatus(cid, 'starting', { qr: null, note: null });
   // Cada tentativa tem um número; se o usuário cancelar, os retornos da tentativa antiga são ignorados.
   const attempt = (s.attempt = (s.attempt || 0) + 1);
   const stale = () => state(cid).attempt !== attempt;
@@ -206,6 +259,9 @@ export async function connect(cid) {
 
     client.onMessage(async (msg) => {
       if (msg.isGroupMsg || msg.fromMe || msg.from === 'status@broadcast' || msg.isStatus) return;
+      // Canais do WhatsApp e avisos técnicos (criptografia, sistema) não são conversas.
+      if (/@(newsletter|g\.us|broadcast)$/.test(String(msg.from)) || msg.isNewsletter) return;
+      if (IGNORED_TYPES.has(msg.type)) return;
       try {
         const isMedia = msg.type !== 'chat' && (msg.isMedia || msg.isMMS || ['image', 'video', 'ptt', 'audio', 'document', 'sticker'].includes(msg.type));
         const label = tipoMidia(msg.type);
@@ -264,7 +320,7 @@ export async function connect(cid) {
     if (stale()) return;
     console.error('[whatsapp] falha ao iniciar:', err?.message || err);
     cleanup(cid);
-    setStatus(cid, 'error', { error: 'Falha ao iniciar o WhatsApp. Tente novamente.' });
+    setStatus(cid, 'error', { error: launchError(err) });
   });
 
   return connStatus(row);

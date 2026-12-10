@@ -1,5 +1,5 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth } from '../api.js';
+import { api, auth, appPath, query, appSearch } from '../api.js';
 import { icon, esc, toast, parseDate } from '../ui.js';
 
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -155,7 +155,7 @@ const maskPhone = (v) => {
 
 export const checkout = {
   mount(root, _p, ctx) {
-    const q = new URLSearchParams(location.search);
+    const q = query();
     const kind = q.get('tipo') === 'creditos' ? 'pack' : 'plan';
     const id = Number(q.get('id'));
     let timer = null;
@@ -268,7 +268,7 @@ export const checkout = {
           } catch {}
           if (p?.status === 'paid') return paid();
           if (p && ['expired', 'failed'].includes(p.status)) {
-            page.querySelector('#pixStatus').innerHTML = `${icon('alert')} Este Pix ${p.status === 'expired' ? 'expirou' : 'não foi concluído'}. <a href="${location.pathname + location.search}" data-link>Gerar outro</a>`;
+            page.querySelector('#pixStatus').innerHTML = `${icon('alert')} Este Pix ${p.status === 'expired' ? 'expirou' : 'não foi concluído'}. <a href="${appPath() + appSearch()}" data-link>Gerar outro</a>`;
             clearInterval(tick);
             return;
           }

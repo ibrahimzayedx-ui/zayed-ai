@@ -1,4 +1,4 @@
-import { api, auth } from '../api.js';
+import { api, auth, query } from '../api.js';
 import { dispatchFlow } from '../dispatch.js';
 import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js';
 
@@ -24,7 +24,7 @@ export default {
       </div>`;
 
     const $ = (s) => root.querySelector(s);
-    $('#q').value = new URLSearchParams(location.search).get('etiqueta') || '';
+    $('#q').value = query().get('etiqueta') || '';
     let rows = [];
     let tags = [];
     let members = [];

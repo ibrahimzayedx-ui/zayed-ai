@@ -1,5 +1,5 @@
 // Equipe: quem acessa o painel, com que papel, e os convites esperando resposta.
-import { api } from '../api.js';
+import { api, BASE, HASH } from '../api.js';
 import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js';
 
 const ROLE = { owner: 'Dono', admin: 'Administrador', agent: 'Atendente' };
@@ -23,7 +23,7 @@ export default {
       </div>`;
     const $ = (s) => root.querySelector(s);
     let data;
-    const linkOf = (inv) => `${location.origin}/convite/${inv.token}`;
+    const linkOf = (inv) => (HASH ? `${location.origin}${BASE}/convite.html#${inv.token}` : `${location.origin}${BASE}/convite/${inv.token}`);
 
     function render() {
       const { members, invites, me } = data;

@@ -1,5 +1,5 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents } from './api.js';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js';
 import { icon, initials, esc } from './ui.js';
 import overview from './pages/overview.js';
 import chats from './pages/chats.js';
@@ -76,13 +76,13 @@ addEventListener('zayed:locked', () => {
 });
 
 export function navigate(path, { replace = false } = {}) {
-  if (path === location.pathname) return;
-  history[replace ? 'replaceState' : 'pushState']({}, '', path);
+  if (path === appPath() + appSearch()) return;
+  history[replace ? 'replaceState' : 'pushState']({}, '', url(path));
   render();
 }
 
 function navHtml(items) {
-  const path = location.pathname.replace(/\/$/, '') || '/app';
+  const path = appPath().replace(/\/$/, '') || '/app';
   return items.filter((item) => !(item.admin && isAgent()) && !(item.super && !auth.user?.is_super) && !(isLocked() && !LOCK_OPEN.test(item.path) && item.path !== '/app/configuracoes')).map((item) => {
     const active = item.path === '/app' ? path === '/app' : path.startsWith(item.path);
     const n = item.badge === 'unread' ? state.unread : 0;
@@ -133,7 +133,7 @@ function render() {
   shell.classList.remove('nav-open');
   closeMenus();
 
-  const path = location.pathname;
+  const path = appPath();
   const moved = path.match(/^\/app\/(conexao|etiquetas|respostas|equipe|webhooks)\/?$/);
   if (moved) return navigate(`/app/configuracoes/${MOVED[moved[1]]}`, { replace: true });
   const route = ROUTES.find((r) => r.re.test(path));

@@ -12,6 +12,7 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@puppeteer/browsers": "^3.3.0",
     "@wppconnect-team/wppconnect": "^2.4.8",
     "bcryptjs": "^3.0.2",
     "express": "^5.1.0",

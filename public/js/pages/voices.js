@@ -1,5 +1,5 @@
 // Agentes de voz: ligar a ElevenLabs, clonar vozes e ouvir uma amostra.
-import { api, auth } from '../api.js';
+import { api, auth, apiUrl } from '../api.js';
 import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js';
 
 const MAX_FILES = 10;
@@ -116,7 +116,7 @@ export default {
         $('#go').innerHTML = `<span class="spinner sm"></span> Enviando gravações…`;
         const ids = [];
         for (const file of files) {
-          const r = await fetch(`/api/media?hidden=1&name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type }, body: file });
+          const r = await fetch(apiUrl(`/api/media?hidden=1&name=${encodeURIComponent(file.name)}`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type }, body: file });
           const j = await r.json();
           if (!r.ok) throw new Error(j.error || 'Falha ao enviar a gravação.');
           ids.push(j.id);
@@ -163,7 +163,7 @@ export default {
           const b = e.target.closest('[data-play]');
           b.disabled = true;
           b.innerHTML = '<span class="spinner sm"></span> Gerando…';
-          const r = await fetch(`/api/voices/${v.id}/preview`, { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `Olá! Aqui é ${v.name}. Esta é uma amostra da minha voz no Zayed AI.` }) });
+          const r = await fetch(apiUrl(`/api/voices/${v.id}/preview`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `Olá! Aqui é ${v.name}. Esta é uma amostra da minha voz no Zayed AI.` }) });
           b.disabled = false;
           b.innerHTML = `${icon('play')} Ouvir`;
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar a amostra.');

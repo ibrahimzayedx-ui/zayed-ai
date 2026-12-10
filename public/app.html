@@ -4,22 +4,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Painel — Zayed AI</title>
-  <link rel="icon" type="image/svg+xml" href="/img/logo-mark.svg" />
-  <link rel="stylesheet" href="/css/style.css" />
   <script>
-    if (!localStorage.getItem('zayed_token')) location.replace('/login');
+    // Endereços: na raiz do domínio (/app/...), numa pasta servida pelo Node (/pasta/app/...) ou como
+    // arquivos .html numa pasta com uma ponte para o servidor (/zayed-app/app.html#/app/...).
+    (function () {
+      var m = location.pathname.match(/^(.*?)\/(app|login|convite)(\/|\.html|$)/);
+      var base = m ? m[1] : '';
+      var hash = /\.html$/.test(location.pathname);
+      window.ZBASE = base;
+      window.ZHASH = hash;
+      window.zgo = function (p) {
+        if (!hash) return base + p;
+        return p.indexOf('/app') === 0 ? base + '/app.html#' + p : base + p + '.html';
+      };
+      document.write('<base href="' + base + '/">');
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script>
+    if (!localStorage.getItem('zayed_token')) location.replace(zgo('/login'));
   </script>
 </head>
 <body>
   <div class="shell" id="shell">
     <div class="mobile-bar">
       <button class="btn btn-ghost btn-icon" id="navOpen" aria-label="Abrir menu"></button>
-      <div class="brand"><img src="/img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></div>
+      <div class="brand"><img src="img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></div>
     </div>
 
     <aside class="sidebar" id="sidebar">
       <button class="side-toggle" id="sideToggle" aria-label="Recolher o menu" title="Recolher o menu"></button>
-      <a class="brand" href="/app" data-link><img src="/img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></a>
+      <a class="brand" href="/app" data-link><img src="img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></a>
       <div class="pop-wrap company-wrap">
         <button class="company" id="company" title="Empresa"><span id="companyIco"></span><span class="name" id="companyName"></span><span class="chev" id="companyChev"></span></button>
         <div class="dropdown" id="companyMenu" hidden></div>
@@ -50,6 +66,6 @@
     </main>
   </div>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

@@ -5,13 +5,29 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Entrar — Zayed AI</title>
   <meta name="description" content="Zayed AI: automatize o atendimento do seu WhatsApp." />
-  <link rel="icon" type="image/svg+xml" href="/img/logo-mark.svg" />
-  <link rel="stylesheet" href="/css/style.css" />
+  <script>
+    // Endereços: na raiz do domínio (/app/...), numa pasta servida pelo Node (/pasta/app/...) ou como
+    // arquivos .html numa pasta com uma ponte para o servidor (/zayed-app/app.html#/app/...).
+    (function () {
+      var m = location.pathname.match(/^(.*?)\/(app|login|convite)(\/|\.html|$)/);
+      var base = m ? m[1] : '';
+      var hash = /\.html$/.test(location.pathname);
+      window.ZBASE = base;
+      window.ZHASH = hash;
+      window.zgo = function (p) {
+        if (!hash) return base + p;
+        return p.indexOf('/app') === 0 ? base + '/app.html#' + p : base + p + '.html';
+      };
+      document.write('<base href="' + base + '/">');
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg" />
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
   <main class="auth-page">
     <div class="auth-box">
-      <div class="brand"><img src="/img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></div>
+      <div class="brand"><img src="img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></div>
 
       <section class="card auth-card">
         <h1 id="title">Entre na sua conta</h1>
@@ -43,9 +59,9 @@
   </main>
 
   <script type="module">
-    import { api, auth } from '/js/api.js';
+    import { api, auth } from './js/api.js';
 
-    if (auth.token) location.replace('/app');
+    if (auth.token) location.replace(zgo('/app'));
 
     const $ = (id) => document.getElementById(id);
     const qs = new URLSearchParams(location.search);
@@ -81,7 +97,7 @@
       try {
         const data = await api(`/auth/${mode}`, { method: 'POST', body });
         auth.save(data);
-        location.replace('/app');
+        location.replace(zgo('/app'));
       } catch (err) {
         $('alert').textContent = err.message;
         $('alert').hidden = false;

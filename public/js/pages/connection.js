@@ -1,5 +1,5 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { api } from '../api.js';
+import { api, url } from '../api.js';
 import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js';
 
 export const CONN_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
@@ -44,7 +44,7 @@ export default {
           <p class="hint qr-help">No celular: WhatsApp › <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b> e aponte para o código.</p>
           <button class="btn btn-sm btn-block" data-disconnect>${icon('x')} Cancelar</button>`;
       } else if (['starting', 'syncing'].includes(c.status)) {
-        body = `<div class="qr-placeholder"><div><div class="spinner"></div>${c.status === 'syncing' ? 'Sincronizando as conversas…' : 'Abrindo o WhatsApp Web…'}</div></div>`;
+        body = `<div class="qr-placeholder"><div><div class="spinner"></div>${c.status === 'syncing' ? 'Sincronizando as conversas…' : esc(c.note || 'Abrindo o WhatsApp Web…')}</div></div>`;
       } else if (c.status !== 'connected') {
         body = `${c.error ? `<div class="alert">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
           <button class="btn btn-primary btn-block" data-connect>${icon('qr')} Ler QR code</button>`;
@@ -143,7 +143,7 @@ export default {
             <p class="muted">Para conectar outro chip, escolha um plano com mais números. A troca vale assim que o Pix for confirmado.</p>`,
           confirm: 'Ver planos',
           onConfirm: () => {
-            history.pushState({}, '', '/app/configuracoes/assinatura');
+            history.pushState({}, '', url('/app/configuracoes/assinatura'));
             dispatchEvent(new PopStateEvent('popstate'));
           },
         });

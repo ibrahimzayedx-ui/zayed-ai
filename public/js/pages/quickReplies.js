@@ -1,5 +1,5 @@
 // Respostas prontas: textos (e arquivos) que você chama no chat digitando "/atalho".
-import { api, auth } from '../api.js';
+import { api, auth, apiUrl } from '../api.js';
 import { icon, esc, toast, modal, confirmDialog } from '../ui.js';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
@@ -88,7 +88,7 @@ export default {
         if (file.size > 16 * 1024 * 1024) return toast('Arquivo grande demais (máximo 16 MB).', 'error');
         toast('Enviando arquivo…');
         try {
-          const res = await fetch(`/api/media?name=${encodeURIComponent(file.name)}`, {
+          const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(file.name)}`), {
             method: 'POST',
             headers: { 'Content-Type': file.type || 'application/octet-stream', Authorization: `Bearer ${auth.token}` },
             body: file,

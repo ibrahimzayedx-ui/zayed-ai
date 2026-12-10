@@ -297,3 +297,19 @@ db.exec(`
   );
 `);
 
+
+// Limpeza: avisos técnicos do WhatsApp que entraram como mensagem antes do filtro (ex.: "[e2e_notification]").
+{
+  const junk = ['e2e_notification', 'notification_template', 'notification', 'gp2', 'protocol', 'call_log', 'ciphertext', 'broadcast_notification', 'newsletter_notification'].map((t) => `[${t}]`);
+  const marks = junk.map(() => '?').join(',');
+  const hit = db.prepare(`SELECT DISTINCT contact_id FROM messages WHERE body IN (${marks})`).all(...junk);
+  if (hit.length) {
+    db.prepare(`DELETE FROM messages WHERE body IN (${marks})`).run(...junk);
+    const last = db.prepare('SELECT body, created_at FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 1');
+    const upd = db.prepare('UPDATE contacts SET last_message = ?, last_message_at = ? WHERE id = ?');
+    for (const { contact_id } of hit) {
+      const m = last.get(contact_id);
+      upd.run(m ? m.body : null, m ? m.created_at : null, contact_id);
+    }
+  }
+}

@@ -1,5 +1,5 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api } from '../api.js';
+import { api, url, query } from '../api.js';
 import { icon, esc, toast, modal, parseDate } from '../ui.js';
 
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -11,7 +11,7 @@ const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes
 
 export default {
   mount(root) {
-    let tab = new URLSearchParams(location.search).get('aba') || 'contas';
+    let tab = query().get('aba') || 'contas';
     let d = null;
     root.innerHTML = `<div class="page">
       <div class="page-head"><div><h1>Administração</h1><p>Planos, tokens e clientes da sua plataforma. Só você vê esta tela.</p></div></div>
@@ -130,7 +130,7 @@ export default {
       const t = e.target.closest('[data-tab]');
       if (t) {
         tab = t.dataset.tab;
-        history.replaceState({}, '', `/app/admin?aba=${tab}`);
+        history.replaceState({}, '', url(`/app/admin?aba=${tab}`));
         return draw();
       }
       try {

@@ -179,3 +179,18 @@ sudo PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
 sudo chown -R zayed:zayed /opt/zayed-ai
 sudo systemctl start zayed-ai
 ```
+
+## 8. Instalar numa pasta do site (ex.: `/zayed-app/`)
+
+O sistema funciona sem nenhuma alteração nos arquivos de três jeitos:
+
+1. **Na raiz de um domínio ou subdomínio** (`https://app.seudominio.com/app/...`): o Nginx repassa tudo para o Node.
+2. **Numa pasta, com o Node atrás do Nginx** (`https://seudominio.com/zayed-app/app/...`): o Nginx repassa
+   `/zayed-app/` para o Node. Se ele não tirar a pasta do endereço, coloque `BASE_PATH=/zayed-app` no `.env`.
+3. **Arquivos da pasta `public/` servidos numa pasta do site + uma ponte para o servidor**
+   (`https://seudominio.com/zayed-app/app.html#/app/...`): as telas ficam depois do `#`. Na pasta `/zayed-app`,
+   os pedidos ao servidor vão para a ponte `/zayed/index.php?p=/api/...`. Para usar outra ponte, coloque
+   `<script>window.__ZAYED_BASE__ = '/sua/ponte?p=';</script>` no `<head>` das páginas.
+
+Não altere os arquivos do sistema no servidor: as atualizações do GitHub substituem tudo. Se já houver
+alterações locais, descarte-as antes de atualizar (`sudo git checkout -- . && sudo git pull`).
