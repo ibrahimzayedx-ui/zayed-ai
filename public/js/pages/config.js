@@ -8,13 +8,16 @@ import connection from './connection.js';
 import webhooks from './webhooks.js';
 import outHooks from './outHooks.js';
 import voices from './voices.js';
-import { profile, security, devices, service, plan } from './settings.js';
+import { profile, security, devices, service } from './settings.js';
+import { myPlan, subscription, credits } from './billing.js';
 
 const GROUPS = [
   { label: 'Conta', items: [
     { key: 'perfil', label: 'Perfil', icon: 'user', page: profile },
     { key: 'equipe', label: 'Equipe', icon: 'headset', page: team, admin: true },
-    { key: 'plano', label: 'Meu plano', icon: 'chart', page: plan, admin: true },
+    { key: 'plano', label: 'Meu plano', icon: 'chart', page: myPlan, admin: true },
+    { key: 'assinatura', label: 'Assinatura', icon: 'card', page: subscription, admin: true },
+    { key: 'creditos', label: 'Créditos', icon: 'sparkle', page: credits, admin: true },
     { key: 'seguranca', label: 'Segurança', icon: 'shield', page: security },
   ] },
   { label: 'Atendimento', items: [

@@ -488,7 +488,7 @@ function planFields(b) {
   const name = String(b.name || '').trim().slice(0, 60);
   if (!name) throw fail(400, 'Dê um nome ao plano.');
   const price = int(b.price_cents, 100, 1e8);
-  return [name, String(b.description || '').trim().slice(0, 200), price, int(b.days, 1, 366) || 30, int(b.max_connections, 1, 50), int(b.max_members, 1, 500),
+  return [name, String(b.description || '').trim().slice(0, 200), price, int(b.days || 30, 1, 366), int(b.max_connections, 1, 50), int(b.max_members, 1, 500),
     b.voice ? 1 : 0, int(b.max_voices, 0, 100), int(b.monthly_tokens, 0, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1, int(b.position, 0, 999)];
 }
 billingRouter.post('/admin/plans', superOnly, wrap(async (req, res) => {

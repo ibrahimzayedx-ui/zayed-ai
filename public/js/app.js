@@ -12,6 +12,8 @@ import config from './pages/config.js';
 import referral from './pages/referral.js';
 import news from './pages/news.js';
 import help from './pages/help.js';
+import admin from './pages/admin.js';
+import { checkout } from './pages/billing.js';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -27,6 +29,7 @@ const ACCOUNT = [
   { path: '/app/novidades', label: 'Novidades', icon: 'megaphone' },
   { path: '/app/ajuda', label: 'Ajuda', icon: 'question' },
   { path: '/app/configuracoes', label: 'Configurações', icon: 'gear' },
+  { path: '/app/admin', label: 'Administração', icon: 'shield', super: true },
 ];
 
 // Endereços antigos que viraram seções de Configurações.
@@ -44,6 +47,8 @@ const ROUTES = [
   { re: /^\/app\/indique\/?$/, page: referral, admin: true },
   { re: /^\/app\/novidades\/?$/, page: news },
   { re: /^\/app\/ajuda\/?$/, page: help },
+  { re: /^\/app\/admin\/?$/, page: admin, super: true },
+  { re: /^\/app\/checkout\/?$/, page: checkout, admin: true },
 ];
 
 const isAgent = () => auth.user?.role === 'agent';
@@ -61,7 +66,7 @@ export function navigate(path, { replace = false } = {}) {
 
 function navHtml(items) {
   const path = location.pathname.replace(/\/$/, '') || '/app';
-  return items.filter((item) => !(item.admin && isAgent())).map((item) => {
+  return items.filter((item) => !(item.admin && isAgent()) && !(item.super && !auth.user?.is_super)).map((item) => {
     const active = item.path === '/app' ? path === '/app' : path.startsWith(item.path);
     const n = item.badge === 'unread' ? state.unread : 0;
     const count = n ? `<span class="count">${n > 99 ? '99+' : n}</span>` : '';
@@ -116,7 +121,7 @@ function render() {
   if (moved) return navigate(`/app/configuracoes/${MOVED[moved[1]]}`, { replace: true });
   const route = ROUTES.find((r) => r.re.test(path));
   const home = isAgent() ? '/app/conversas' : '/app';
-  if (!route || (route.admin && isAgent())) return navigate(home, { replace: true });
+  if (!route || (route.admin && isAgent()) || (route.super && !auth.user?.is_super)) return navigate(home, { replace: true });
   const params = path.match(route.re).slice(1);
 
   renderNav();
@@ -234,7 +239,7 @@ function boot() {
   // Atualiza os dados do acesso (papel pode ter mudado); se mudou, redesenha o menu.
   api('/auth/me')
     .then(({ user, token }) => {
-      const changed = user.role !== auth.user?.role;
+      const changed = user.role !== auth.user?.role || !!user.is_super !== !!auth.user?.is_super;
       auth.save({ token: token || auth.token, user });
       paintUser();
       if (changed) render();

@@ -1,0 +1,201 @@
+// Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
+import { api } from '../api.js';
+import { icon, esc, toast, modal, parseDate } from '../ui.js';
+
+const num = (n) => Number(n || 0).toLocaleString('pt-BR');
+const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const date = (s) => (s ? parseDate(s).toLocaleDateString('pt-BR') : '—');
+const cents = (v) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
+const money = (c) => (c / 100).toFixed(2).replace('.', ',');
+const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['ajustes', 'Ajustes']];
+
+export default {
+  mount(root) {
+    let tab = new URLSearchParams(location.search).get('aba') || 'contas';
+    let d = null;
+    root.innerHTML = `<div class="page">
+      <div class="page-head"><div><h1>Administração</h1><p>Planos, tokens e clientes da sua plataforma. Só você vê esta tela.</p></div></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="tabs" id="tabs"></div>
+      <div id="body"><div class="loading">Carregando…</div></div></div>`;
+    const $ = (s) => root.querySelector(s);
+
+    const load = async () => {
+      d = await api('/admin/overview');
+      draw();
+    };
+    function draw() {
+      const active = d.accounts.filter((a) => a.active && !a.super && !a.trial).length;
+      const trial = d.accounts.filter((a) => a.trial).length;
+      $('#kpis').innerHTML = [
+        ['Clientes', d.accounts.filter((a) => !a.super).length, 'contas criadas'],
+        ['Assinantes ativos', active, 'com plano pago em dia'],
+        ['Em teste grátis', trial, `${d.settings.trial_days} dias de teste`],
+        ['Recebido em 30 dias', brl(d.revenue_30d), 'pagamentos confirmados'],
+      ].map(([l, v, s]) => `<div class="card card-pad kpi"><div class="muted small">${l}</div><div class="kpi-v">${v}</div><div class="muted small">${s}</div></div>`).join('');
+      $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('');
+      $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes }[tab]();
+    }
+
+    const contas = () => `<div class="card"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Válido até</th><th>Tokens</th><th>Criado em</th><th></th></tr></thead><tbody>
+      ${d.accounts.map((a) => `<tr>
+        <td><b>${esc(a.name)}</b><div class="muted small">${esc(a.email)}</div></td>
+        <td>${a.super ? '<span class="badge ok">Administrador</span>' : a.unlimited ? '<span class="badge ok">Liberado</span>' : a.active ? `${esc(a.plan || '')} ${a.trial ? '<span class="badge warn">teste</span>' : '<span class="badge ok">ativo</span>'}` : `<span class="badge danger">${a.plan ? 'vencido' : 'sem plano'}</span>`}</td>
+        <td>${a.super || a.unlimited ? '—' : date(a.plan_until)}</td>
+        <td>${a.super || a.unlimited ? '∞' : num(a.tokens)}</td>
+        <td>${date(a.created_at)}</td>
+        <td>${a.super ? '' : `<button class="btn btn-sm" data-acc="${a.id}">Gerenciar</button>`}</td></tr>`).join('')}
+      </tbody></table></div>`;
+
+    const planos = () => `<div class="row-actions"><button class="btn btn-primary" data-newplan>${icon('plus')} Novo plano</button></div>
+      <div class="card"><table class="table"><thead><tr><th>Plano</th><th>Preço</th><th>Números</th><th>Equipe</th><th>Voz</th><th>Tokens/período</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${d.plans.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.featured ? ' <span class="badge ok">destaque</span>' : ''}<div class="muted small">${esc(p.description)}</div></td>
+        <td>${p.price} <span class="muted small">/ ${p.days} dias</span></td><td>${p.max_connections}</td><td>${p.max_members}</td>
+        <td>${p.voice ? `sim, ${p.max_voices} ${p.max_voices === 1 ? 'voz' : 'vozes'}` : 'não'}</td><td>${num(p.monthly_tokens)}</td>
+        <td>${p.active ? '<span class="badge ok">à venda</span>' : '<span class="badge">escondido</span>'}</td>
+        <td><button class="btn btn-sm" data-plan="${p.id}">${icon('edit')} Editar</button></td></tr>`).join('')}
+      </tbody></table></div>`;
+
+    const pacotes = () => `<div class="row-actions"><button class="btn btn-primary" data-newpack>${icon('plus')} Novo pacote</button></div>
+      <div class="card"><table class="table"><thead><tr><th>Tokens</th><th>Preço</th><th>A cada mil</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${d.packs.map((p) => `<tr><td><b>${num(p.tokens)}</b>${p.featured ? ' <span class="badge ok">mais vendido</span>' : ''}</td><td>${p.price}</td>
+        <td>${brl(p.price_cents / (p.tokens / 1000))}</td><td>${p.active ? '<span class="badge ok">à venda</span>' : '<span class="badge">escondido</span>'}</td>
+        <td><button class="btn btn-sm" data-pack="${p.id}">${icon('edit')} Editar</button></td></tr>`).join('')}
+      </tbody></table></div>`;
+
+    const STATUS = { paid: ['ok', 'Pago'], pending: ['warn', 'Aguardando'], expired: ['', 'Expirado'], failed: ['danger', 'Falhou'] };
+    const pagamentos = () => `<div class="card">${d.payments.length ? `<table class="table"><thead><tr><th>Data</th><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${d.payments.map((p) => `<tr><td>${date(p.created_at)}</td><td>${esc(p.user_name)}<div class="muted small">${esc(p.user_email)}</div></td><td>${esc(p.description)}</td><td>${p.amount}</td>
+        <td><span class="badge ${STATUS[p.status]?.[0] || ''}">${STATUS[p.status]?.[1] || p.status}</span></td>
+        <td>${['pending', 'expired'].includes(p.status) ? `<button class="btn btn-sm" data-settle="${p.id}" title="Use quando receber o valor por fora">Confirmar recebido</button>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : '<div class="card-pad muted">Nenhum pagamento ainda.</div>'}</div>`;
+
+    const ajustes = () => {
+      const s = d.settings;
+      return `<form class="card card-pad" id="setForm" style="max-width:720px">
+        <h2>Teste grátis</h2>
+        <div class="grid-2">
+          <div class="field"><label>Dias de teste para contas novas</label><input class="input" type="number" min="0" max="90" name="trial_days" value="${s.trial_days}" /><span class="hint">0 = sem teste: a conta nasce sem plano.</span></div>
+          <div class="field"><label>Plano usado no teste</label><select class="select" name="trial_plan_id">${d.plans.map((p) => `<option value="${p.id}" ${p.id === s.trial_plan_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+          <div class="field"><label>Tokens de voz no teste</label><input class="input" type="number" min="0" name="trial_tokens" value="${s.trial_tokens}" /></div>
+          <div class="field"><label>Custo para clonar uma voz (tokens)</label><input class="input" type="number" min="0" name="clone_cost" value="${s.clone_cost}" /></div>
+        </div>
+        <h2>Voz com IA (ElevenLabs)</h2>
+        <p class="muted small">Uma chave só, da sua conta na ElevenLabs. Os clientes não colocam chave: eles gastam tokens comprados de você.</p>
+        <div class="field"><label>Chave da API ${s.eleven_key_hint ? `(atual: ${esc(s.eleven_key_hint)})` : s.eleven_env ? '(usando a do .env)' : '(não configurada)'}</label>
+          <input class="input" type="password" autocomplete="off" name="eleven_key" placeholder="${s.eleven_key_hint ? 'Deixe vazio para manter' : 'sk_…'}" /></div>
+        <h2>Pagamento</h2>
+        <div class="notice">${icon(d.payment.mercadopago ? 'check' : 'alert')}<span>${d.payment.mercadopago
+          ? `Mercado Pago ligado (Pix). ${d.payment.public_url.startsWith('https://') ? 'Avisos automáticos ativos.' : 'Defina PUBLIC_URL com https:// no .env para a confirmação chegar na hora; sem isso o sistema confere sozinho enquanto o cliente está na tela do Pix.'}`
+          : d.payment.fake ? 'Modo de teste: os Pix são de mentira e podem ser simulados.' : 'Pagamento não configurado. Coloque MP_ACCESS_TOKEN (Mercado Pago › Suas integrações › Credenciais de produção) no arquivo .env do servidor e reinicie.'}</span></div>
+        <button class="btn btn-primary" type="submit">Salvar ajustes</button>
+      </form>`;
+    };
+
+    function planForm(p = {}) {
+      return `<div class="grid-2">
+        <div class="field"><label>Nome</label><input class="input" name="name" value="${esc(p.name || '')}" /></div>
+        <div class="field"><label>Preço (R$)</label><input class="input" name="price" inputmode="decimal" value="${p.price_cents ? money(p.price_cents) : ''}" placeholder="97,00" /></div>
+        <div class="field" style="grid-column:1/-1"><label>Descrição curta</label><input class="input" name="description" value="${esc(p.description || '')}" /></div>
+        <div class="field"><label>Dias de validade</label><input class="input" type="number" name="days" value="${p.days || 30}" /></div>
+        <div class="field"><label>Ordem na tela</label><input class="input" type="number" name="position" value="${p.position || 0}" /></div>
+        <div class="field"><label>Números de WhatsApp</label><input class="input" type="number" name="max_connections" value="${p.max_connections || 1}" /></div>
+        <div class="field"><label>Pessoas na equipe</label><input class="input" type="number" name="max_members" value="${p.max_members || 1}" /></div>
+        <div class="field"><label>Vozes clonadas</label><input class="input" type="number" name="max_voices" value="${p.max_voices || 0}" /></div>
+        <div class="field"><label>Tokens de voz por período</label><input class="input" type="number" name="monthly_tokens" value="${p.monthly_tokens || 0}" /></div>
+      </div>
+      <label class="check-row"><input type="checkbox" name="voice" ${p.voice ? 'checked' : ''} /> <span>Inclui voz com IA</span></label>
+      <label class="check-row"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''} /> <span>Destacar como "mais escolhido"</span></label>
+      <label class="check-row"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''} /> <span>À venda (desmarque para esconder; quem já tem continua com ele)</span></label>`;
+    }
+    const planBody = (f) => ({
+      name: f.name.value, description: f.description.value, price_cents: cents(f.price.value), days: f.days.value, position: f.position.value,
+      max_connections: f.max_connections.value, max_members: f.max_members.value, max_voices: f.max_voices.value, monthly_tokens: f.monthly_tokens.value,
+      voice: f.voice.checked, featured: f.featured.checked, active: f.active.checked,
+    });
+    const packForm = (p = {}) => `<div class="grid-2">
+        <div class="field"><label>Tokens</label><input class="input" type="number" name="tokens" value="${p.tokens || ''}" placeholder="10000" /></div>
+        <div class="field"><label>Preço (R$)</label><input class="input" name="price" inputmode="decimal" value="${p.price_cents ? money(p.price_cents) : ''}" placeholder="19,90" /></div></div>
+      <label class="check-row"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''} /> <span>Destacar como "mais vendido"</span></label>
+      <label class="check-row"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''} /> <span>À venda</span></label>`;
+    const packBody = (f) => ({ tokens: f.tokens.value, price_cents: cents(f.price.value), featured: f.featured.checked, active: f.active.checked });
+
+    root.addEventListener('click', async (e) => {
+      const t = e.target.closest('[data-tab]');
+      if (t) {
+        tab = t.dataset.tab;
+        history.replaceState({}, '', `/app/admin?aba=${tab}`);
+        return draw();
+      }
+      try {
+        if (e.target.closest('[data-newplan]') || e.target.closest('[data-plan]')) {
+          const p = d.plans.find((x) => x.id === Number(e.target.closest('[data-plan]')?.dataset.plan));
+          return modal({ title: p ? `Editar ${p.name}` : 'Novo plano', body: planForm(p), confirm: 'Salvar', onConfirm: async (f) => {
+            await api(p ? `/admin/plans/${p.id}` : '/admin/plans', { method: p ? 'PUT' : 'POST', body: planBody(f) });
+            toast('Plano salvo.');
+            await load();
+          } });
+        }
+        if (e.target.closest('[data-newpack]') || e.target.closest('[data-pack]')) {
+          const p = d.packs.find((x) => x.id === Number(e.target.closest('[data-pack]')?.dataset.pack));
+          return modal({ title: p ? 'Editar pacote' : 'Novo pacote', body: packForm(p), confirm: 'Salvar', onConfirm: async (f) => {
+            await api(p ? `/admin/packs/${p.id}` : '/admin/packs', { method: p ? 'PUT' : 'POST', body: packBody(f) });
+            toast('Pacote salvo.');
+            await load();
+          } });
+        }
+        const acc = e.target.closest('[data-acc]');
+        if (acc) {
+          const a = d.accounts.find((x) => x.id === Number(acc.dataset.acc));
+          return modal({
+            title: a.name,
+            body: `<p class="muted small">${esc(a.email)} · ${a.active ? `plano ${esc(a.plan || '')} até ${date(a.plan_until)}` : 'sem plano ativo'} · ${num(a.tokens)} tokens</p>
+              <div class="grid-2">
+                <div class="field"><label>Dar plano</label><select class="select" name="plan_id"><option value="">Não mudar</option>${d.plans.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+                <div class="field"><label>Por quantos dias</label><input class="input" type="number" name="days" placeholder="o padrão do plano" /></div>
+                <div class="field"><label>Somar tokens</label><input class="input" type="number" name="tokens" placeholder="ex.: 5000 (ou -5000 para tirar)" /></div>
+              </div>
+              <label class="check-row"><input type="checkbox" name="unlimited" ${a.unlimited ? 'checked' : ''} /> <span>Liberar tudo (sem limites e sem gastar tokens)</span></label>
+              <label class="check-row"><input type="checkbox" name="end_plan" /> <span>Encerrar o plano agora</span></label>`,
+            confirm: 'Aplicar',
+            onConfirm: async (f) => {
+              await api(`/admin/accounts/${a.id}`, { method: 'POST', body: {
+                plan_id: f.plan_id.value ? Number(f.plan_id.value) : undefined, days: f.days.value || undefined,
+                tokens: Number(f.tokens.value) || undefined, unlimited: f.unlimited.checked, end_plan: f.end_plan.checked,
+              } });
+              toast('Conta atualizada.');
+              await load();
+            },
+          });
+        }
+        const st = e.target.closest('[data-settle]');
+        if (st) {
+          return modal({ title: 'Confirmar pagamento recebido?', text: 'Use só se você recebeu este valor por fora (transferência, dinheiro). O plano ou os tokens serão liberados na hora.', confirm: 'Confirmar', onConfirm: async () => {
+            await api(`/admin/payments/${st.dataset.settle}/settle`, { method: 'POST' });
+            toast('Pagamento confirmado e liberado.');
+            await load();
+          } });
+        }
+      } catch (er) {
+        toast(er.message, 'error');
+      }
+    });
+    root.addEventListener('submit', async (e) => {
+      if (e.target.id !== 'setForm') return;
+      e.preventDefault();
+      const f = e.target;
+      try {
+        await api('/admin/settings', { method: 'PUT', body: {
+          trial_days: f.trial_days.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value,
+          ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
+        } });
+        toast('Ajustes salvos.');
+        await load();
+      } catch (er) {
+        toast(er.message, 'error');
+      }
+    });
+
+    load().catch((er) => ($('#body').textContent = er.message));
+  },
+};

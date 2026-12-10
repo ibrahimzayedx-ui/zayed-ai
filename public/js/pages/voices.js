@@ -35,18 +35,34 @@ export default {
     let audio = null;
 
     function drawKey() {
-      $('#keyBox').innerHTML = state.configured
-        ? `<div class="voice-key ok">${icon('check')}<span>ElevenLabs ligada (${esc(state.key_hint)})${state.from_env ? ' pelo arquivo .env do servidor' : ''}. Os áudios usam os créditos dessa conta.</span>
-            ${state.from_env ? '' : '<button class="btn btn-sm" data-key>Trocar chave</button><button class="btn btn-sm btn-ghost btn-danger" data-unkey>Desligar</button>'}</div>`
-        : `<div class="voice-key">${icon('alert')}<span>Para clonar vozes e gerar áudios, ligue uma conta da <b>ElevenLabs</b> (serviço pago de vozes). Crie a chave em elevenlabs.io › Developers › API Keys.</span>
-            <button class="btn btn-sm btn-primary" data-key>Ligar ElevenLabs</button></div>`;
-      $('#clone').classList.toggle('off', !state.configured);
+      const n = (v) => Number(v || 0).toLocaleString('pt-BR');
+      const b = state.billing || {};
+      let html;
+      if (state.super) {
+        html = state.configured && !state.fake
+          ? `<div class="voice-key ok">${icon('check')}<span>ElevenLabs da plataforma ligada (${esc(state.key_hint)})${state.from_env ? ' pelo arquivo .env' : ''}. Seus clientes usam esta chave e pagam em tokens.</span>
+              ${state.from_env ? '' : '<button class="btn btn-sm" data-key>Trocar chave</button><button class="btn btn-sm btn-ghost btn-danger" data-unkey>Desligar</button>'}</div>`
+          : `<div class="voice-key">${icon('alert')}<span>${state.fake ? 'Modo de teste: a ElevenLabs está sendo simulada. ' : ''}Ligue a conta da plataforma na <b>ElevenLabs</b> (elevenlabs.io › Developers › API Keys). Os clientes não precisam de conta lá: eles gastam tokens comprados de você.</span>
+              <button class="btn btn-sm btn-primary" data-key>Ligar ElevenLabs</button></div>`;
+      } else if (!state.configured) {
+        html = `<div class="voice-key">${icon('alert')}<span>A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.</span></div>`;
+      } else if (!b.active || !b.limits?.voice) {
+        html = `<div class="voice-key">${icon('alert')}<span>${!b.active ? 'Sua conta está sem plano ativo.' : 'Seu plano não inclui voz com IA.'} Para clonar vozes e gerar áudios, escolha um plano com voz.</span>
+          <a class="btn btn-sm btn-primary" href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>`;
+      } else {
+        html = `<div class="voice-key ok">${icon('sparkle')}<span>${b.unlimited ? 'Tokens ilimitados.' : `Você tem <b>${n(b.tokens.total)} tokens</b>.`} Clonar uma voz custa ${n(state.clone_cost)} tokens e cada caractere de áudio gerado custa 1 token. Seu plano permite ${b.unlimited ? 'vozes sem limite' : `${n(state.max_voices)} ${state.max_voices === 1 ? 'voz' : 'vozes'}`}.</span>
+          ${b.unlimited ? '' : '<a class="btn btn-sm" href="/app/configuracoes/creditos" data-link>Comprar tokens</a>'}</div>`;
+      }
+      $('#keyBox').innerHTML = html;
+      const can = state.configured && (state.super || (b.active && b.limits?.voice));
+      state.canClone = can;
+      $('#clone').classList.toggle('off', !can);
     }
     function drawFiles() {
       const total = files.reduce((a, f) => a + f.size, 0);
       $('#picked').innerHTML = files.map((f, i) => `<div class="pick-row">${icon('mic', 'mini')}<span>${esc(f.name)}</span><span class="muted small">${mb(f.size)}</span><button type="button" class="btn btn-sm btn-ghost btn-icon" data-rm="${i}">${icon('x')}</button></div>`).join('')
         + (files.length ? `<div class="muted small">${files.length} de ${MAX_FILES} · ${mb(total)} de 55 MB</div>` : '');
-      $('#go').disabled = !files.length || !state.configured;
+      $('#go').disabled = !files.length || !state.canClone;
     }
     function drawList() {
       $('#list').innerHTML = state.voices.length ? state.voices.map((v) => `
@@ -59,7 +75,8 @@ export default {
         </div>`).join('') : 'Nenhuma voz ainda. Clone a primeira ao lado.';
     }
     const load = async () => {
-      state = await api('/voices');
+      const [vz, bill] = await Promise.all([api('/voices'), api('/billing').catch(() => null)]);
+      state = { ...vz, billing: bill };
       drawKey();
       drawList();
       drawFiles();

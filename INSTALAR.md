@@ -65,7 +65,13 @@ JWT_SECRET=COLE_AQUI
 TRUST_PROXY=1
 # Caminho do Chrome instalado acima
 CHROME_PATH=/usr/bin/google-chrome
-# Opcional: agentes de voz
+# Pix pelo Mercado Pago (Access Token de produção)
+MP_ACCESS_TOKEN=
+# Endereço público, para o Mercado Pago avisar quando o Pix for pago
+PUBLIC_URL=https://app.seudominio.com.br
+# Administrador da plataforma (se vazio, é a primeira conta criada)
+SUPER_ADMIN_EMAILS=
+# Opcional: voz com IA (também pode ser colocada em Administração › Ajustes)
 # ELEVENLABS_API_KEY=
 ```
 
@@ -144,6 +150,9 @@ sudo ufw allow OpenSSH && sudo ufw allow 'Nginx Full' && sudo ufw enable
 ```
 
 ## 5. Primeiro acesso
+
+**A primeira conta criada vira a administradora da plataforma** (tudo liberado, menu Administração),
+a não ser que `SUPER_ADMIN_EMAILS` esteja preenchido. Crie a sua conta antes de liberar o acesso a clientes.
 
 Abra `https://app.seudominio.com.br`, crie a conta e vá em **Configurações › Conexões** para ler o
 QR Code do WhatsApp.

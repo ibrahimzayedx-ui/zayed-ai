@@ -2,6 +2,11 @@
 import { icon } from '../ui.js';
 
 const NEWS = [
+  { date: '10/12/2026', tag: 'Novo', title: 'Planos e tokens de voz', items: [
+    'Assinatura com planos e pagamento por Pix.',
+    'Créditos: compre pacotes de tokens para gerar áudio com voz clonada.',
+    'Meu plano mostra o que sua conta está usando e quantos tokens restam.',
+  ] },
   { date: '10/12/2026', tag: 'Novo', title: 'Painel reorganizado', items: [
     'Menu lateral com as seções Menu e Conta, rolagem própria e modo recolhido (só ícones).',
     'Configurações com submenu: Conta, Atendimento e Avançado.',

@@ -1,0 +1,287 @@
+// Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
+import { api, auth } from '../api.js';
+import { icon, esc, toast, parseDate } from '../ui.js';
+
+const num = (n) => Number(n || 0).toLocaleString('pt-BR');
+const short = (n) => (n >= 1000 ? `${num(Math.round(n / 100) / 10)}k`.replace(',0k', 'k') : num(n));
+const date = (s) => (s ? parseDate(s).toLocaleDateString('pt-BR') : '—');
+const perThousand = (p) => (p.price_cents / (p.tokens / 1000) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+const head = (title, sub) => `<div class="page-head"><div><h1>${title}</h1><p>${sub}</p></div></div>`;
+
+function statusCard(b) {
+  if (b.unlimited) {
+    return `<div class="card card-pad bill-status ok">${icon('sparkle')}<div><b>${b.super ? 'Administrador da plataforma' : 'Conta liberada'}</b>
+      <div class="muted small">Tudo liberado, sem limites e sem gastar tokens.</div></div></div>`;
+  }
+  if (!b.active) {
+    return `<div class="card card-pad bill-status off">${icon('alert')}<div><b>${b.plan ? `Plano ${esc(b.plan.name)} vencido` : 'Sem plano'}</b>
+      <div class="muted small">O robô não responde enquanto a conta estiver sem plano ativo.</div></div>
+      <a class="btn btn-primary" href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>`;
+  }
+  return `<div class="card card-pad bill-status ${b.trial ? 'trial' : 'ok'}">${icon(b.trial ? 'hourglass' : 'check')}<div>
+      <b>${b.trial ? `Teste grátis do plano ${esc(b.plan.name)}` : `Plano ${esc(b.plan.name)}`}</b>
+      <div class="muted small">${b.trial ? 'Termina' : 'Válido até'} ${date(b.plan_until)} · ${b.days_left} ${b.days_left === 1 ? 'dia' : 'dias'} restantes</div></div>
+      <a class="btn" href="/app/configuracoes/assinatura" data-link>${b.trial ? 'Assinar agora' : 'Renovar ou mudar'}</a></div>`;
+}
+
+// ---------- Meu plano ----------
+export const myPlan = {
+  mount(root) {
+    root.innerHTML = `<div class="page">${head('Meu plano', 'Sua assinatura, o que está usando e quantos tokens de voz restam.')}
+      <div id="body"><div class="loading">Carregando…</div></div></div>`;
+    api('/billing').then((b) => {
+      const L = b.limits;
+      const lim = (v) => (v >= 9999 ? 'sem limite' : num(v));
+      const bar = (label, ic, used, max, note) => `
+        <div class="card card-pad usage">
+          <div class="u-top">${icon(ic)}<span>${label}</span></div>
+          <div class="u-num"><b>${num(used)}</b> <span class="muted">de ${lim(max)}</span></div>
+          ${max < 9999 ? `<div class="u-bar"><span style="width:${max ? Math.min(100, (used / max) * 100) : 100}%"></span></div>` : ''}
+          <div class="muted small">${note}</div>
+        </div>`;
+      root.querySelector('#body').innerHTML = `${statusCard(b)}
+        <div class="usage-grid">
+          ${bar('Números de WhatsApp', 'whatsapp', b.usage.connections, L.connections, 'Conectados nesta conta.')}
+          ${bar('Pessoas na equipe', 'headset', b.usage.members, L.members, 'Contando você.')}
+          ${bar('Vozes clonadas', 'mic', b.usage.voices, L.voice ? L.voices : 0, L.voice ? 'Agentes de voz.' : 'Seu plano não inclui voz.')}
+          <div class="card card-pad usage">
+            <div class="u-top">${icon('sparkle')}<span>Tokens de voz</span></div>
+            <div class="u-num"><b>${b.unlimited ? '∞' : num(b.tokens.total)}</b></div>
+            <div class="muted small">${b.unlimited ? 'Sem gasto de tokens.' : `${num(b.tokens.plan)} do plano + ${num(b.tokens.extra)} extras`}</div>
+            ${b.unlimited ? '' : '<a class="btn btn-sm" style="margin-top:10px" href="/app/configuracoes/creditos" data-link>Comprar tokens</a>'}
+          </div>
+        </div>
+        <p class="muted small">1 token = 1 caractere transformado em áudio. Clonar uma voz custa ${num(b.clone_cost)} tokens. Áudios com texto repetido não gastam de novo.</p>`;
+    }).catch((e) => (root.querySelector('#body').textContent = e.message));
+  },
+};
+
+// ---------- Assinatura ----------
+export const subscription = {
+  mount(root, _p, ctx) {
+    root.innerHTML = `<div class="page">${head('Assinatura', 'Escolha o plano da sua conta. O pagamento é por Pix e vale pelo período do plano.')}
+      <div id="body"><div class="loading">Carregando…</div></div></div>`;
+    Promise.all([api('/billing'), api('/billing/payments').catch(() => [])]).then(([b, pays]) => {
+      const cur = b.active && !b.trial ? b.plan?.id : null;
+      const feat = (ok, text) => `<li class="${ok ? '' : 'no'}">${icon(ok ? 'check' : 'x', 'mini')} ${text}</li>`;
+      root.querySelector('#body').innerHTML = `${statusCard(b)}
+        <div class="plan-grid">${b.plans.map((p) => `
+          <div class="card plan-card ${p.featured ? 'featured' : ''} ${p.id === cur ? 'current' : ''}">
+            ${p.featured ? '<span class="plan-flag">mais escolhido</span>' : ''}
+            <h3>${esc(p.name)}</h3>
+            <p class="muted small">${esc(p.description)}</p>
+            <div class="plan-price"><b>${p.price}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
+            <ul class="plan-feats">
+              ${feat(true, `${p.max_connections} ${p.max_connections === 1 ? 'número' : 'números'} de WhatsApp`)}
+              ${feat(true, `${p.max_members} ${p.max_members === 1 ? 'pessoa' : 'pessoas'} na equipe`)}
+              ${feat(true, 'Automações, chat ao vivo e métricas')}
+              ${feat(p.voice, p.voice ? `Voz com IA: até ${p.max_voices} ${p.max_voices === 1 ? 'voz clonada' : 'vozes clonadas'}` : 'Sem voz com IA')}
+              ${feat(p.monthly_tokens > 0, p.monthly_tokens ? `${num(p.monthly_tokens)} tokens de voz por período` : 'Sem tokens de voz incluídos')}
+            </ul>
+            ${b.unlimited ? '<button class="btn" disabled>Conta liberada</button>'
+              : `<button class="btn ${p.featured ? 'btn-primary' : ''}" data-plan="${p.id}">${p.id === cur ? 'Renovar' : b.active && !b.trial ? 'Mudar para este' : 'Assinar'}</button>`}
+          </div>`).join('')}</div>
+        <p class="muted small">Renovar o mesmo plano soma os dias à validade atual. Ao mudar de plano, ele começa no dia do pagamento. Os tokens do plano são renovados a cada pagamento; os tokens comprados à parte nunca expiram.</p>
+        ${pays.length ? `<div class="card card-pad"><h2>Pagamentos</h2><table class="table"><thead><tr><th>Data</th><th>Descrição</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
+          ${pays.map((p) => `<tr><td>${date(p.created_at)}</td><td>${esc(p.description)}</td><td>${p.amount}</td><td>${payBadge(p)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      root.querySelector('#body').onclick = (e) => {
+        const btn = e.target.closest('[data-plan]');
+        if (btn) ctx.navigate(`/app/checkout?tipo=plano&id=${btn.dataset.plan}`);
+      };
+    }).catch((e) => (root.querySelector('#body').textContent = e.message));
+  },
+};
+
+function payBadge(p) {
+  const m = { paid: ['ok', 'Pago'], pending: ['warn', 'Aguardando Pix'], expired: ['', 'Expirado'], failed: ['danger', 'Não concluído'] }[p.status] || ['', p.status];
+  return `<span class="badge ${m[0]}">${m[1]}</span>`;
+}
+
+// ---------- Créditos ----------
+const KIND = { trial: 'Teste grátis', plan: 'Plano', pack: 'Pacote comprado', admin: 'Ajuste', tts: 'Áudio gerado', clone: 'Voz clonada', refund: 'Devolução' };
+export const credits = {
+  mount(root, _p, ctx) {
+    root.innerHTML = `<div class="page">${head('Créditos', 'Tokens para gerar áudio com voz clonada nas automações.')}
+      <div id="body"><div class="loading">Carregando…</div></div></div>`;
+    Promise.all([api('/billing'), api('/billing/ledger').catch(() => [])]).then(([b, led]) => {
+      root.querySelector('#body').innerHTML = `
+        <div class="card card-pad credit-hero">
+          <div><div class="muted small">Saldo de tokens</div><div class="credit-total">${b.unlimited ? '∞' : num(b.tokens.total)} <span>tokens</span></div>
+            ${b.unlimited ? '' : `<div class="muted small">${num(b.tokens.plan)} do plano · ${num(b.tokens.extra)} comprados</div>`}</div>
+          <p class="muted small">Os tokens comprados aqui não vencem quando o plano renova, mas só podem ser usados com uma assinatura ativa. 1 token = 1 caractere de áudio.</p>
+        </div>
+        ${!b.active && !b.unlimited ? `<div class="notice">${icon('alert')}<span>Assine um plano antes de comprar tokens. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a></span></div>` : ''}
+        ${b.active && !b.limits.voice && !b.unlimited ? `<div class="notice">${icon('alert')}<span>Seu plano não inclui voz com IA. <a href="/app/configuracoes/assinatura" data-link>Mudar de plano</a></span></div>` : ''}
+        <div class="pack-grid">${b.packs.map((p) => `
+          <div class="card pack-card ${p.featured ? 'featured' : ''}">
+            ${p.featured ? '<span class="plan-flag">mais vendido</span>' : ''}
+            <div class="v-ico">${icon('mic')}</div>
+            <div class="pack-tokens">${short(p.tokens)}</div>
+            <div class="muted small">tokens para áudio com IA</div>
+            <div class="pack-price">${p.price}</div>
+            <div class="muted small">${perThousand(p)} a cada mil tokens</div>
+            <button class="btn ${p.featured ? 'btn-primary' : ''}" data-pack="${p.id}" ${b.unlimited || !b.active ? 'disabled' : ''}>Comprar pacote</button>
+          </div>`).join('')}</div>
+        <div class="card card-pad"><h2>Histórico</h2>
+          ${led.length ? `<table class="table"><thead><tr><th>Data</th><th>O quê</th><th>Detalhe</th><th style="text-align:right">Tokens</th></tr></thead><tbody>
+            ${led.map((l) => `<tr><td>${date(l.created_at)}</td><td>${KIND[l.kind] || esc(l.kind)}</td><td class="muted">${esc(l.note)}</td>
+              <td style="text-align:right" class="${l.delta < 0 ? 'neg' : 'pos'}">${l.delta > 0 ? '+' : ''}${num(l.delta)}</td></tr>`).join('')}</tbody></table>`
+            : '<div class="muted">Nenhuma movimentação ainda.</div>'}
+        </div>`;
+      root.querySelector('#body').onclick = (e) => {
+        const btn = e.target.closest('[data-pack]');
+        if (btn) ctx.navigate(`/app/checkout?tipo=creditos&id=${btn.dataset.pack}`);
+      };
+    }).catch((e) => (root.querySelector('#body').textContent = e.message));
+  },
+};
+
+// ---------- Checkout ----------
+const maskDoc = (v) => {
+  const d = v.replace(/\D/g, '').slice(0, 14);
+  if (d.length <= 11) return d.replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2');
+  return d.replace(/^(\d{2})(\d)/, '$1.$2').replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d)/, '.$1/$2').replace(/(\d{4})(\d)/, '$1-$2');
+};
+const maskPhone = (v) => {
+  const d = v.replace(/\D/g, '').slice(0, 11);
+  return d.length > 10 ? d.replace(/^(\d{2})(\d{5})(\d{0,4}).*/, '($1) $2-$3') : d.replace(/^(\d{2})(\d{0,4})(\d{0,4}).*/, (m, a, b, c) => (b ? `(${a}) ${b}${c ? '-' + c : ''}` : a));
+};
+
+export const checkout = {
+  mount(root, _p, ctx) {
+    const q = new URLSearchParams(location.search);
+    const kind = q.get('tipo') === 'creditos' ? 'pack' : 'plan';
+    const id = Number(q.get('id'));
+    let timer = null;
+    let tick = null;
+    root.innerHTML = `<div class="page checkout"><div class="loading">Carregando…</div></div>`;
+    const page = root.querySelector('.checkout');
+    const back = kind === 'pack' ? '/app/configuracoes/creditos' : '/app/configuracoes/assinatura';
+
+    api('/billing').then((b) => {
+      const item = kind === 'plan' ? b.plans.find((p) => p.id === id) : b.packs.find((p) => p.id === id);
+      if (!item) {
+        page.innerHTML = `<div class="empty"><div><h3>Não encontrei esse ${kind === 'plan' ? 'plano' : 'pacote'}.</h3><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
+        return;
+      }
+      const title = kind === 'plan' ? `Plano ${esc(item.name)}` : `${num(item.tokens)} tokens`;
+      const u = auth.user || {};
+      page.innerHTML = `
+        <div class="co-top"><a href="${back}" data-link class="btn btn-ghost btn-sm">${icon('arrowLeft')} Voltar</a><span class="muted small">${icon('shield', 'mini')} Pagamento protegido</span></div>
+        <div class="co-grid">
+          <form class="card card-pad co-form" id="coForm" novalidate>
+            <h1>${kind === 'plan' ? 'Assinar plano' : 'Comprar tokens'}</h1>
+            <div class="co-sec">Seus dados</div>
+            <div class="grid-2">
+              <div class="field"><label>Nome completo</label><input class="input" name="name" autocomplete="name" value="${esc(u.name || '')}" /></div>
+              <div class="field"><label>CPF ou CNPJ</label><input class="input" name="doc" inputmode="numeric" placeholder="000.000.000-00" /></div>
+              <div class="field"><label>E-mail</label><input class="input" name="email" type="email" autocomplete="email" value="${esc(u.email || '')}" /></div>
+              <div class="field"><label>WhatsApp</label><input class="input" name="phone" inputmode="tel" placeholder="(00) 00000-0000" /></div>
+            </div>
+            <div class="co-sec">Forma de pagamento</div>
+            <div class="pay-opts">
+              <button type="button" class="pay-opt on">${icon('qr')} Pix</button>
+              <button type="button" class="pay-opt" disabled>${icon('card')} Cartão <span class="badge">em breve</span></button>
+            </div>
+            <div class="notice">${icon('clock')}<span>Ao confirmar, geramos um código Pix válido por 30 minutos. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o banco confirmar o pagamento, normalmente em segundos.</span></div>
+            ${b.pay_ready ? '' : `<div class="alert">O pagamento online ainda não foi ativado nesta plataforma. Fale com o suporte.</div>`}
+            <div class="alert" id="coErr" hidden></div>
+            <button class="btn btn-primary btn-lg" type="submit" id="coGo" ${b.pay_ready ? '' : 'disabled'}>${icon('qr')} Gerar Pix de ${item.price}</button>
+          </form>
+          <aside class="card card-pad co-sum">
+            <h2>Resumo</h2>
+            <div class="co-item"><b>${title}</b><span class="badge">${kind === 'plan' ? `${item.days} dias` : 'Pagamento único'}</span></div>
+            <div class="muted small">${kind === 'plan' ? esc(item.description) : 'Tokens para gerar áudio com voz clonada'}</div>
+            <div class="co-line"><span>${kind === 'plan' ? 'Assinatura' : 'Pacote de tokens'}</span><b>${item.price}</b></div>
+            <div class="co-total"><span>Total</span><b>${item.price}</b></div>
+            <ul class="plan-feats">
+              ${kind === 'plan'
+                ? `<li>${icon('check', 'mini')} Vale por ${item.days} dias a partir do pagamento</li><li>${icon('check', 'mini')} Sem renovação automática</li>${item.monthly_tokens ? `<li>${icon('check', 'mini')} ${num(item.monthly_tokens)} tokens de voz inclusos</li>` : ''}`
+                : `<li>${icon('check', 'mini')} Pagamento único</li><li>${icon('check', 'mini')} Tokens que não vencem</li><li>${icon('check', 'mini')} Saldo liberado após a confirmação</li>`}
+            </ul>
+            <a href="${back}" data-link class="small">Escolher outro ${kind === 'plan' ? 'plano' : 'pacote'}</a>
+          </aside>
+        </div>`;
+      const f = page.querySelector('#coForm');
+      f.doc.oninput = () => (f.doc.value = maskDoc(f.doc.value));
+      f.phone.oninput = () => (f.phone.value = maskPhone(f.phone.value));
+      f.onsubmit = async (e) => {
+        e.preventDefault();
+        const err = page.querySelector('#coErr');
+        err.hidden = true;
+        const go = page.querySelector('#coGo');
+        go.disabled = true;
+        go.innerHTML = '<span class="spinner sm"></span> Gerando Pix…';
+        try {
+          const pay = await api('/billing/checkout', { method: 'POST', body: { kind, item_id: id, name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value } });
+          showPix(pay, b.pay_fake);
+        } catch (er) {
+          err.textContent = er.message;
+          err.hidden = false;
+          go.disabled = false;
+          go.innerHTML = `${icon('qr')} Gerar Pix de ${item.price}`;
+        }
+      };
+
+      function showPix(pay, fake) {
+        page.querySelector('.co-form').innerHTML = `
+          <h1>Pague com Pix</h1>
+          <p class="muted">Abra o app do seu banco, escolha Pix › Pagar com QR Code ou Pix Copia e Cola.</p>
+          <div class="pix-box">
+            ${pay.pix_qr ? `<img src="${pay.pix_qr}" alt="QR Code do Pix" />` : `<div class="pix-noqr">${icon('qr')}<span class="small muted">${fake ? 'Modo de teste: sem QR Code' : 'Use o código abaixo'}</span></div>`}
+            <div class="pix-side">
+              <div class="pix-amount">${pay.amount}</div>
+              <div class="muted small">Expira em <b id="pixLeft">30:00</b></div>
+              <div class="pix-status" id="pixStatus"><span class="spinner sm"></span> Aguardando pagamento…</div>
+            </div>
+          </div>
+          <label class="small muted">Pix Copia e Cola</label>
+          <div class="pix-code"><input class="input" readonly value="${esc(pay.pix_code)}" id="pixCode" /><button type="button" class="btn" id="pixCopy">${icon('copy')} Copiar</button></div>
+          ${fake ? `<button type="button" class="btn btn-sm" id="fakePay" style="margin-top:12px">${icon('flask')} Simular pagamento (modo de teste)</button>` : ''}`;
+        page.querySelector('#pixCopy').onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(pay.pix_code);
+          } catch {
+            page.querySelector('#pixCode').select();
+            document.execCommand('copy');
+          }
+          toast('Código Pix copiado.');
+        };
+        page.querySelector('#fakePay')?.addEventListener('click', () => api(`/billing/payments/${pay.id}/fake-pay`, { method: 'POST' }).then(check));
+        const end = parseDate(pay.expires_at).getTime();
+        tick = setInterval(() => {
+          const s = Math.max(0, Math.round((end - Date.now()) / 1000));
+          const el = page.querySelector('#pixLeft');
+          if (el) el.textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+        }, 1000);
+        const check = async () => {
+          clearTimeout(timer);
+          let p;
+          try {
+            p = await api(`/billing/payments/${pay.id}`);
+          } catch {}
+          if (p?.status === 'paid') return paid();
+          if (p && ['expired', 'failed'].includes(p.status)) {
+            page.querySelector('#pixStatus').innerHTML = `${icon('alert')} Este Pix ${p.status === 'expired' ? 'expirou' : 'não foi concluído'}. <a href="${location.pathname + location.search}" data-link>Gerar outro</a>`;
+            clearInterval(tick);
+            return;
+          }
+          timer = setTimeout(check, 4000);
+        };
+        timer = setTimeout(check, 4000);
+      }
+
+      function paid() {
+        clearInterval(tick);
+        ctx.refreshAlerts?.();
+        page.querySelector('.co-form').innerHTML = `<div class="paid-ok">
+          <div class="v-ico big">${icon('check')}</div>
+          <h1>Pagamento confirmado!</h1>
+          <p class="muted">${kind === 'plan' ? `Seu plano ${esc(item.name)} está ativo.` : `${num(item.tokens)} tokens entraram no seu saldo.`}</p>
+          <a class="btn btn-primary" href="${back}" data-link>Continuar</a></div>`;
+      }
+    }).catch((e) => (page.textContent = e.message));
+    return { destroy: () => { clearTimeout(timer); clearInterval(tick); } };
+  },
+};

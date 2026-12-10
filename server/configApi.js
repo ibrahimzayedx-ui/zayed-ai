@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { adminOnly } from './auth.js';
 import { onPublish } from './events.js';
 import * as wa from './whatsapp.js';
+import { billingState } from './billing.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -76,6 +77,24 @@ configRouter.get('/alerts', (req, res) => {
       id: `down-${down.map((c) => c.id).join('-')}`, level: 'danger', action: 'Conectar', href: '/app/configuracoes/conexoes',
       text: `${down.map((c) => c.name).join(', ')}: ${down.length === 1 ? 'número desconectado' : 'números desconectados'}. As mensagens não chegam até você conectar de novo.`,
     });
+  }
+  const bill = billingState(req.user.id);
+  if (!bill.unlimited) {
+    if (!bill.active) {
+      alerts.unshift({
+        id: 'noplan', level: 'danger', action: req.role === 'agent' ? null : 'Assinar plano', href: '/app/configuracoes/assinatura',
+        text: bill.plan ? `Seu plano ${bill.plan.name} venceu. O robô parou de responder até a assinatura ser renovada.` : 'Sua conta está sem plano. O robô não responde até você assinar um plano.',
+      });
+    } else if (bill.days_left !== null && bill.days_left <= 3) {
+      alerts.push({
+        id: `ending-${bill.plan_until}`, level: 'warn', action: 'Renovar', href: '/app/configuracoes/assinatura',
+        text: bill.trial ? `Seu teste grátis termina em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Assine um plano para o robô continuar respondendo.` : `Seu plano vence em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Renove para o robô não parar.`,
+      });
+    }
+    if (bill.active && bill.limits.voice && bill.tokens.total < 500 && db.prepare('SELECT 1 FROM voices WHERE user_id = ? LIMIT 1').get(req.user.id)) {
+      alerts.push({ id: `tokens-${bill.tokens.total}`, level: 'warn', action: 'Comprar tokens', href: '/app/configuracoes/creditos',
+        text: `Restam ${bill.tokens.total.toLocaleString('pt-BR')} tokens de voz. Quando acabarem, os blocos "Áudio com voz" deixam de mandar áudio.` });
+    }
   }
   const paused = conns.filter((c) => c.paused);
   if (paused.length) {

@@ -965,3 +965,79 @@ code, .code { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px;
 .v-ico { width: 38px; height: 38px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); display: grid; place-items: center; flex: none; }
 .spinner.sm { width: 14px; height: 14px; border-width: 2px; margin: 0; display: inline-block; }
 @media (max-width: 1100px) { .voice-grid { grid-template-columns: 1fr; } }
+
+/* ---------- planos, créditos, checkout e administração ---------- */
+.badge.ok { background: var(--accent-soft); color: var(--accent-strong); }
+.badge.warn { background: var(--warn-soft); color: var(--warn); }
+.badge.danger { background: var(--danger-soft); color: var(--danger); }
+.btn-lg { height: 48px; font-size: 15px; width: 100%; justify-content: center; }
+.bill-status { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.bill-status > .icon { width: 26px; height: 26px; flex: none; }
+.bill-status > div { flex: 1; }
+.bill-status.ok > .icon { color: var(--accent-strong); }
+.bill-status.trial > .icon { color: var(--warn); }
+.bill-status.off { border-color: rgba(248,113,113,.4); }
+.bill-status.off > .icon { color: var(--danger); }
+.plan-grid, .pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; margin: 4px 0 16px; }
+.plan-card, .pack-card { position: relative; padding: 24px 22px; display: flex; flex-direction: column; gap: 8px; }
+.plan-card.featured, .pack-card.featured { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 12px 40px -18px rgba(16,185,129,.6); }
+.plan-card.current { border-color: var(--accent-strong); }
+.plan-card h3 { margin: 0; font-size: 18px; }
+.plan-card .btn, .pack-card .btn { margin-top: auto; justify-content: center; }
+.plan-flag { position: absolute; top: -11px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #04130d; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 99px; white-space: nowrap; }
+.plan-price b { font-size: 30px; letter-spacing: -.5px; }
+.plan-feats { list-style: none; padding: 0; margin: 6px 0 12px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
+.plan-feats li { display: flex; align-items: center; gap: 7px; }
+.plan-feats li .icon { color: var(--accent-strong); flex: none; }
+.plan-feats li.no { color: var(--muted); }
+.plan-feats li.no .icon { color: var(--muted); }
+.pack-card { align-items: center; text-align: center; }
+.pack-tokens { font-size: 34px; font-weight: 800; letter-spacing: -1px; margin-top: 4px; }
+.pack-price { font-size: 26px; font-weight: 800; color: var(--accent-strong); margin-top: 6px; }
+.pack-card .btn { width: 100%; margin-top: 12px; }
+.credit-hero { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 16px; }
+.credit-hero p { max-width: 460px; margin: 0; text-align: right; }
+.credit-total { font-size: 34px; font-weight: 800; letter-spacing: -1px; }
+.credit-total span { font-size: 16px; color: var(--muted); font-weight: 600; }
+td.neg { color: var(--danger); font-weight: 600; }
+td.pos { color: var(--accent-strong); font-weight: 600; }
+.checkout { max-width: 1080px; margin: 0 auto; }
+.co-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.co-top .muted { display: flex; align-items: center; gap: 6px; }
+.co-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
+.co-form h1 { margin: 0 0 6px; font-size: 24px; }
+.co-sec { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent-strong); margin: 18px 0 10px; }
+.co-form .notice, .co-form .alert { margin: 12px 0; }
+.pay-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pay-opt { display: flex; align-items: center; justify-content: center; gap: 8px; height: 50px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font-weight: 600; font-size: 14px; }
+.pay-opt.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-strong); }
+.pay-opt:disabled { opacity: .5; cursor: not-allowed; }
+.co-sum h2 { margin-top: 0; }
+.co-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 18px; }
+.co-line, .co-total { display: flex; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--border); margin-top: 14px; }
+.co-total { margin-top: 0; }
+.co-total b { font-size: 26px; }
+.pix-box { display: flex; gap: 20px; align-items: center; margin: 16px 0; }
+.pix-box img, .pix-noqr { width: 200px; height: 200px; border-radius: 12px; background: #fff; padding: 8px; flex: none; }
+.pix-noqr { background: var(--surface-2); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; }
+.pix-noqr .icon { width: 48px; height: 48px; color: var(--muted); }
+.pix-amount { font-size: 30px; font-weight: 800; }
+.pix-status { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); }
+.pix-code { display: flex; gap: 8px; margin-top: 6px; }
+.pix-code .input { font-family: ui-monospace, monospace; font-size: 12px; }
+.paid-ok { text-align: center; padding: 30px 10px; }
+.v-ico.big { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 14px; }
+.v-ico.big .icon { width: 32px; height: 32px; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.kpi-v { font-size: 26px; font-weight: 800; margin: 4px 0; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
+.tabs button { background: none; border: 0; color: var(--muted); padding: 10px 14px; font-weight: 600; font-size: 14px; border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
+.tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
+.row-actions { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+@media (max-width: 900px) {
+  .co-grid { grid-template-columns: 1fr; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .credit-hero { flex-direction: column; align-items: flex-start; }
+  .credit-hero p { text-align: left; }
+  .pix-box { flex-direction: column; }
+}

@@ -61,6 +61,20 @@ num editor visual e acompanhe as conversas ao vivo.
 - **Configurações**: meu perfil (nome, e-mail, senha), nome do negócio e horário de atendimento com
   aviso automático fora do horário (uma vez a cada 12 horas por contato).
 
+### Etapa 6: planos, tokens de voz e Pix
+
+- **Planos** com validade e limites (números de WhatsApp, pessoas na equipe, voz com IA, vozes
+  clonadas e tokens por período). Sem plano ativo, o robô para de responder e a voz fica travada.
+- **Teste grátis** para contas novas (dias, plano e tokens configuráveis).
+- **Tokens de voz**: 1 token = 1 caractere transformado em áudio; clonar uma voz custa um valor fixo.
+  Os tokens do plano renovam a cada pagamento; os de pacotes nunca vencem (mas exigem plano ativo).
+  Texto repetido reaproveita o áudio sem gastar de novo.
+- **Assinatura**, **Créditos** e **checkout com Pix** (Mercado Pago, `MP_ACCESS_TOKEN`). O sistema confere
+  o pagamento sozinho enquanto o cliente está na tela; com `PUBLIC_URL` (https) o Mercado Pago também avisa.
+- **Administração** (só a primeira conta ou `SUPER_ADMIN_EMAILS`): clientes, planos, pacotes, pagamentos,
+  dar plano/dias/tokens, liberar uma conta, confirmar pagamento recebido por fora e a chave única da ElevenLabs.
+- Modo de teste (`WA_FAKE=1` sem `MP_ACCESS_TOKEN`): Pix e ElevenLabs simulados.
+
 ### Etapa 5: painel reorganizado
 
 - **Menu lateral** com as seções *Menu* e *Conta*, rolagem própria e modo recolhido (só ícones).
