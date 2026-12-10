@@ -1054,3 +1054,7 @@ td.nowrap { white-space: nowrap; }
 .conn-upsell { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; color: var(--accent-strong); }
 .conn-upsell .icon { width: 16px; height: 16px; border-radius: 50%; background: var(--accent-strong); color: #04130d; padding: 2px; }
 @media (max-width: 700px) { .conn-head { flex-direction: column; align-items: stretch; } }
+.lock-hero { display: flex; gap: 16px; align-items: flex-start; padding: 22px 24px; margin-bottom: 18px; border: 1px solid var(--warn); background: var(--warn-soft); }
+.lock-hero > .icon { width: 34px; height: 34px; flex: none; color: var(--warn); }
+.lock-hero h2 { margin: 0 0 6px; font-size: 20px; }
+.lock-hero p { margin: 0; color: var(--text-2, inherit); max-width: 720px; line-height: 1.5; }

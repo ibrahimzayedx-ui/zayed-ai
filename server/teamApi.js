@@ -6,7 +6,7 @@ import { db } from './db.js';
 import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
-import { limitsOf, billingState } from './billing.js';
+import { limitsOf, billingState, planGate } from './billing.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -20,7 +20,7 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const teamRouter = Router();
-teamRouter.use(requireAuth, roleGuard);
+teamRouter.use(requireAuth, roleGuard, planGate); // planGate: sem plano, só planos/pagamento ficam abertos
 
 // ---------- equipe ----------
 const memberOut = (u) => ({

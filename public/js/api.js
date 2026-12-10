@@ -41,6 +41,8 @@ export async function api(path, { method = 'GET', body } = {}) {
     auth.logout();
     throw new Error(data.error || 'Sessão expirada.');
   }
+  // Teste acabou / plano venceu: o app trava e leva para os planos.
+  if (res.status === 402 && data.locked) dispatchEvent(new CustomEvent('zayed:locked'));
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
   return data;
 }

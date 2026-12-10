@@ -83,12 +83,12 @@ configRouter.get('/alerts', (req, res) => {
     if (!bill.active) {
       alerts.unshift({
         id: 'noplan', level: 'danger', action: req.role === 'agent' ? null : 'Assinar plano', href: '/app/configuracoes/assinatura',
-        text: bill.plan ? `Seu plano ${bill.plan.name} venceu. O robô parou de responder até a assinatura ser renovada.` : 'Sua conta está sem plano. O robô não responde até você assinar um plano.',
+        text: bill.trial_ended ? 'Seu teste grátis acabou. Escolha um plano para voltar a usar o sistema.' : bill.plan ? `Seu plano ${bill.plan.name} venceu. O sistema fica travado até a assinatura ser renovada.` : 'Sua conta está sem plano. Escolha um plano para usar o sistema.',
       });
     } else if (bill.days_left !== null && bill.days_left <= 3) {
       alerts.push({
         id: `ending-${bill.plan_until}`, level: 'warn', action: 'Renovar', href: '/app/configuracoes/assinatura',
-        text: bill.trial ? `Seu teste grátis termina em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Assine um plano para o robô continuar respondendo.` : `Seu plano vence em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Renove para o robô não parar.`,
+        text: bill.trial ? `Seu teste grátis termina em ${bill.hours_left <= 48 ? `${bill.hours_left} ${bill.hours_left === 1 ? 'hora' : 'horas'}` : `${bill.days_left} dias`}. Assine um plano para continuar usando o sistema depois disso.` : `Seu plano vence em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Renove para o robô não parar.`,
       });
     }
     if (bill.active && bill.limits.voice && bill.tokens.total < 500 && db.prepare('SELECT 1 FROM voices WHERE user_id = ? LIMIT 1').get(req.user.id)) {
@@ -103,6 +103,7 @@ configRouter.get('/alerts', (req, res) => {
       text: `Robô desligado em ${paused.map((c) => c.name).join(', ')}. Só a equipe responde por ${paused.length === 1 ? 'esse número' : 'esses números'}.`,
     });
   }
+  if (!bill.active) alerts.splice(0, alerts.length, ...alerts.filter((a) => a.id === 'noplan')); // travada: só o aviso do plano
   res.json(req.role === 'agent' ? alerts.filter((a) => a.level !== 'info').map((a) => ({ ...a, action: null })) : alerts);
 });
 

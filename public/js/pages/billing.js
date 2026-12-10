@@ -19,9 +19,10 @@ function statusCard(b) {
       <div class="muted small">O robô não responde enquanto a conta estiver sem plano ativo.</div></div>
       <a class="btn btn-primary" href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>`;
   }
+  const left = b.hours_left <= 48 ? `${b.hours_left} ${b.hours_left === 1 ? 'hora restante' : 'horas restantes'}` : `${b.days_left} dias restantes`;
   return `<div class="card card-pad bill-status ${b.trial ? 'trial' : 'ok'}">${icon(b.trial ? 'hourglass' : 'check')}<div>
       <b>${b.trial ? `Teste grátis do plano ${esc(b.plan.name)}` : `Plano ${esc(b.plan.name)}`}</b>
-      <div class="muted small">${b.trial ? 'Termina' : 'Válido até'} ${date(b.plan_until)} · ${b.days_left} ${b.days_left === 1 ? 'dia' : 'dias'} restantes</div></div>
+      <div class="muted small">${b.trial ? 'Termina' : 'Válido até'} ${b.trial ? parseDate(b.plan_until).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : date(b.plan_until)} · ${left}</div></div>
       <a class="btn" href="/app/configuracoes/assinatura" data-link>${b.trial ? 'Assinar agora' : 'Renovar ou mudar'}</a></div>`;
 }
 
@@ -65,7 +66,11 @@ export const subscription = {
     Promise.all([api('/billing'), api('/billing/payments').catch(() => [])]).then(([b, pays]) => {
       const cur = b.active && !b.trial ? b.plan?.id : null;
       const feat = (ok, text) => `<li class="${ok ? '' : 'no'}">${icon(ok ? 'check' : 'x', 'mini')} ${text}</li>`;
-      root.querySelector('#body').innerHTML = `${statusCard(b)}
+      const lock = b.locked && !b.unlimited ? `<div class="card lock-hero">${icon('lock')}<div>
+          <h2>${b.trial_ended ? 'Seu teste grátis acabou' : b.plan ? `Seu plano ${esc(b.plan.name)} venceu` : 'Escolha um plano para começar'}</h2>
+          <p>Para continuar usando o Zayed AI (robô, chat ao vivo, contatos e automações), escolha um plano abaixo e pague por Pix.
+          Suas conversas, contatos e automações estão guardados e voltam na hora em que o pagamento for confirmado.</p></div></div>` : '';
+      root.querySelector('#body').innerHTML = `${lock || statusCard(b)}
         <div class="plan-grid">${b.plans.map((p) => `
           <div class="card plan-card ${p.featured ? 'featured' : ''} ${p.id === cur ? 'current' : ''}">
             ${p.featured ? '<span class="plan-flag">mais escolhido</span>' : ''}
@@ -275,6 +280,7 @@ export const checkout = {
       function paid() {
         clearInterval(tick);
         ctx.refreshAlerts?.();
+        if (auth.user?.locked) api('/auth/me').then(({ user, token }) => auth.save({ token: token || auth.token, user })).catch(() => {});
         page.querySelector('.co-form').innerHTML = `<div class="paid-ok">
           <div class="v-ico big">${icon('check')}</div>
           <h1>Pagamento confirmado!</h1>
@@ -283,5 +289,16 @@ export const checkout = {
       }
     }).catch((e) => (page.textContent = e.message));
     return { destroy: () => { clearTimeout(timer); clearInterval(tick); } };
+  },
+};
+
+// ---------- Conta travada (para atendentes, que não podem contratar) ----------
+export const lockedPage = {
+  mount(root) {
+    const u = auth.user || {};
+    root.innerHTML = `<div class="page"><div class="card lock-hero">${icon('lock')}<div>
+      <h2>${u.trial_ended ? 'O teste grátis desta conta acabou' : 'A conta está sem plano ativo'}</h2>
+      <p>Enquanto a conta não tiver um plano, o sistema fica travado. Peça ao responsável pela conta para escolher um plano em
+      Configurações › Assinatura. Assim que o pagamento for confirmado, tudo volta a funcionar.</p></div></div></div>`;
   },
 };

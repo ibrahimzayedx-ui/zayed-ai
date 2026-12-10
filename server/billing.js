@@ -103,7 +103,7 @@ if (!db.prepare('SELECT 1 FROM token_packs LIMIT 1').get()) {
 }
 
 // ---------- configurações da plataforma ----------
-const PLATFORM_DEFAULTS = { trial_days: 7, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '' };
+const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '' };
 export function platform() {
   const out = { ...PLATFORM_DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM platform').all()) {
@@ -119,7 +119,7 @@ function setPlatform(key, value) {
 if (newPlanCols) {
   const p = platform();
   db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime('now', ?), plan_tokens = ?, on_trial = 1
-    WHERE account_id IS NULL AND plan_id IS NULL`).run(p.trial_plan_id, `+${p.trial_days} days`, p.trial_tokens);
+    WHERE account_id IS NULL AND plan_id IS NULL`).run(p.trial_plan_id, `+${p.trial_hours} hours`, p.trial_tokens);
 }
 
 // ---------- quem é quem ----------
@@ -163,6 +163,9 @@ export function billingState(accountId) {
     unlimited: free,
     active,
     trial: !!a.on_trial && active && !free,
+    locked: !active,
+    trial_ended: !!a.on_trial && !active,
+    hours_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 3600000)) : null,
     plan: plan ? planOut(plan) : null,
     plan_until: a.plan_until,
     days_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 86400000)) : null,
@@ -216,10 +219,30 @@ export function refundTokens(accountId, n, note) {
 /** Cadastro novo: período de teste. */
 export function startTrial(accountId) {
   const p = platform();
-  if (!p.trial_days || !db.prepare('SELECT 1 FROM plans WHERE id = ?').get(p.trial_plan_id)) return;
+  if (!p.trial_hours || !db.prepare('SELECT 1 FROM plans WHERE id = ?').get(p.trial_plan_id)) return;
   db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime('now', ?), plan_tokens = ?, on_trial = 1 WHERE id = ?`)
-    .run(p.trial_plan_id, `+${p.trial_days} days`, p.trial_tokens, accountId);
-  if (p.trial_tokens) ledger(accountId, p.trial_tokens, 'trial', `Teste grátis de ${p.trial_days} dias`);
+    .run(p.trial_plan_id, `+${p.trial_hours} hours`, p.trial_tokens, accountId);
+  if (p.trial_tokens) ledger(accountId, p.trial_tokens, 'trial', `Teste grátis de ${trialLabel(p.trial_hours)}`);
+}
+
+/** "48 horas", "7 dias"… */
+export function trialLabel(h) {
+  h = Number(h) || 0;
+  return h % 24 === 0 && h > 48 ? `${h / 24} dias` : `${h} ${h === 1 ? 'hora' : 'horas'}`;
+}
+
+// Rotas que continuam abertas com a conta bloqueada (teste acabou ou plano venceu):
+// contratar e pagar, perfil, senha e dispositivos, avisos e a Administração.
+const OPEN_WHEN_LOCKED = /^\/(billing|admin|me|alerts|devices|auth|dev)(\/|$)/; // dev: só existe no modo de teste
+/** Sem plano ativo, o sistema trava até o cliente contratar. */
+export function planGate(req, res, next) {
+  if (!req.user || OPEN_WHEN_LOCKED.test(req.path) || (req.method === 'GET' && req.path === '/settings')) return next();
+  if (planActive(req.user.id)) return next();
+  const st = billingState(req.user.id);
+  res.status(402).json({
+    locked: true,
+    error: st.trial_ended ? 'Seu teste grátis acabou. Escolha um plano para continuar usando o sistema.' : 'A conta está sem plano ativo. Escolha um plano para continuar.',
+  });
 }
 
 /** Plano pago (ou dado pelo administrador): soma os dias à validade atual e renova os tokens do plano. */
@@ -485,7 +508,8 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
 
 billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   const b = req.body || {};
-  if (b.trial_days !== undefined) setPlatform('trial_days', int(b.trial_days, 0, 90));
+  if (b.trial_hours !== undefined) setPlatform('trial_hours', int(b.trial_hours, 0, 2160));
+  else if (b.trial_days !== undefined) setPlatform('trial_hours', int(b.trial_days, 0, 90) * 24);
   if (b.trial_tokens !== undefined) setPlatform('trial_tokens', int(b.trial_tokens, 0, 1e7));
   if (b.trial_plan_id !== undefined) {
     if (!db.prepare('SELECT 1 FROM plans WHERE id = ?').get(Number(b.trial_plan_id))) throw fail(400, 'Plano de teste não existe.');
@@ -548,7 +572,7 @@ billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
     } else grantTokens(a.id, n, 'admin', 'Dados pelo administrador');
   }
   if (b.unlimited !== undefined) db.prepare('UPDATE users SET unlimited = ? WHERE id = ?').run(b.unlimited ? 1 : 0, a.id);
-  if (b.end_plan) db.prepare("UPDATE users SET plan_until = datetime('now', '-1 second'), on_trial = 0 WHERE id = ?").run(a.id);
+  if (b.end_plan) db.prepare("UPDATE users SET plan_until = datetime('now', '-1 second') WHERE id = ?").run(a.id); // encerrar um teste conta como "teste acabou"
   res.json(billingState(a.id));
 }));
 

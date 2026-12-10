@@ -160,3 +160,9 @@ public/
   (WhatsApp Cloud API).
 - Para colocar no ar para outras pessoas: use HTTPS, defina `JWT_SECRET` e faça backup da pasta `data/`.
 - Cada conta conectada abre um Chrome escondido no servidor (cerca de 300 a 500 MB de memória por número).
+
+### Teste grátis de 48 horas
+Toda conta nova ganha um teste grátis (padrão **48 horas**, do plano escolhido em Administração › Ajustes).
+Quando o teste acaba (ou o plano vence), **o sistema trava**: o robô para e o servidor recusa chat, contatos,
+automações, conexões etc. Ficam abertos só Assinatura, Meu plano, Perfil, Segurança e o checkout. Assim que o Pix
+é confirmado, tudo volta, com as conversas e configurações guardadas. As horas de teste mudam em Administração › Ajustes.

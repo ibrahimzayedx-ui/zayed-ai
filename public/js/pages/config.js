@@ -37,7 +37,9 @@ const GROUPS = [
 export default {
   mount(root, [section], ctx) {
     const agent = auth.user?.role === 'agent';
-    const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => !(i.admin && agent)) })).filter((g) => g.items.length);
+    const locked = auth.user?.locked && !auth.user?.is_super; // conta travada: só planos, perfil e senha
+    const OPEN = ['perfil', 'plano', 'assinatura', 'seguranca'];
+    const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => !(i.admin && agent) && !(locked && !OPEN.includes(i.key))) })).filter((g) => g.items.length);
     const all = groups.flatMap((g) => g.items);
     const cur = all.find((i) => i.key === section);
     if (!cur) return ctx.navigate(`/app/configuracoes/${all[0].key}`, { replace: true });

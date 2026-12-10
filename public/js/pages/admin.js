@@ -30,7 +30,7 @@ export default {
       $('#kpis').innerHTML = [
         ['Clientes', d.accounts.filter((a) => !a.super).length, 'contas criadas'],
         ['Assinantes ativos', active, 'com plano pago em dia'],
-        ['Em teste grátis', trial, `${d.settings.trial_days} dias de teste`],
+        ['Em teste grátis', trial, `teste de ${d.settings.trial_hours} horas`],
         ['Recebido em 30 dias', brl(d.revenue_30d), 'pagamentos confirmados'],
       ].map(([l, v, s]) => `<div class="card card-pad kpi"><div class="muted small">${l}</div><div class="kpi-v">${v}</div><div class="muted small">${s}</div></div>`).join('');
       $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('');
@@ -81,7 +81,7 @@ export default {
       return `<form class="card card-pad" id="setForm" style="max-width:720px">
         <h2>Teste grátis</h2>
         <div class="grid-2">
-          <div class="field"><label>Dias de teste para contas novas</label><input class="input" type="number" min="0" max="90" name="trial_days" value="${s.trial_days}" /><span class="hint">0 = sem teste: a conta nasce sem plano.</span></div>
+          <div class="field"><label>Horas de teste grátis para contas novas</label><input class="input" type="number" min="0" max="2160" name="trial_hours" value="${s.trial_hours}" /><span class="hint">48 = 2 dias. Quando acaba, o sistema trava até a pessoa contratar um plano. 0 = sem teste.</span></div>
           <div class="field"><label>Plano usado no teste</label><select class="select" name="trial_plan_id">${d.plans.map((p) => `<option value="${p.id}" ${p.id === s.trial_plan_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
           <div class="field"><label>Tokens de voz no teste</label><input class="input" type="number" min="0" name="trial_tokens" value="${s.trial_tokens}" /></div>
           <div class="field"><label>Custo para clonar uma voz (tokens)</label><input class="input" type="number" min="0" name="clone_cost" value="${s.clone_cost}" /></div>
@@ -217,7 +217,7 @@ export default {
       const f = e.target;
       try {
         await api('/admin/settings', { method: 'PUT', body: {
-          trial_days: f.trial_days.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value,
+          trial_hours: f.trial_hours.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value,
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
         } });
         toast('Ajustes salvos.');
