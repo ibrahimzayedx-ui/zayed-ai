@@ -24,11 +24,22 @@ sudo apt-get install -y ./google-chrome-stable_current_amd64.deb
 
 ## 2. Instalar o sistema
 
-Envie o arquivo `zayed-ai.zip` para o servidor. Ele já vem com a pasta `zayed-ai` dentro:
+O código está num repositório **privado** do GitHub: `https://github.com/SEU_USUARIO/zayed-ai`.
+Para a VPS conseguir baixar, use uma *deploy key* (chave só de leitura deste repositório):
 
 ```bash
-sudo apt-get install -y unzip
-sudo unzip /caminho/zayed-ai.zip -d /opt      # cria /opt/zayed-ai
+sudo apt-get install -y git
+sudo mkdir -p -m 700 /root/.ssh
+sudo ssh-keygen -t ed25519 -N "" -f /root/.ssh/zayed_deploy -C "vps-zayed"
+sudo cat /root/.ssh/zayed_deploy.pub
+```
+
+Mande a linha que aparecer (começa com `ssh-ed25519`) para o dono do repositório cadastrar em
+GitHub › repositório › Settings › Deploy keys (sem marcar "Allow write access"). Depois:
+
+```bash
+printf 'Host github-zayed\n  HostName github.com\n  User git\n  IdentityFile /root/.ssh/zayed_deploy\n  IdentitiesOnly yes\n' | sudo tee -a /root/.ssh/config
+sudo git clone git@github-zayed:SEU_USUARIO/zayed-ai.git /opt/zayed-ai
 cd /opt/zayed-ai
 sudo PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
 sudo cp .env.example .env
@@ -141,8 +152,10 @@ find /root -name 'backup-zayed-*.tgz' -mtime +14 -delete
 ## 7. Atualizar para uma versão nova
 
 ```bash
+cd /opt/zayed-ai
 sudo systemctl stop zayed-ai
-# substitua as pastas server/, public/ e os arquivos package*.json (NÃO apague data/ nem .env)
-PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
+sudo git pull                     # data/ e .env não estão no GitHub: continuam intactos
+sudo PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
+sudo chown -R zayed:zayed /opt/zayed-ai
 sudo systemctl start zayed-ai
 ```
