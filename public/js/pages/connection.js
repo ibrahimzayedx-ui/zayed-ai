@@ -19,8 +19,11 @@ export default {
     root.innerHTML = `
       <div class="page">
         <div class="page-head"><div><h1>Conexões</h1><p>Os números de WhatsApp ligados a esta conta.</p></div></div>
-        <div class="conn-bar">
-          <span class="muted" id="usage"></span>
+        <div class="conn-head">
+          <div>
+            <h2>Números registrados <span class="conn-count" id="usage"></span></h2>
+            <a class="conn-upsell" id="upsell" href="/app/configuracoes/assinatura" data-link hidden>${icon('plus')} Quer mais números? Veja os planos</a>
+          </div>
           <button class="btn btn-primary" id="add">${icon('plus')} Conectar número</button>
         </div>
         <div class="conn-grid" id="list"><div class="loading">Carregando…</div></div>
@@ -85,8 +88,15 @@ export default {
 
     function draw() {
       const list = data.connections || [];
-      $('#usage').innerHTML = `<b>${list.length}</b> de ${data.max} números desta conta`;
-      $('#add').disabled = list.length >= data.max;
+      const pad = (n) => String(n).padStart(2, '0');
+      const full = list.length >= data.max;
+      $('#usage').textContent = `(${pad(list.length)}/${pad(data.max)})`;
+      $('#usage').classList.toggle('full', full);
+      $('#usage').title = data.unlimited ? 'Acesso total' : data.plan ? `Limite do plano ${data.plan}` : 'Conta sem plano ativo';
+      $('#upsell').hidden = !data.can_upgrade;
+      // No limite do plano, o botão leva aos planos (no limite do servidor, fica desligado).
+      $('#add').disabled = full && !data.can_upgrade;
+      $('#add').innerHTML = full && data.can_upgrade ? `${icon('sparkle')} Liberar mais números` : `${icon('plus')} Conectar número`;
       $('#list').innerHTML = list.length
         ? list.map(card).join('')
         : `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('whatsapp')}</div><h3>Nenhum número ainda</h3><div class="small">Conecte o número que vai atender seus clientes.</div></div></div></div>`;
@@ -124,8 +134,21 @@ export default {
         },
       });
 
-    $('#add').onclick = () =>
-      modal({
+    $('#add').onclick = () => {
+      const list = data.connections || [];
+      if (list.length >= data.max && data.can_upgrade) {
+        return modal({
+          title: 'Limite de números do seu plano',
+          body: `<p>${data.plan ? `O plano <b>${esc(data.plan)}</b> permite` : 'Sem um plano ativo, a conta pode ter'} <b>${data.max} ${data.max === 1 ? 'número' : 'números'}</b> de WhatsApp, e você já está usando ${list.length === 1 ? 'ele' : 'todos'}.</p>
+            <p class="muted">Para conectar outro chip, escolha um plano com mais números. A troca vale assim que o Pix for confirmado.</p>`,
+          confirm: 'Ver planos',
+          onConfirm: () => {
+            history.pushState({}, '', '/app/configuracoes/assinatura');
+            dispatchEvent(new PopStateEvent('popstate'));
+          },
+        });
+      }
+      return modal({
         title: 'Conectar número',
         body: `<div class="field"><label>Nome do número</label><input class="input" name="name" maxlength="40" placeholder="ex.: Vendas, Suporte, Loja centro" /></div>
           <p class="hint">Depois de criar, o QR Code aparece no cartão do número.</p>`,
@@ -136,6 +159,7 @@ export default {
           await api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
         },
       });
+    };
 
     root.addEventListener('click', async (e) => {
       if (!e.target.closest('.conn-menu')) closeMenu();

@@ -6,7 +6,7 @@ import { db } from './db.js';
 import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
-import { limitsOf } from './billing.js';
+import { limitsOf, billingState } from './billing.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -150,7 +150,18 @@ teamRouter.patch('/settings', adminOnly, wrap(async (req, res) => {
 }));
 
 // ---------- números de WhatsApp ----------
-teamRouter.get('/connections', (req, res) => res.json({ max: wa.maxConnections(req.user.id), ...wa.getStatus(req.user.id) }));
+teamRouter.get('/connections', (req, res) => {
+  const st = billingState(req.user.id);
+  const max = wa.maxConnections(req.user.id);
+  res.json({
+    max,
+    plan: st.active && st.plan ? st.plan.name : null,
+    unlimited: st.unlimited,
+    plan_active: st.active,
+    can_upgrade: !st.unlimited && max < wa.MAX_CONNECTIONS, // um plano maior libera mais números
+    ...wa.getStatus(req.user.id),
+  });
+});
 
 teamRouter.post('/connections', adminOnly, wrap(async (req, res) => {
   const id = wa.createConnection(req.user.id, req.body?.name);

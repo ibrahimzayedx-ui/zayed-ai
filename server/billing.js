@@ -536,7 +536,7 @@ billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
   if (b.plan_id) {
     const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(Number(b.plan_id));
     if (!plan) throw fail(400, 'Plano não existe.');
-    grantPlan(a.id, plan, int(b.days, 1, 3660) || plan.days, `Plano ${plan.name} liberado pelo administrador`);
+    grantPlan(a.id, plan, (Number(b.days) > 0 ? int(b.days, 1, 3660) : plan.days), `Plano ${plan.name} liberado pelo administrador`);
   }
   if (b.tokens) {
     const n = int(Math.abs(b.tokens), 1, 1e9) * (b.tokens < 0 ? -1 : 1);
