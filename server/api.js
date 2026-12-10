@@ -1,0 +1,689 @@
+import express, { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { db, MEDIA_DIR } from './db.js';
+import { requireAuth, roleGuard, getSettings } from './auth.js';
+import { subscribe, publish } from './events.js';
+import * as wa from './whatsapp.js';
+import { getContact, getTestContact, sendToContact, sendMediaToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact } from './chat.js';
+import { resetRun, startFlow } from './flowEngine.js';
+import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
+import { recordTagSales } from './sales.js';
+
+/** Rotas sem login: só a leitura de fluxos compartilhados por link. */
+export const publicRouter = Router();
+publicRouter.get('/flows/:token', (req, res) => {
+  const f = /^[\w-]{8,64}$/.test(req.params.token) && db.prepare('SELECT name, graph FROM flows WHERE share_token = ?').get(req.params.token);
+  if (!f) return res.status(404).json({ error: 'Este fluxo não está mais compartilhado.' });
+  res.set('Access-Control-Allow-Origin', '*');
+  res.json({ zayed_flow: 1, name: f.name, graph: JSON.parse(f.graph) });
+});
+
+export const api = Router();
+api.use(requireAuth, roleGuard);
+
+// Erros lançados com .status viram resposta JSON com a mensagem.
+const wrap = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Erro interno. Tente novamente.' });
+  }
+};
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+// ---------- tempo real ----------
+api.get('/events', (req, res) => subscribe(req.user.id, res));
+
+// ---------- visão geral ----------
+api.get('/stats', (req, res) => {
+  const uid = req.user.id;
+  const one = (sql, ...p) => Object.values(db.prepare(sql).get(uid, ...p))[0];
+  const daily = db
+    .prepare(
+      `SELECT date(m.created_at) AS day,
+              SUM(m.direction = 'in')  AS received,
+              SUM(m.direction = 'out') AS sent
+         FROM messages m JOIN contacts c ON c.id = m.contact_id
+        WHERE m.user_id = ? AND c.is_test = 0 AND m.created_at >= date('now', '-13 days')
+        GROUP BY day ORDER BY day`
+    )
+    .all(uid);
+  res.json({
+    contacts: one('SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0'),
+    newContacts7d: one("SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND created_at >= datetime('now','-7 days')"),
+    receivedToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND m.created_at >= date('now')"),
+    sentToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'out' AND m.created_at >= date('now')"),
+    automatedToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source = 'flow' AND m.created_at >= date('now')"),
+    activeFlows: one('SELECT COUNT(*) FROM flows WHERE user_id = ? AND active = 1'),
+    unread: one('SELECT COALESCE(SUM(unread), 0) FROM contacts WHERE user_id = ? AND is_test = 0'),
+    daily,
+    whatsapp: wa.getStatus(uid),
+  });
+});
+
+// ---------- WhatsApp ----------
+api.get('/whatsapp', (req, res) => res.json(wa.getStatus(req.user.id)));
+// Atalhos antigos: conectam/desconectam o primeiro número da conta.
+api.post('/whatsapp/connect', wrap(async (req, res) => {
+  if (req.role === 'agent') throw fail(403, 'Só administradores podem fazer isso.');
+  const first = wa.listConnections(req.user.id)[0]?.id || wa.createConnection(req.user.id, 'Principal');
+  await wa.connect(first);
+  res.json(wa.getStatus(req.user.id));
+}));
+api.post('/whatsapp/disconnect', wrap(async (req, res) => {
+  if (req.role === 'agent') throw fail(403, 'Só administradores podem fazer isso.');
+  for (const c of wa.listConnections(req.user.id)) await wa.disconnect(c.id);
+  res.json(wa.getStatus(req.user.id));
+}));
+
+/** Atendente com "ver só as minhas" não abre conversa de outra pessoa. */
+function canSee(req, c) {
+  if (!c) return false;
+  if (req.role !== 'agent' || getSettings(req.user.id).agents_see_all) return true;
+  return !c.assigned_to || c.assigned_to === req.member.id;
+}
+
+// ---------- conversas ----------
+api.get('/chats', (req, res) => {
+  const rows = db
+    .prepare(
+      `SELECT c.*, u.name AS assigned_name, n.name AS connection_name FROM contacts c
+         LEFT JOIN users u ON u.id = c.assigned_to
+         LEFT JOIN connections n ON n.id = c.connection_id
+        WHERE c.user_id = ? AND c.is_test = 0 AND c.last_message_at IS NOT NULL
+        ORDER BY c.last_message_at DESC LIMIT 300`
+    )
+    .all(req.user.id);
+  res.json(rows.filter((c) => canSee(req, c)));
+});
+
+api.get('/chats/:id/messages', wrap(async (req, res) => {
+  const contact = getContact(req.user.id, req.params.id);
+  if (!canSee(req, contact)) throw fail(404, 'Conversa não encontrada.');
+  const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
+  const rows = db
+    .prepare('SELECT * FROM messages WHERE contact_id = ? AND id < ? ORDER BY id DESC LIMIT 100')
+    .all(contact.id, before);
+  res.json({ contact, messages: decorate(rows.reverse()) });
+}));
+
+const quotedParam = (b) => (Number(b?.quoted_id) > 0 ? Number(b.quoted_id) : null);
+
+api.post('/chats/:id/messages', wrap(async (req, res) => {
+  if (!canSee(req, getContact(req.user.id, req.params.id))) throw fail(404, 'Conversa não encontrada.');
+  res.status(201).json(await sendToContact(req.user.id, Number(req.params.id), req.body?.body, 'manual', { quotedId: quotedParam(req.body), sentBy: req.member.id }));
+}));
+
+// Envia um arquivo (já enviado para /media) ou um áudio gravado.
+api.post('/chats/:id/media', wrap(async (req, res) => {
+  const b = req.body || {};
+  res.status(201).json(
+    await sendMediaToContact(req.user.id, Number(req.params.id), Number(b.media_id), {
+      caption: b.caption,
+      asVoice: !!b.as_voice,
+      source: 'manual',
+      quotedId: quotedParam(b),
+      sentBy: req.member.id,
+    })
+  );
+}));
+
+function contactUpdate(req, sql, ...args) {
+  const c = getContact(req.user.id, req.params.id);
+  if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
+  db.prepare(sql).run(...args, c.id);
+  const updated = getContact(req.user.id, c.id);
+  publish(req.user.id, 'contact', { contact: updated });
+  return updated;
+}
+
+api.post('/chats/:id/read', wrap(async (req, res) => {
+  const c = contactUpdate(req, 'UPDATE contacts SET unread = 0 WHERE id = ?');
+  if (!c.is_test) wa.sendSeen(req.user.id, c.wa_id || `${c.phone}@c.us`).catch(() => {});
+  res.json({ ok: true });
+}));
+
+api.post('/chats/:id/unread', wrap(async (req, res) => {
+  res.json(contactUpdate(req, 'UPDATE contacts SET unread = MAX(unread, 1) WHERE id = ?'));
+}));
+
+api.post('/chats/:id/archive', wrap(async (req, res) => {
+  res.json(contactUpdate(req, 'UPDATE contacts SET archived = ? WHERE id = ?', req.body?.archived === false ? 0 : 1));
+}));
+
+// Assumir ou finalizar o atendimento humano (com uma mensagem opcional ao cliente).
+api.post('/chats/:id/service', wrap(async (req, res) => {
+  const action = req.body?.action;
+  const text = String(req.body?.message || '').trim();
+  const contactId = Number(req.params.id);
+  if (!getContact(req.user.id, contactId)) throw fail(404, 'Conversa não encontrada.');
+  // Ao assumir, a mensagem sai depois de pausar o robô; ao finalizar, antes de devolver a ele.
+  if (action === 'finish' && text) await sendToContact(req.user.id, contactId, text, 'manual', { sentBy: req.member.id });
+  const c = setService(req.user.id, contactId, action, req.member.id);
+  if (action === 'take' && text) await sendToContact(req.user.id, contactId, text, 'manual', { sentBy: req.member.id });
+  res.json(c);
+}));
+
+// Transferir: passa a conversa para alguém da equipe (atendente só transfere a dele ou uma sem dono).
+api.post('/chats/:id/assign', wrap(async (req, res) => {
+  const c = getContact(req.user.id, req.params.id);
+  if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
+  if (req.role === 'agent' && c.assigned_to && c.assigned_to !== req.member.id) throw fail(403, 'Esta conversa é de outra pessoa da equipe.');
+  const member = req.body?.member_id === 'me' ? req.member.id : Number(req.body?.member_id) || null;
+  res.json(assignContact(req.user.id, c.id, member));
+}));
+
+api.patch('/messages/:id', wrap(async (req, res) => res.json(await editMessage(req.user.id, Number(req.params.id), req.body?.body))));
+api.delete('/messages/:id', wrap(async (req, res) => res.json(await deleteMessage(req.user.id, Number(req.params.id)))));
+
+// ---------- respostas prontas (atalhos com "/") ----------
+function quickReplyInput(b, current = {}) {
+  const shortcut = String(b?.shortcut ?? current.shortcut ?? '').trim().replace(/^\/+/, '').toLowerCase();
+  if (!/^[a-z0-9à-ú_-]{1,30}$/i.test(shortcut)) throw fail(400, 'Atalho inválido: use até 30 letras, números, - ou _ (sem espaços).');
+  const body = String(b?.body ?? current.body ?? '').slice(0, 4000);
+  let mediaId = b?.media_id !== undefined ? Number(b.media_id) || null : current.media_id ?? null;
+  return { shortcut, body, mediaId };
+}
+
+api.get('/quick-replies', (req, res) => {
+  res.json(
+    db.prepare(
+      `SELECT q.*, m.original_name AS media_name, m.mime AS media_mime
+         FROM quick_replies q LEFT JOIN media m ON m.id = q.media_id
+        WHERE q.user_id = ? ORDER BY q.shortcut`
+    ).all(req.user.id)
+  );
+});
+
+function checkQuickReply(req, { shortcut, body, mediaId }, id = 0) {
+  if (!body.trim() && !mediaId) throw fail(400, 'Escreva o texto ou escolha um arquivo.');
+  if (mediaId && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(mediaId, req.user.id)) throw fail(400, 'Arquivo não encontrado.');
+  if (db.prepare('SELECT 1 FROM quick_replies WHERE user_id = ? AND shortcut = ? AND id != ?').get(req.user.id, shortcut, id)) {
+    throw fail(409, `Já existe o atalho /${shortcut}.`);
+  }
+}
+
+api.post('/quick-replies', wrap(async (req, res) => {
+  const q = quickReplyInput(req.body);
+  checkQuickReply(req, q);
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id) VALUES (?, ?, ?, ?)')
+    .run(req.user.id, q.shortcut, q.body, q.mediaId);
+  res.status(201).json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(lastInsertRowid));
+}));
+
+api.patch('/quick-replies/:id', wrap(async (req, res) => {
+  const cur = db.prepare('SELECT * FROM quick_replies WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!cur) throw fail(404, 'Resposta pronta não encontrada.');
+  const q = quickReplyInput(req.body, cur);
+  checkQuickReply(req, q, cur.id);
+  db.prepare('UPDATE quick_replies SET shortcut = ?, body = ?, media_id = ? WHERE id = ?').run(q.shortcut, q.body, q.mediaId, cur.id);
+  res.json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(cur.id));
+}));
+
+api.delete('/quick-replies/:id', wrap(async (req, res) => {
+  const r = db.prepare('DELETE FROM quick_replies WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
+  if (!r.changes) throw fail(404, 'Resposta pronta não encontrada.');
+  res.json({ ok: true });
+}));
+
+// ---------- só no modo de teste (WA_FAKE=1): simula uma mensagem chegando ----------
+if (wa.FAKE) {
+  api.post('/dev/incoming', wrap(async (req, res) => {
+    const b = req.body || {};
+    const phone = String(b.phone || '').replace(/\D/g, '');
+    if (phone.length < 10) throw fail(400, 'Telefone inválido.');
+    // Sem connection_id: mantém o número da conversa (ou usa o primeiro, se for nova).
+    let contact = upsertWaContact(req.user.id, `${phone}@c.us`, b.name || null, null, Number(b.connection_id) || null);
+    if (!contact.connection_id) contact = upsertWaContact(req.user.id, `${phone}@c.us`, null, null, wa.listConnections(req.user.id)[0]?.id || null);
+    const waMsgId = `false_${phone}@c.us_FAKEIN${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    await receive(req.user.id, contact, b.text, { mediaId: Number(b.media_id) || null, waMsgId, quotedWaId: b.quoted_wa_id || null });
+    res.status(201).json({ contact_id: contact.id, wa_msg_id: waMsgId });
+  }));
+}
+
+// ---------- contatos ----------
+api.get('/contacts', (req, res) => {
+  const q = `%${String(req.query.q || '').trim()}%`;
+  const rows = db
+    .prepare(
+      `SELECT * FROM contacts
+        WHERE user_id = ? AND is_test = 0
+          AND (name LIKE ? OR phone LIKE ? OR tags LIKE ?)
+        ORDER BY COALESCE(last_message_at, created_at) DESC LIMIT 1000`
+    )
+    .all(req.user.id, q, q, q);
+  res.json(rows);
+});
+
+api.post('/contacts', wrap(async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const phone = String(req.body?.phone || '').replace(/\D/g, '');
+  if (phone.length < 10 || phone.length > 15) throw fail(400, 'Telefone inválido. Use DDI + DDD + número, ex.: 5511999998888.');
+  if (db.prepare('SELECT 1 FROM contacts WHERE user_id = ? AND phone = ?').get(req.user.id, phone)) {
+    throw fail(409, 'Este telefone já está nos seus contatos.');
+  }
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO contacts (user_id, phone, name, tags) VALUES (?, ?, ?, ?)')
+    .run(req.user.id, phone, name || null, cleanTags(req.body?.tags));
+  ensureTags(req.user.id, parseTags(req.body?.tags));
+  recordTagSales(req.user.id, Number(lastInsertRowid), parseTags(req.body?.tags));
+  res.status(201).json(getContact(req.user.id, lastInsertRowid));
+}));
+
+function cleanTags(tags) {
+  return [...new Set(String(tags || '').split(',').map((t) => t.trim()).filter(Boolean))].join(', ');
+}
+
+api.patch('/contacts/:id', wrap(async (req, res) => {
+  const c = getContact(req.user.id, req.params.id);
+  if (!c) throw fail(404, 'Contato não encontrado.');
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim() || null : c.name;
+  const notes = b.notes !== undefined ? String(b.notes) : c.notes;
+  const tags = b.tags !== undefined ? cleanTags(b.tags) : c.tags;
+  const paused = b.bot_paused !== undefined ? (b.bot_paused ? 1 : 0) : c.bot_paused;
+  const inService = b.in_service !== undefined ? (b.in_service ? 1 : 0) : c.in_service;
+  let fields = getFields(c);
+  if (b.fields && typeof b.fields === 'object') {
+    fields = {};
+    for (const [k, v] of Object.entries(b.fields).slice(0, 100)) {
+      const key = cleanVarName(k);
+      if (key && String(v ?? '').trim()) fields[key] = String(v).slice(0, 2000);
+    }
+  }
+  db.prepare('UPDATE contacts SET name = ?, notes = ?, tags = ?, bot_paused = ?, in_service = ?, fields = ? WHERE id = ?').run(
+    name, notes, tags, paused, inService, JSON.stringify(fields), c.id
+  );
+  if (b.tags !== undefined) {
+    ensureTags(req.user.id, parseTags(tags));
+    recordTagSales(req.user.id, c.id, addedTags(c.tags, tags));
+  }
+  if (b.is_lead !== undefined && !!b.is_lead !== !!c.is_lead) updateContact(req.user.id, c, { is_lead: b.is_lead ? 1 : 0 });
+  if (paused) resetRun(c.id);
+  const updated = getContact(req.user.id, c.id);
+  publish(req.user.id, 'contact', { contact: updated });
+  res.json(updated);
+}));
+
+api.delete('/contacts/:id', wrap(async (req, res) => {
+  const r = db.prepare('DELETE FROM contacts WHERE id = ? AND user_id = ? AND is_test = 0').run(req.params.id, req.user.id);
+  if (!r.changes) throw fail(404, 'Contato não encontrado.');
+  res.json({ ok: true });
+}));
+
+// ---------- automações ----------
+function starterGraph() {
+  return {
+    nodes: [
+      { id: 'start', type: 'start', x: 80, y: 160, data: { trigger: 'keyword', keywords: 'oi, olá, bom dia, boa tarde', match: 'contains' } },
+      { id: 'n1', type: 'message', x: 400, y: 120, data: { text: 'Olá, {{primeiro_nome}}! 👋 Que bom falar com você.' } },
+      {
+        id: 'n2', type: 'options', x: 720, y: 100,
+        data: {
+          text: 'Como posso ajudar?',
+          variable: 'assunto',
+          options: [
+            { id: 'o1', label: 'Conhecer os produtos' },
+            { id: 'o2', label: 'Falar com um atendente' },
+          ],
+        },
+      },
+      { id: 'n3', type: 'message', x: 1060, y: 40, data: { text: 'Perfeito! Em instantes te envio nosso catálogo.' } },
+      { id: 'n4', type: 'handoff', x: 1060, y: 260, data: { text: 'Certo! Vou chamar alguém da equipe para continuar com você.' } },
+    ],
+    edges: [
+      { id: 'e1', source: 'start', sourceHandle: 'out', target: 'n1' },
+      { id: 'e2', source: 'n1', sourceHandle: 'out', target: 'n2' },
+      { id: 'e3', source: 'n2', sourceHandle: 'o1', target: 'n3' },
+      { id: 'e4', source: 'n2', sourceHandle: 'o2', target: 'n4' },
+    ],
+  };
+}
+
+function blankGraph() {
+  return { nodes: [{ id: 'start', type: 'start', x: 80, y: 160, data: { trigger: 'keyword', keywords: '', match: 'contains' } }], edges: [] };
+}
+
+function getFlow(userId, id) {
+  const f = db.prepare('SELECT * FROM flows WHERE id = ? AND user_id = ?').get(id, userId);
+  if (!f) throw fail(404, 'Automação não encontrada.');
+  return { ...f, graph: JSON.parse(f.graph) };
+}
+
+const NODE_TYPES = ['start', 'message', 'media', 'tts', 'delay', 'question', 'options', 'condition', 'action', 'goto', 'webhook', 'handoff'];
+
+function validateGraph(graph) {
+  if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw fail(400, 'Fluxo inválido.');
+  if (graph.nodes.length > 400) throw fail(400, 'Fluxo grande demais (máximo de 400 blocos).');
+  const starts = graph.nodes.filter((n) => n.type === 'start');
+  if (starts.length !== 1) throw fail(400, 'O fluxo precisa ter exatamente um bloco de Início.');
+  const bad = graph.nodes.find((n) => !NODE_TYPES.includes(n.type) || typeof n.id !== 'string');
+  if (bad) throw fail(400, `Bloco desconhecido no fluxo: ${String(bad.type).slice(0, 30)}.`);
+  if (JSON.stringify(graph).length > 1_000_000) throw fail(400, 'Fluxo grande demais.');
+}
+
+/** Ao trazer um fluxo de fora: tira referências a arquivos e fluxos que não são deste usuário. */
+function sanitizeImported(userId, graph) {
+  const g = JSON.parse(JSON.stringify(graph));
+  for (const n of g.nodes) {
+    n.data = n.data && typeof n.data === 'object' ? n.data : {};
+    if (n.type === 'media' && n.data.media_id && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(n.data.media_id, userId)) {
+      n.data.media_id = null;
+      n.data.missing = true;
+    }
+    if (n.type === 'goto' && n.data.flow_id && !db.prepare('SELECT 1 FROM flows WHERE id = ? AND user_id = ?').get(n.data.flow_id, userId)) {
+      n.data.flow_id = null;
+    }
+  }
+  return g;
+}
+
+function flowSummary(f) {
+  const g = JSON.parse(f.graph);
+  const start = g.nodes.find((n) => n.type === 'start');
+  return {
+    id: f.id, name: f.name, active: f.active, is_default: f.is_default, folder: f.folder, archived: f.archived,
+    shared: !!f.share_token, created_at: f.created_at, updated_at: f.updated_at,
+    nodes: g.nodes.length, trigger: start?.data?.trigger || 'keyword', keywords: start?.data?.keywords || '',
+    connection_id: Number(start?.data?.connection_id) || 0, position: f.position,
+  };
+}
+
+function insertFlow(userId, name, graph, folder = '') {
+  validateGraph(graph);
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO flows (user_id, name, graph, folder) VALUES (?, ?, ?, ?)')
+    .run(userId, String(name || 'Nova automação').trim().slice(0, 80) || 'Nova automação', JSON.stringify(graph), cleanFolder(folder));
+  return getFlow(userId, lastInsertRowid);
+}
+
+const cleanFolder = (s) => String(s || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+
+api.get('/flows', (req, res) => {
+  const rows = db.prepare('SELECT * FROM flows WHERE user_id = ? ORDER BY position, updated_at DESC, id DESC').all(req.user.id);
+  res.json(rows.map(flowSummary));
+});
+
+/** Nova ordem da lista (arrastar e soltar). */
+api.post('/flows/order', wrap(async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(Number) : [];
+  const upd = db.prepare('UPDATE flows SET position = ? WHERE id = ? AND user_id = ?');
+  db.exec('BEGIN');
+  ids.forEach((id, i) => upd.run(i + 1, id, req.user.id));
+  db.exec('COMMIT');
+  res.json({ ok: true });
+}));
+
+api.post('/flows', wrap(async (req, res) => {
+  const graph = req.body?.graph || (req.body?.blank ? blankGraph() : starterGraph());
+  res.status(201).json(insertFlow(req.user.id, req.body?.name, graph, req.body?.folder));
+}));
+
+api.get('/flows/:id', wrap(async (req, res) => res.json(getFlow(req.user.id, req.params.id))));
+
+api.put('/flows/:id', wrap(async (req, res) => {
+  const f = getFlow(req.user.id, req.params.id);
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim().slice(0, 80) || f.name : f.name;
+  const graph = b.graph !== undefined ? b.graph : f.graph;
+  validateGraph(graph);
+  const archived = b.archived !== undefined ? (b.archived ? 1 : 0) : f.archived;
+  let active = b.active !== undefined ? (b.active ? 1 : 0) : f.active;
+  let isDefault = b.is_default !== undefined ? (b.is_default ? 1 : 0) : f.is_default;
+  if (archived) active = isDefault = 0; // arquivada não responde
+  if (active && archived) throw fail(409, 'Restaure a automação antes de ativar.');
+  const folder = b.folder !== undefined ? cleanFolder(b.folder) : f.folder;
+
+  // O primeiro fluxo ativado num número já vira o padrão dele.
+  if (active && !f.active && !isDefault) {
+    const g = typeof graph === 'string' ? JSON.parse(graph) : graph;
+    const st = g.nodes.find((n) => n.type === 'start');
+    const mine = Number(st?.data?.connection_id) || 0;
+    if (st?.data?.trigger !== 'manual') {
+      const has = db.prepare('SELECT graph FROM flows WHERE user_id = ? AND id != ? AND is_default = 1 AND active = 1').all(req.user.id, f.id)
+        .some((o) => (Number(JSON.parse(o.graph).nodes.find((n) => n.type === 'start')?.data?.connection_id) || 0) === mine);
+      if (!has) isDefault = 1;
+    }
+  }
+
+  db.exec('BEGIN');
+  try {
+    if (isDefault) {
+      // Um padrão por número: tira a estrela só dos fluxos que respondem no mesmo número.
+      const connOf = (g) => Number((typeof g === 'string' ? JSON.parse(g) : g).nodes.find((n) => n.type === 'start')?.data?.connection_id) || 0;
+      const mine = connOf(graph);
+      const others = db.prepare('SELECT id, graph FROM flows WHERE user_id = ? AND id != ? AND is_default = 1').all(req.user.id, f.id);
+      for (const o of others) if (connOf(o.graph) === mine) db.prepare('UPDATE flows SET is_default = 0 WHERE id = ?').run(o.id);
+    }
+    db.prepare(
+      "UPDATE flows SET name = ?, graph = ?, active = ?, is_default = ?, folder = ?, archived = ?, updated_at = datetime('now') WHERE id = ?"
+    ).run(name, JSON.stringify(graph), active, isDefault, folder, archived, f.id);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+  res.json(getFlow(req.user.id, f.id));
+}));
+
+api.delete('/flows/:id', wrap(async (req, res) => {
+  getFlow(req.user.id, req.params.id);
+  db.prepare('DELETE FROM flows WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+}));
+
+api.post('/flows/:id/duplicate', wrap(async (req, res) => {
+  const f = getFlow(req.user.id, req.params.id);
+  res.status(201).json(insertFlow(req.user.id, `${f.name} (cópia)`.slice(0, 80), f.graph, f.folder));
+}));
+
+/** Arquivo para baixar e importar em outra conta. */
+api.get('/flows/:id/export', wrap(async (req, res) => {
+  const f = getFlow(req.user.id, req.params.id);
+  res.json({ zayed_flow: 1, name: f.name, graph: f.graph });
+}));
+
+api.post('/flows/:id/share', wrap(async (req, res) => {
+  const f = getFlow(req.user.id, req.params.id);
+  let token = f.share_token;
+  if (!token) {
+    token = crypto.randomBytes(12).toString('base64url');
+    db.prepare('UPDATE flows SET share_token = ? WHERE id = ?').run(token, f.id);
+  }
+  res.json({ token, url: `${req.protocol}://${req.get('host')}/api/public/flows/${token}` });
+}));
+
+api.delete('/flows/:id/share', wrap(async (req, res) => {
+  getFlow(req.user.id, req.params.id);
+  db.prepare('UPDATE flows SET share_token = NULL WHERE id = ?').run(req.params.id);
+  res.json({ ok: true });
+}));
+
+function parseFlowPayload(data) {
+  const list = Array.isArray(data) ? data : [data];
+  return list
+    .filter((x) => x && typeof x === 'object' && x.graph)
+    .map((x) => ({ name: String(x.name || 'Automação importada'), graph: x.graph }));
+}
+
+/** Importa por link de compartilhamento ou pelo conteúdo do arquivo exportado. */
+api.post('/flows/import', wrap(async (req, res) => {
+  const b = req.body || {};
+  let items = [];
+  if (b.link) {
+    const link = String(b.link).trim();
+    const token = link.match(/\/api\/public\/flows\/([\w-]{8,64})/)?.[1] || (/^[\w-]{8,64}$/.test(link) ? link : null);
+    const local = token && db.prepare('SELECT * FROM flows WHERE share_token = ?').get(token);
+    if (local) {
+      items = [{ name: local.name, graph: JSON.parse(local.graph) }];
+    } else if (/^https?:\/\//i.test(link)) {
+      // Link de outro servidor do Zayed AI.
+      let data;
+      try {
+        const r = await fetch(link, { signal: AbortSignal.timeout(10_000), redirect: 'follow' });
+        if (!r.ok) throw new Error();
+        data = JSON.parse((await r.text()).slice(0, 2_000_000));
+      } catch {
+        throw fail(400, 'Não foi possível abrir esse link. Confira se ele está certo e ainda compartilhado.');
+      }
+      items = parseFlowPayload(data);
+    } else {
+      throw fail(404, 'Link não encontrado. Ele pode ter deixado de ser compartilhado.');
+    }
+  } else if (b.data) {
+    items = parseFlowPayload(b.data);
+  }
+  if (!items.length) throw fail(400, 'Nenhum fluxo encontrado. Use um link de compartilhamento ou um arquivo exportado do Zayed AI.');
+  if (items.length > 50) throw fail(400, 'Importe no máximo 50 fluxos por vez.');
+
+  const created = [];
+  const skipped = [];
+  for (const it of items) {
+    try {
+      created.push(insertFlow(req.user.id, it.name, sanitizeImported(req.user.id, it.graph), b.folder));
+    } catch (e) {
+      skipped.push({ name: it.name, error: e.message });
+    }
+  }
+  if (!created.length) throw fail(400, skipped[0]?.error || 'Fluxo inválido.');
+  res.status(201).json({ created: created.map((f) => ({ id: f.id, name: f.name })), skipped });
+}));
+
+/** Disparo manual de um fluxo para um contato. */
+api.post('/flows/:id/run', wrap(async (req, res) => {
+  const f = getFlow(req.user.id, req.params.id);
+  const contactId = Number(req.body?.contact_id);
+  const contact = getContact(req.user.id, contactId);
+  if (!contact) throw fail(404, 'Contato não encontrado.');
+  startFlow(req.user.id, contact.id, f.id, { isTest: !!contact.is_test }).catch(() => {});
+  res.status(202).json({ ok: true });
+}));
+
+// ---------- etiquetas ----------
+api.get('/tags', (req, res) => {
+  const tags = db.prepare('SELECT * FROM tags WHERE user_id = ? ORDER BY name').all(req.user.id);
+  const contacts = db.prepare("SELECT tags FROM contacts WHERE user_id = ? AND is_test = 0 AND tags != ''").all(req.user.id);
+  // Etiquetas usadas em contatos mas ainda fora do catálogo entram nele.
+  const used = new Map();
+  for (const c of contacts) for (const t of parseTags(c.tags)) used.set(t.toLowerCase(), (used.get(t.toLowerCase()) || 0) + 1);
+  const missing = [...used.keys()].filter((k) => !tags.some((t) => t.name.toLowerCase() === k));
+  if (missing.length) {
+    const names = contacts.flatMap((c) => parseTags(c.tags)).filter((t) => missing.includes(t.toLowerCase()));
+    ensureTags(req.user.id, [...new Set(names)]);
+    return res.json(db.prepare('SELECT * FROM tags WHERE user_id = ? ORDER BY name').all(req.user.id).map((t) => ({ ...t, contacts: used.get(t.name.toLowerCase()) || 0 })));
+  }
+  res.json(tags.map((t) => ({ ...t, contacts: used.get(t.name.toLowerCase()) || 0 })));
+});
+
+const tagValue = (v) => (v === undefined ? undefined : Math.max(0, Math.round(Number(String(v).replace(',', '.')) * 100) || 0));
+const cleanColor = (c) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : TAG_COLORS[0]);
+
+api.post('/tags', wrap(async (req, res) => {
+  const name = String(req.body?.name || '').replace(/,/g, ' ').trim().slice(0, 40);
+  if (!name) throw fail(400, 'Dê um nome para a etiqueta.');
+  if (db.prepare('SELECT 1 FROM tags WHERE user_id = ? AND name = ?').get(req.user.id, name)) throw fail(409, 'Já existe uma etiqueta com esse nome.');
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO tags (user_id, name, color, value_cents) VALUES (?, ?, ?, ?)')
+    .run(req.user.id, name, cleanColor(req.body?.color), tagValue(req.body?.value) || 0);
+  res.status(201).json(db.prepare('SELECT * FROM tags WHERE id = ?').get(lastInsertRowid));
+}));
+
+api.patch('/tags/:id', wrap(async (req, res) => {
+  const t = db.prepare('SELECT * FROM tags WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!t) throw fail(404, 'Etiqueta não encontrada.');
+  const name = req.body?.name !== undefined ? String(req.body.name).replace(/,/g, ' ').trim().slice(0, 40) : t.name;
+  if (!name) throw fail(400, 'Dê um nome para a etiqueta.');
+  const clash = db.prepare('SELECT 1 FROM tags WHERE user_id = ? AND name = ? AND id != ?').get(req.user.id, name, t.id);
+  if (clash) throw fail(409, 'Já existe uma etiqueta com esse nome.');
+  const color = req.body?.color !== undefined ? cleanColor(req.body.color) : t.color;
+  const value = tagValue(req.body?.value) ?? t.value_cents;
+  db.prepare('UPDATE tags SET name = ?, color = ?, value_cents = ? WHERE id = ?').run(name, color, value, t.id);
+  if (name !== t.name) renameTagInContacts(req.user.id, t.name, name);
+  res.json(db.prepare('SELECT * FROM tags WHERE id = ?').get(t.id));
+}));
+
+api.delete('/tags/:id', wrap(async (req, res) => {
+  const t = db.prepare('SELECT * FROM tags WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!t) throw fail(404, 'Etiqueta não encontrada.');
+  renameTagInContacts(req.user.id, t.name, null);
+  db.prepare('DELETE FROM tags WHERE id = ?').run(t.id);
+  res.json({ ok: true });
+}));
+
+function renameTagInContacts(userId, from, to) {
+  const rows = db.prepare("SELECT id, tags FROM contacts WHERE user_id = ? AND tags != ''").all(userId);
+  const upd = db.prepare('UPDATE contacts SET tags = ? WHERE id = ?');
+  for (const r of rows) {
+    const list = parseTags(r.tags);
+    if (!list.some((x) => x.toLowerCase() === from.toLowerCase())) continue;
+    const next = list.flatMap((x) => (x.toLowerCase() === from.toLowerCase() ? (to ? [to] : []) : [x]));
+    upd.run(joinTags(next), r.id);
+  }
+}
+
+// ---------- biblioteca de arquivos (usada nos blocos de mídia) ----------
+const MAX_MEDIA = 16 * 1024 * 1024;
+const ALLOWED_MIME = /^(image\/(jpeg|png|webp|gif)|video\/(mp4|3gpp|quicktime)|audio\/(mpeg|mp3|ogg|wav|x-wav|webm|mp4|aac|x-m4a)|application\/(pdf|zip|msword|vnd\.[\w.+-]+)|text\/(plain|csv))$/;
+
+api.get('/media', (req, res) => {
+  res.json(db.prepare('SELECT id, original_name, mime, size, created_at FROM media WHERE user_id = ? AND hidden = 0 ORDER BY id DESC').all(req.user.id));
+});
+
+api.post('/media', express.raw({ type: () => true, limit: MAX_MEDIA }), wrap(async (req, res) => {
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!ALLOWED_MIME.test(mime)) throw fail(415, 'Tipo de arquivo não aceito. Use imagem, vídeo, áudio, PDF ou documento.');
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw fail(400, 'Arquivo vazio.');
+  const original = String(req.query.name || 'arquivo').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120) || 'arquivo';
+  const ext = path.extname(original).slice(0, 10).replace(/[^.\w]/g, '');
+  const file = `${req.user.id}-${crypto.randomBytes(10).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(MEDIA_DIR, file), req.body);
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO media (user_id, file, original_name, mime, size, hidden) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(req.user.id, file, original, mime, req.body.length, req.query.hidden === '1' ? 1 : 0);
+  res.status(201).json(db.prepare('SELECT id, original_name, mime, size, created_at FROM media WHERE id = ?').get(lastInsertRowid));
+}));
+
+api.get('/media/:id/file', wrap(async (req, res) => {
+  const m = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!m) throw fail(404, 'Arquivo não encontrado.');
+  res.set('Content-Type', m.mime);
+  res.set('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(m.original_name)}`);
+  res.sendFile(path.join(MEDIA_DIR, m.file));
+}));
+
+api.delete('/media/:id', wrap(async (req, res) => {
+  const m = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!m) throw fail(404, 'Arquivo não encontrado.');
+  db.prepare('DELETE FROM media WHERE id = ?').run(m.id);
+  fs.rmSync(path.join(MEDIA_DIR, m.file), { force: true });
+  res.json({ ok: true });
+}));
+
+// ---------- simulador (testar automações sem WhatsApp) ----------
+api.get('/simulator', (req, res) => {
+  const c = getTestContact(req.user.id);
+  const messages = db.prepare('SELECT * FROM messages WHERE contact_id = ? ORDER BY id DESC LIMIT 100').all(c.id).reverse();
+  res.json({ contact: c, messages });
+});
+
+api.post('/simulator/message', wrap(async (req, res) => {
+  const c = getTestContact(req.user.id);
+  const text = String(req.body?.text || '').trim();
+  if (!text) throw fail(400, 'Digite uma mensagem.');
+  const testFlowId = req.body?.flow_id ? Number(req.body.flow_id) : undefined;
+  receive(req.user.id, c, text, { testFlowId }).catch((e) => console.error('[simulador]', e.message));
+  res.status(202).json({ ok: true });
+}));
+
+api.post('/simulator/reset', wrap(async (req, res) => {
+  const c = getTestContact(req.user.id);
+  db.prepare('DELETE FROM messages WHERE contact_id = ?').run(c.id);
+  db.prepare("UPDATE contacts SET bot_paused = 0, unread = 0, last_message = NULL, last_message_at = NULL, name = 'Simulador de testes', tags = '', fields = '{}', is_lead = 0, in_service = 0, service_taken = 0, archived = 0 WHERE id = ?").run(c.id);
+  resetRun(c.id);
+  res.json({ ok: true });
+}));

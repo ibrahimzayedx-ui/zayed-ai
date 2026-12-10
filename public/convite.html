@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Convite — Zayed AI</title>
+  <meta name="robots" content="noindex" />
+  <link rel="icon" type="image/svg+xml" href="/img/logo-mark.svg" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <main class="auth-page">
+    <div class="auth-box">
+      <div class="brand"><img src="/img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></div>
+
+      <section class="card auth-card">
+        <h1 id="title">Carregando convite…</h1>
+        <p class="sub" id="subtitle"></p>
+
+        <div class="alert" id="alert" hidden></div>
+
+        <form id="form" novalidate hidden>
+          <div class="field">
+            <label for="name">Seu nome</label>
+            <input class="input" id="name" autocomplete="name" placeholder="Como a equipe vai te ver" />
+          </div>
+          <div class="field">
+            <label for="email">Seu e-mail</label>
+            <input class="input" id="email" type="email" autocomplete="email" placeholder="voce@empresa.com" />
+          </div>
+          <div class="field">
+            <label for="password">Crie uma senha</label>
+            <input class="input" id="password" type="password" autocomplete="new-password" placeholder="Mínimo de 8 caracteres" />
+          </div>
+          <button class="btn btn-primary btn-block" id="submit" type="submit">Entrar na equipe</button>
+        </form>
+
+        <p class="auth-switch" id="loginLink" hidden><a href="/login">Ir para o login</a></p>
+      </section>
+    </div>
+  </main>
+
+  <script type="module">
+    import { api, auth } from '/js/api.js';
+
+    const $ = (id) => document.getElementById(id);
+    const token = location.pathname.split('/').pop();
+    const showError = (msg) => {
+      $('alert').textContent = msg;
+      $('alert').hidden = false;
+    };
+
+    try {
+      const inv = await api(`/auth/invite/${token}`);
+      $('title').textContent = `Entre na equipe de ${inv.account_name}`;
+      $('subtitle').textContent = `Seu convite é para o papel de ${inv.role_label.toLowerCase()}. Crie seu acesso para atender as conversas no Zayed AI.`;
+      $('name').value = inv.name || '';
+      $('form').hidden = false;
+      // Quem já estava logado em outra conta neste navegador sai dela ao aceitar.
+    } catch (e) {
+      $('title').textContent = 'Convite indisponível';
+      showError(e.message);
+      $('loginLink').hidden = false;
+    }
+
+    $('form').onsubmit = async (e) => {
+      e.preventDefault();
+      $('submit').disabled = true;
+      $('alert').hidden = true;
+      try {
+        const data = await api(`/auth/invite/${token}`, {
+          method: 'POST',
+          body: { name: $('name').value, email: $('email').value, password: $('password').value },
+        });
+        auth.save(data);
+        location.replace('/app/conversas');
+      } catch (err) {
+        showError(err.message);
+        $('submit').disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

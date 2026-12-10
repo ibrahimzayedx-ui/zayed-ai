@@ -1,0 +1,350 @@
+// Contatos e mensagens: guardar, enviar e receber.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { db, MEDIA_DIR } from './db.js';
+import { publish } from './events.js';
+import * as wa from './whatsapp.js';
+import { handleIncoming, resetRun } from './flowEngine.js';
+import { getSettings } from './auth.js';
+
+export const TEST_PHONE = 'simulador';
+const EDIT_WINDOW_MIN = 15; // o WhatsApp só deixa editar nos primeiros 15 minutos
+
+const err = (status, message) => Object.assign(new Error(message), { status });
+
+export function getContact(userId, contactId) {
+  return db.prepare('SELECT * FROM contacts WHERE id = ? AND user_id = ?').get(contactId, userId);
+}
+
+export function getTestContact(userId) {
+  let c = db.prepare('SELECT * FROM contacts WHERE user_id = ? AND phone = ?').get(userId, TEST_PHONE);
+  if (!c) {
+    db.prepare(
+      "INSERT INTO contacts (user_id, phone, name, is_test) VALUES (?, ?, 'Simulador de testes', 1)"
+    ).run(userId, TEST_PHONE);
+    c = db.prepare('SELECT * FROM contacts WHERE user_id = ? AND phone = ?').get(userId, TEST_PHONE);
+  }
+  return c;
+}
+
+/** Encontra ou cria o contato de quem mandou a mensagem no WhatsApp. */
+export function upsertWaContact(userId, waId, pushName, realPhone = null, connectionId = null) {
+  // Procura primeiro pelo endereço do WhatsApp, depois pelo telefone.
+  const byWa = db.prepare('SELECT * FROM contacts WHERE user_id = ? AND wa_id = ?').get(userId, waId);
+  const phone = byWa?.phone || realPhone || String(waId).replace(/@.*/, '');
+  let c = byWa || db.prepare('SELECT * FROM contacts WHERE user_id = ? AND phone = ?').get(userId, phone);
+  if (!c) {
+    db.prepare('INSERT INTO contacts (user_id, phone, wa_id, name) VALUES (?, ?, ?, ?)').run(
+      userId,
+      phone,
+      waId,
+      pushName || null
+    );
+  } else if (c.wa_id !== waId || (!c.name && pushName)) {
+    db.prepare('UPDATE contacts SET wa_id = ?, name = COALESCE(name, ?) WHERE id = ?').run(waId, pushName || null, c.id);
+  }
+  // A conversa passa a acontecer no número que recebeu a mensagem.
+  if (connectionId) db.prepare('UPDATE contacts SET connection_id = ? WHERE user_id = ? AND phone = ?').run(connectionId, userId, phone);
+  return db.prepare('SELECT * FROM contacts WHERE user_id = ? AND phone = ?').get(userId, phone);
+}
+
+const chatIdOf = (contact) => contact.wa_id || `${contact.phone}@c.us`;
+
+function recordMessage(userId, contact, direction, body, source, { mediaId = null, waMsgId = null, quotedId = null, ack = 0, sentBy = null } = {}) {
+  const { lastInsertRowid } = db
+    .prepare(
+      'INSERT INTO messages (user_id, contact_id, direction, body, source, media_id, wa_msg_id, quoted_id, ack, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    )
+    .run(userId, contact.id, direction, body, source, mediaId, waMsgId, quotedId, ack, sentBy);
+  db.prepare(
+    `UPDATE contacts
+        SET last_message = ?, last_message_at = datetime('now'),
+            unread = CASE WHEN ? = 'in' THEN unread + 1 ELSE unread END,
+            archived = CASE WHEN ? = 'in' THEN 0 ELSE archived END
+      WHERE id = ?`
+  ).run(body.slice(0, 200), direction, direction, contact.id);
+
+  const message = messageById(lastInsertRowid);
+  const updated = getContact(userId, contact.id);
+  publish(userId, 'message', { message, contact: updated });
+  return message;
+}
+
+/** Mensagem com os dados da citada e do arquivo, pronta para a tela. */
+export function messageById(id) {
+  const m = db.prepare('SELECT * FROM messages WHERE id = ?').get(id);
+  return m ? decorate([m])[0] : null;
+}
+
+export function decorate(rows) {
+  const quoted = db.prepare('SELECT id, direction, body, deleted, media_id FROM messages WHERE id = ?');
+  const media = db.prepare('SELECT id, original_name, mime, size FROM media WHERE id = ?');
+  const who = db.prepare('SELECT name FROM users WHERE id = ?');
+  return rows.map((m) => ({
+    ...m,
+    sender_name: m.sent_by ? who.get(m.sent_by)?.name || null : null,
+    quoted: m.quoted_id ? quoted.get(m.quoted_id) || null : null,
+    media: m.media_id ? media.get(m.media_id) || null : null,
+  }));
+}
+
+function quotedWaId(userId, contact, quotedId) {
+  if (!quotedId) return { quotedId: null, waId: null };
+  const q = db.prepare('SELECT * FROM messages WHERE id = ? AND contact_id = ? AND user_id = ?').get(quotedId, contact.id, userId);
+  if (!q) throw err(404, 'A mensagem citada não existe mais.');
+  return { quotedId: q.id, waId: q.wa_msg_id };
+}
+
+/** Envia uma mensagem a um contato (pelo WhatsApp, ou só registra se for o simulador). */
+export async function sendToContact(userId, contactId, body, source = 'manual', { quotedId = null, sentBy = null } = {}) {
+  const contact = getContact(userId, contactId);
+  if (!contact) throw err(404, 'Contato não encontrado.');
+  let text = String(body || '').trim();
+  if (!text) throw err(400, 'A mensagem está vazia.');
+  // Assinatura: o cliente vê o nome de quem está atendendo.
+  if (sentBy && getSettings(userId).signature) {
+    const name = db.prepare('SELECT name FROM users WHERE id = ?').get(sentBy)?.name;
+    if (name) text = `*${name}:*\n${text}`;
+  }
+  const q = quotedWaId(userId, contact, quotedId);
+
+  let waMsgId = null;
+  if (!contact.is_test) waMsgId = await wa.sendText(userId, chatIdOf(contact), text, { quotedWaId: q.waId });
+  return recordMessage(userId, contact, 'out', text, source, { waMsgId, quotedId: q.quotedId, ack: contact.is_test ? 1 : 0, sentBy });
+}
+
+export const MEDIA_KINDS = { image: 'imagem', video: 'vídeo', audio: 'áudio', document: 'documento' };
+
+export function mediaKind(mime) {
+  const m = String(mime || '');
+  if (m.startsWith('image/')) return 'image';
+  if (m.startsWith('video/')) return 'video';
+  if (m.startsWith('audio/')) return 'audio';
+  return 'document';
+}
+
+/** Envia um arquivo da biblioteca (imagem, vídeo, documento ou áudio como gravação de voz). */
+export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, source = 'flow', quotedId = null, sentBy = null } = {}) {
+  const contact = getContact(userId, contactId);
+  if (!contact) throw err(404, 'Contato não encontrado.');
+  let media = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId);
+  if (!media) throw err(404, 'Arquivo não encontrado na biblioteca.');
+  const kind = mediaKind(media.mime);
+  const text = String(caption || '').trim();
+  const voice = kind === 'audio' && asVoice;
+  const q = quotedWaId(userId, contact, quotedId);
+  // Voz gravada no navegador vem em WebM; o WhatsApp só toca áudio de voz em OGG/Opus.
+  if (voice && !/ogg/.test(media.mime)) media = (await convertToOgg(userId, media)) || media;
+
+  let waMsgId = null;
+  if (!contact.is_test) {
+    waMsgId = await wa.sendMedia(userId, chatIdOf(contact), {
+      file: path.join(MEDIA_DIR, media.file),
+      name: media.original_name,
+      caption: text,
+      voice,
+      quotedWaId: q.waId,
+    });
+  }
+  const label = voice ? 'áudio gravado' : MEDIA_KINDS[kind];
+  const body = `[${label}: ${media.original_name}]${text ? '\n' + text : ''}`;
+  return recordMessage(userId, contact, 'out', body, source, {
+    mediaId: media.id,
+    waMsgId,
+    quotedId: q.quotedId,
+    ack: contact.is_test ? 1 : 0,
+    sentBy,
+  });
+}
+
+/** Converte um áudio para OGG/Opus com o ffmpeg (se estiver instalado). Devolve o arquivo novo. */
+function convertToOgg(userId, media) {
+  const input = path.join(MEDIA_DIR, media.file);
+  const file = `${userId}-${crypto.randomBytes(10).toString('hex')}.ogg`;
+  const output = path.join(MEDIA_DIR, file);
+  return new Promise((resolve) => {
+    execFile(
+      process.env.FFMPEG_PATH || 'ffmpeg',
+      ['-y', '-loglevel', 'error', '-i', input, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', output],
+      { timeout: 60000 },
+      (e) => {
+        if (e || !fs.existsSync(output)) {
+          console.warn('[audio] não converti para OGG (instale o ffmpeg para áudios de voz):', e?.message || '');
+          return resolve(null);
+        }
+        const name = media.original_name.replace(/\.[^.]+$/, '') + '.ogg';
+        const { lastInsertRowid } = db
+          .prepare('INSERT INTO media (user_id, file, original_name, mime, size, hidden) VALUES (?, ?, ?, ?, ?, 1)')
+          .run(userId, file, name, 'audio/ogg', fs.statSync(output).size);
+        resolve(db.prepare('SELECT * FROM media WHERE id = ?').get(lastInsertRowid));
+      }
+    );
+  });
+}
+
+/** Guarda um arquivo recebido pelo WhatsApp (fica fora da biblioteca dos fluxos). */
+export function saveIncomingMedia(userId, buffer, mime, name) {
+  const original = String(name || 'arquivo').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 120) || 'arquivo';
+  const ext = path.extname(original).slice(0, 10).replace(/[^.\w]/g, '') || extFor(mime);
+  const file = `${userId}-${crypto.randomBytes(10).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(MEDIA_DIR, file), buffer);
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO media (user_id, file, original_name, mime, size, hidden) VALUES (?, ?, ?, ?, ?, 1)')
+    .run(userId, file, original, String(mime || 'application/octet-stream').split(';')[0], buffer.length);
+  return lastInsertRowid;
+}
+
+function extFor(mime) {
+  const m = String(mime || '');
+  return { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'video/mp4': '.mp4', 'audio/ogg': '.ogg', 'audio/mpeg': '.mp3', 'application/pdf': '.pdf' }[m.split(';')[0]] || '';
+}
+
+/** Registra uma mensagem recebida e entrega ao motor de automações. */
+export async function receive(userId, contact, body, opts = {}) {
+  const { mediaId = null, waMsgId = null, quotedWaId: quotedWa = null, ...engineOpts } = opts;
+  const text = String(body || '').trim();
+  if (!text) return;
+  let quotedId = null;
+  if (quotedWa) {
+    // O WhatsApp manda só o pedaço final do id da mensagem citada.
+    const stanza = String(quotedWa).split('_').pop();
+    quotedId = db
+      .prepare("SELECT id FROM messages WHERE contact_id = ? AND wa_msg_id IS NOT NULL AND (wa_msg_id = ? OR wa_msg_id LIKE '%\\_' || ? ESCAPE '\\') ORDER BY id DESC")
+      .get(contact.id, quotedWa, stanza)?.id || null;
+  }
+  recordMessage(userId, contact, 'in', text, 'contact', { mediaId, waMsgId, quotedId });
+  if (!contact.is_test) await awayReply(userId, contact).catch((e) => console.warn('[horário]', e.message));
+  // Primeira mensagem que esta pessoa manda: dispara os fluxos de "contato novo".
+  const isNew = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE contact_id = ? AND direction = 'in'").get(contact.id).n === 1;
+  await handleIncoming(userId, getContact(userId, contact.id), text, { ...engineOpts, isNew });
+}
+
+/** Está dentro do horário de atendimento configurado? */
+export function isOpenNow(hours, now = new Date()) {
+  if (!hours?.enabled) return true;
+  const local = new Date(now.getTime() - hours.tz * 60000);
+  const span = hours.days?.[local.getUTCDay()];
+  if (!span || !span[0] || !span[1]) return false;
+  const hm = `${String(local.getUTCHours()).padStart(2, '0')}:${String(local.getUTCMinutes()).padStart(2, '0')}`;
+  return span[0] <= span[1] ? hm >= span[0] && hm < span[1] : hm >= span[0] || hm < span[1];
+}
+
+/** Fora do horário: manda o aviso (no máximo uma vez a cada 12 horas por contato). */
+async function awayReply(userId, contact) {
+  const { hours } = getSettings(userId);
+  if (!hours.enabled || !hours.message?.trim() || isOpenNow(hours)) return;
+  const recent = db.prepare("SELECT 1 FROM contacts WHERE id = ? AND away_at > datetime('now', '-12 hours')").get(contact.id);
+  if (recent) return;
+  db.prepare("UPDATE contacts SET away_at = datetime('now') WHERE id = ?").run(contact.id);
+  await sendToContact(userId, contact.id, hours.message, 'flow');
+}
+
+/**
+ * Distribui a conversa na fila: escolhe o atendente ativo que recebeu conversa há mais tempo.
+ * Só age se a opção estiver ligada e ninguém for responsável ainda.
+ */
+export function autoAssign(userId, contactId) {
+  if (!getSettings(userId).auto_assign) return null;
+  const c = getContact(userId, contactId);
+  if (!c || c.assigned_to) return null;
+  const next = db
+    .prepare("SELECT * FROM users WHERE account_id = ? AND active = 1 AND role = 'agent' ORDER BY last_assigned_at IS NOT NULL, last_assigned_at, id LIMIT 1")
+    .get(userId);
+  if (!next) return null;
+  db.prepare('UPDATE contacts SET assigned_to = ? WHERE id = ?').run(next.id, c.id);
+  db.prepare("UPDATE users SET last_assigned_at = datetime('now') WHERE id = ?").run(next.id);
+  publish(userId, 'contact', { contact: getContact(userId, c.id) });
+  return next;
+}
+
+/** Passa a conversa para alguém da equipe (ou tira o responsável, com memberId nulo). */
+export function assignContact(userId, contactId, memberId) {
+  const c = getContact(userId, contactId);
+  if (!c) throw err(404, 'Contato não encontrado.');
+  if (memberId) {
+    const ok = db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1 AND (id = ? OR account_id = ?)').get(memberId, userId, userId);
+    if (!ok) throw err(400, 'Essa pessoa não faz parte da equipe.');
+  }
+  db.prepare('UPDATE contacts SET assigned_to = ? WHERE id = ?').run(memberId || null, c.id);
+  const updated = getContact(userId, c.id);
+  publish(userId, 'contact', { contact: updated });
+  return updated;
+}
+
+function publishUpdate(m) {
+  const message = messageById(m.id);
+  publish(m.user_id, 'message_update', { message });
+  return message;
+}
+
+/** Confirmação do WhatsApp: enviada (1), entregue (2), lida (3), tocada (4) ou falhou (-1). */
+export function applyAck(waMsgId, ack) {
+  const m = db.prepare('SELECT * FROM messages WHERE wa_msg_id = ?').get(waMsgId);
+  if (!m || m.direction !== 'out') return;
+  const value = Number(ack);
+  if (!(value < 0 || value > m.ack)) return;
+  db.prepare('UPDATE messages SET ack = ? WHERE id = ?').run(value, m.id);
+  publish(m.user_id, 'ack', { id: m.id, contact_id: m.contact_id, ack: value });
+}
+
+function ownMessage(userId, messageId) {
+  const m = db.prepare('SELECT * FROM messages WHERE id = ? AND user_id = ?').get(messageId, userId);
+  if (!m) throw err(404, 'Mensagem não encontrada.');
+  if (m.direction !== 'out') throw err(400, 'Só dá para mudar mensagens enviadas por você.');
+  if (m.deleted) throw err(400, 'Esta mensagem já foi apagada.');
+  return m;
+}
+
+/** Apaga para todos (no WhatsApp do cliente também). */
+export async function deleteMessage(userId, messageId) {
+  const m = ownMessage(userId, messageId);
+  const contact = getContact(userId, m.contact_id);
+  if (!contact.is_test && m.wa_msg_id) await wa.deleteMessage(userId, chatIdOf(contact), m.wa_msg_id);
+  db.prepare('UPDATE messages SET deleted = 1 WHERE id = ?').run(m.id);
+  return publishUpdate(m);
+}
+
+/** Edita o texto de uma mensagem enviada (só texto, nos primeiros 15 minutos). */
+export async function editMessage(userId, messageId, body) {
+  const m = ownMessage(userId, messageId);
+  const text = String(body || '').trim();
+  if (!text) throw err(400, 'A mensagem está vazia.');
+  if (m.media_id) throw err(400, 'Só dá para editar mensagens de texto.');
+  const ageMin = (Date.now() - Date.parse(m.created_at.replace(' ', 'T') + 'Z')) / 60000;
+  if (ageMin > EDIT_WINDOW_MIN) throw err(400, `O WhatsApp só deixa editar nos primeiros ${EDIT_WINDOW_MIN} minutos.`);
+  const contact = getContact(userId, m.contact_id);
+  if (!contact.is_test && m.wa_msg_id) await wa.editMessage(userId, chatIdOf(contact), m.wa_msg_id, text);
+  db.prepare('UPDATE messages SET body = ?, edited = 1 WHERE id = ?').run(text, m.id);
+  return publishUpdate(m);
+}
+
+/** O cliente editou ou apagou uma mensagem no WhatsApp dele. */
+export function applyRemoteChange(waMsgId, change) {
+  const stanza = String(waMsgId).split('_').pop();
+  const m =
+    db.prepare('SELECT * FROM messages WHERE wa_msg_id = ?').get(waMsgId) ||
+    db.prepare("SELECT * FROM messages WHERE wa_msg_id LIKE '%\\_' || ? ESCAPE '\\' ORDER BY id DESC").get(stanza);
+  if (!m) return;
+  if (change.deleted) db.prepare('UPDATE messages SET deleted = 1 WHERE id = ?').run(m.id);
+  else if (change.body) db.prepare('UPDATE messages SET body = ?, edited = 1 WHERE id = ?').run(String(change.body), m.id);
+  publishUpdate(m);
+}
+
+/** Situação do atendimento humano. */
+export function setService(userId, contactId, action, memberId = null) {
+  const c = getContact(userId, contactId);
+  if (!c) throw err(404, 'Contato não encontrado.');
+  if (action === 'take') {
+    // Assumir: o robô para e a conversa fica com quem assumiu.
+    db.prepare('UPDATE contacts SET in_service = 1, service_taken = 1, bot_paused = 1, archived = 0, assigned_to = COALESCE(?, assigned_to) WHERE id = ?').run(memberId, c.id);
+    resetRun(c.id);
+  } else if (action === 'finish') {
+    // Finalizar: devolve a conversa ao robô.
+    db.prepare('UPDATE contacts SET in_service = 0, service_taken = 0, bot_paused = 0, assigned_to = NULL WHERE id = ?').run(c.id);
+  } else throw err(400, 'Ação desconhecida.');
+  const updated = getContact(userId, c.id);
+  publish(userId, 'contact', { contact: updated });
+  return updated;
+}

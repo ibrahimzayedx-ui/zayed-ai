@@ -1,0 +1,222 @@
+// Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
+import { api } from '../api.js';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js';
+
+export const CONN_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
+const STATUS = {
+  connected: ['on', 'Conectado'],
+  qr: ['wait', 'Aguardando leitura do QR'],
+  starting: ['wait', 'Abrindo o WhatsApp'],
+  syncing: ['wait', 'Sincronizando'],
+  error: ['off', 'Erro na conexão'],
+  disconnected: ['off', 'Desconectado'],
+};
+const dateBR = (s) => (s ? parseDate(s).toLocaleDateString('pt-BR') : '');
+const when = (s) => parseDate(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+export default {
+  mount(root) {
+    root.innerHTML = `
+      <div class="page">
+        <div class="page-head"><div><h1>Conexões</h1><p>Os números de WhatsApp ligados a esta conta.</p></div></div>
+        <div class="conn-bar">
+          <span class="muted" id="usage"></span>
+          <button class="btn btn-primary" id="add">${icon('plus')} Conectar número</button>
+        </div>
+        <div class="conn-grid" id="list"><div class="loading">Carregando…</div></div>
+        <div class="card card-pad stability" id="stab"></div>
+      </div>`;
+
+    const $ = (s) => root.querySelector(s);
+    let data = null;
+    let stab = { minutes: 10, drops: [] };
+    let openMenu = null;
+
+    function card(c) {
+      const [cls, label] = STATUS[c.status] || STATUS.disconnected;
+      const color = c.color || CONN_COLORS[0];
+      let body = '';
+      if (c.status === 'qr' && c.qr) {
+        body = `<div class="qr-box"><img src="${esc(c.qr)}" alt="QR Code do WhatsApp" /></div>
+          <p class="hint qr-help">No celular: WhatsApp › <b>Aparelhos conectados</b> › <b>Conectar um aparelho</b> e aponte para o código.</p>
+          <button class="btn btn-sm btn-block" data-disconnect>${icon('x')} Cancelar</button>`;
+      } else if (['starting', 'syncing'].includes(c.status)) {
+        body = `<div class="qr-placeholder"><div><div class="spinner"></div>${c.status === 'syncing' ? 'Sincronizando as conversas…' : 'Abrindo o WhatsApp Web…'}</div></div>`;
+      } else if (c.status !== 'connected') {
+        body = `${c.error ? `<div class="alert">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
+          <button class="btn btn-primary btn-block" data-connect>${icon('qr')} Ler QR code</button>`;
+      }
+      return `<div class="conn-card2" data-id="${c.id}" style="--cc:${color}">
+        <div class="cc-top">
+          <span class="cc-status ${cls}"><span class="dot"></span>${label}</span>
+          <span class="pop-wrap"><button class="btn btn-sm btn-ghost btn-icon" data-menu title="Opções">${icon('more')}</button></span>
+        </div>
+        <div class="cc-id">
+          <div class="cc-logo">${icon('whatsapp')}</div>
+          <div><b>WhatsApp</b><div class="muted small">${c.status === 'connected' ? 'Conectado pelo WhatsApp Web' : 'Sem conexão no momento'}</div></div>
+        </div>
+        <h3 class="cc-name"><span class="cc-color"></span>${esc(c.name)}</h3>
+        <div class="muted small cc-meta">${c.phone ? `Número ${esc(formatPhone(c.phone))}` : 'Nenhum número ligado ainda'}${c.status === 'connected' && c.connected_at ? `<br>desde ${dateBR(c.connected_at)}` : ''}</div>
+        ${body ? `<div class="cc-body">${body}</div>` : ''}
+        <div class="cc-foot">
+          <span>${icon('bot')} Respostas automáticas</span>
+          <label class="switch" title="${c.paused ? 'Robô desligado neste número' : 'Robô ligado neste número'}"><input type="checkbox" data-bot ${c.paused ? '' : 'checked'} /><span></span></label>
+        </div>
+      </div>`;
+    }
+
+    function drawStab() {
+      const drops = stab.drops;
+      const quedas = drops.filter((d) => d.kind === 'queda');
+      $('#stab').innerHTML = `
+        <div class="stab-head">
+          <div><h2>Estabilidade</h2>
+            <p class="card-sub">Uma <b>queda</b> é quando o número ficou fora do ar por mais tempo que o limite ao lado. Abaixo disso conta como <b>instabilidade</b>: a conexão voltou sozinha.</p></div>
+          <label class="stab-limit"><span class="muted small">Considerar queda acima de</span>
+            <select class="input input-sm" id="limit">${[2, 5, 10, 15, 30, 60].map((m) => `<option value="${m}" ${m === stab.minutes ? 'selected' : ''}>${m} minutos</option>`).join('')}</select></label>
+        </div>
+        ${drops.length ? `<div class="stab-sum"><span class="badge badge-red">${quedas.length} queda(s)</span><span class="badge badge-yellow">${drops.length - quedas.length} instabilidade(s)</span><span class="muted small">nos últimos 7 dias</span></div>
+          <div class="stab-list">${drops.slice(0, 15).map((d) => `
+            <div class="stab-row"><span class="dot" style="color:${d.kind === 'queda' ? 'var(--danger)' : 'var(--warn)'}"></span>
+              <b>${esc(d.name)}</b><span class="muted">${d.kind === 'queda' ? 'Queda' : 'Instabilidade'} em ${when(d.down_at)}</span>
+              <span class="muted" style="margin-left:auto">${d.up_at ? `${d.minutes} min fora do ar` : 'ainda fora do ar'}</span></div>`).join('')}</div>`
+          : '<p class="muted" style="margin:6px 0 0">Nenhuma queda registrada nos últimos 7 dias.</p>'}`;
+    }
+
+    function draw() {
+      const list = data.connections || [];
+      $('#usage').innerHTML = `<b>${list.length}</b> de ${data.max} números desta conta`;
+      $('#add').disabled = list.length >= data.max;
+      $('#list').innerHTML = list.length
+        ? list.map(card).join('')
+        : `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('whatsapp')}</div><h3>Nenhum número ainda</h3><div class="small">Conecte o número que vai atender seus clientes.</div></div></div></div>`;
+    }
+
+    async function load() {
+      [data, stab] = await Promise.all([api('/connections'), api('/connections/stability')]);
+      draw();
+      drawStab();
+    }
+
+    const closeMenu = () => {
+      openMenu?.remove();
+      openMenu = null;
+    };
+    const rename = (c) =>
+      modal({
+        title: 'Renomear número',
+        body: `<div class="field"><label>Nome</label><input class="input" name="name" maxlength="40" value="${esc(c.name)}" /></div>`,
+        confirm: 'Salvar',
+        onConfirm: async (f) => {
+          await api(`/connections/${c.id}`, { method: 'PATCH', body: { name: f.name.value } });
+          await load();
+        },
+      });
+    const pickColor = (c) =>
+      modal({
+        title: `Cor de "${c.name}"`,
+        body: `<p class="muted small" style="margin-top:0">A cor marca as conversas deste número no chat ao vivo.</p>
+          <div class="color-pick">${CONN_COLORS.map((x) => `<label><input type="radio" name="color" value="${x}" ${(c.color || CONN_COLORS[0]) === x ? 'checked' : ''} /><span style="background:${x}"></span></label>`).join('')}</div>`,
+        confirm: 'Salvar',
+        onConfirm: async (f) => {
+          await api(`/connections/${c.id}`, { method: 'PATCH', body: { color: f.querySelector('[name=color]:checked')?.value } });
+          await load();
+        },
+      });
+
+    $('#add').onclick = () =>
+      modal({
+        title: 'Conectar número',
+        body: `<div class="field"><label>Nome do número</label><input class="input" name="name" maxlength="40" placeholder="ex.: Vendas, Suporte, Loja centro" /></div>
+          <p class="hint">Depois de criar, o QR Code aparece no cartão do número.</p>`,
+        confirm: 'Continuar',
+        onConfirm: async (f) => {
+          const c = await api('/connections', { method: 'POST', body: { name: f.name.value } });
+          await load();
+          await api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
+        },
+      });
+
+    root.addEventListener('click', async (e) => {
+      if (!e.target.closest('.conn-menu')) closeMenu();
+      const el = e.target.closest('.conn-card2');
+      if (!el) return;
+      const c = data.connections.find((x) => x.id === Number(el.dataset.id));
+      const act = async (fn) => {
+        try {
+          await fn();
+          await load();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+      const mi = e.target.closest('.conn-menu [data-m]');
+      if (mi) {
+        closeMenu();
+        const m = mi.dataset.m;
+        if (m === 'rename') rename(c);
+        else if (m === 'color') pickColor(c);
+        else if (m === 'qr') act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));
+        else if (m === 'disconnect') {
+          if (await confirmDialog(`Desconectar "${c.name}"?`, 'As mensagens deste número param de chegar até você ler o QR Code de novo.', 'Desconectar')) act(() => api(`/connections/${c.id}/disconnect`, { method: 'POST' }));
+        } else if (m === 'remove') {
+          if (await confirmDialog(`Remover "${c.name}"?`, 'O número é desconectado e sai da conta. As conversas continuam guardadas.', 'Remover')) act(() => api(`/connections/${c.id}`, { method: 'DELETE' }));
+        }
+        return;
+      }
+      if (e.target.closest('[data-menu]')) {
+        const wrap = e.target.closest('.pop-wrap');
+        const had = wrap.querySelector('.conn-menu');
+        closeMenu();
+        if (had) return;
+        wrap.insertAdjacentHTML('beforeend', `<div class="conn-menu dropdown">
+          <button class="dd-item" data-m="rename">${icon('edit')}<span>Renomear</span></button>
+          <button class="dd-item" data-m="color">${icon('palette')}<span>Escolher cor</span></button>
+          ${c.status === 'connected' ? `<button class="dd-item" data-m="disconnect">${icon('logout')}<span>Desconectar</span></button>` : `<button class="dd-item" data-m="qr">${icon('qr')}<span>Ler QR code</span></button>`}
+          <div class="dd-sep"></div>
+          <button class="dd-item danger" data-m="remove">${icon('trash')}<span>Remover conexão</span></button>
+        </div>`);
+        openMenu = wrap.querySelector('.conn-menu');
+      } else if (e.target.closest('[data-connect]')) {
+        e.target.closest('button').disabled = true;
+        act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));
+      } else if (e.target.closest('[data-disconnect]')) {
+        act(() => api(`/connections/${c.id}/disconnect`, { method: 'POST' }));
+      }
+    });
+
+    root.addEventListener('change', async (e) => {
+      if (e.target.id === 'limit') {
+        await api('/settings', { method: 'PATCH', body: { drop_minutes: Number(e.target.value) } });
+        stab = await api('/connections/stability');
+        drawStab();
+        return toast('Limite de queda salvo.');
+      }
+      if (e.target.matches('[data-bot]')) {
+        const id = e.target.closest('.conn-card2').dataset.id;
+        try {
+          await api(`/connections/${id}`, { method: 'PATCH', body: { paused: !e.target.checked } });
+          toast(e.target.checked ? 'Robô ligado neste número.' : 'Robô desligado: só a equipe responde neste número.');
+          await load();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      }
+    });
+
+    load().catch((e) => ($('#list').innerHTML = `<div class="alert">${esc(e.message)}</div>`));
+
+    let last = {};
+    return {
+      onEvent(name, d) {
+        if (name !== 'wa' || !d.connections || openMenu) return;
+        for (const c of d.connections) {
+          if (c.status === 'connected' && last[c.id] && last[c.id] !== 'connected') toast(`${c.name} conectado!`);
+          last[c.id] = c.status;
+        }
+        data = { ...data, ...d };
+        draw();
+      },
+    };
+  },
+};

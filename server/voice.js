@@ -1,0 +1,170 @@
+// Agentes de voz: clonar vozes e gerar áudios com a ElevenLabs (serviço pago, com a chave da sua conta lá).
+// A chave pode vir do .env (ELEVENLABS_API_KEY, vale para todas as contas) ou ser salva por conta.
+import { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { db, MEDIA_DIR } from './db.js';
+import { adminOnly } from './auth.js';
+
+const API = 'https://api.elevenlabs.io/v1';
+const MODEL = process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS voice_keys (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    api_key TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS voices (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    voice_id   TEXT NOT NULL,
+    samples    INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS voice_cache (
+    hash     TEXT PRIMARY KEY,
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    media_id INTEGER NOT NULL
+  );
+`);
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const wrap = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (!err.status) console.error('[voz]', err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Erro interno. Tente novamente.' });
+  }
+};
+
+function keyOf(userId) {
+  return db.prepare('SELECT api_key FROM voice_keys WHERE user_id = ?').get(userId)?.api_key || process.env.ELEVENLABS_API_KEY || '';
+}
+
+/** Chama a ElevenLabs e traduz os erros mais comuns. */
+async function eleven(userId, p, init = {}, key = keyOf(userId)) {
+  if (!key) throw fail(400, 'Ligue sua conta da ElevenLabs primeiro (Configurações › Agentes de voz).');
+  let r;
+  try {
+    r = await fetch(API + p, { ...init, headers: { 'xi-api-key': key, ...(init.headers || {}) }, signal: AbortSignal.timeout(120000) });
+  } catch {
+    throw fail(502, 'Não consegui falar com a ElevenLabs agora. Tente de novo em instantes.');
+  }
+  if (r.ok) return r;
+  let msg = '';
+  try {
+    const j = await r.json();
+    msg = j.detail?.message || j.detail?.status || (typeof j.detail === 'string' ? j.detail : '') || '';
+  } catch {}
+  if (r.status === 401) throw fail(400, 'A chave da ElevenLabs não foi aceita. Confira se copiou a chave inteira.');
+  if (/quota|credits|character/i.test(msg)) throw fail(402, 'Acabaram os créditos da sua conta na ElevenLabs.');
+  if (/voice_limit|can_not_use_instant|subscription/i.test(msg) || r.status === 403) throw fail(402, `Seu plano da ElevenLabs não permite isso: ${msg || 'clonagem de voz exige um plano pago lá'}.`);
+  throw fail(r.status >= 500 ? 502 : 400, `A ElevenLabs recusou: ${msg || `erro ${r.status}`}`);
+}
+
+/** Gera o áudio (MP3) do texto e guarda na biblioteca como arquivo escondido. Reaproveita textos repetidos. */
+export async function synthesize(userId, voiceRowId, text) {
+  const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(voiceRowId, userId);
+  if (!v) throw fail(404, 'Essa voz não existe mais. Escolha outra no bloco.');
+  const clean = String(text || '').trim().slice(0, 5000);
+  if (!clean) throw fail(400, 'Escreva o texto do áudio.');
+  const hash = crypto.createHash('sha256').update(`${v.voice_id}|${MODEL}|${clean}`).digest('hex');
+  const hit = db.prepare('SELECT c.media_id FROM voice_cache c JOIN media m ON m.id = c.media_id WHERE c.hash = ? AND c.user_id = ?').get(hash, userId);
+  if (hit) return hit.media_id;
+  const r = await eleven(userId, `/text-to-speech/${encodeURIComponent(v.voice_id)}?output_format=mp3_44100_128`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+    body: JSON.stringify({ text: clean, model_id: MODEL, voice_settings: { stability: 0.5, similarity_boost: 0.8 } }),
+  });
+  const buf = Buffer.from(await r.arrayBuffer());
+  const file = `${userId}-${crypto.randomBytes(10).toString('hex')}.mp3`;
+  fs.writeFileSync(path.join(MEDIA_DIR, file), buf);
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO media (user_id, file, original_name, mime, size, hidden) VALUES (?, ?, ?, ?, ?, 1)')
+    .run(userId, file, `voz-${v.name}.mp3`.replace(/[\\/:*?"<>|]+/g, '_'), 'audio/mpeg', buf.length);
+  db.prepare('INSERT OR REPLACE INTO voice_cache (hash, user_id, media_id) VALUES (?, ?, ?)').run(hash, userId, Number(lastInsertRowid));
+  return Number(lastInsertRowid);
+}
+
+export const voiceRouter = Router();
+
+const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at });
+
+voiceRouter.get('/voices', (req, res) => {
+  const own = db.prepare('SELECT api_key FROM voice_keys WHERE user_id = ?').get(req.user.id)?.api_key;
+  const key = own || process.env.ELEVENLABS_API_KEY || '';
+  res.json({
+    configured: !!key,
+    from_env: !own && !!process.env.ELEVENLABS_API_KEY,
+    key_hint: key ? `••••${key.slice(-4)}` : '',
+    voices: db.prepare('SELECT * FROM voices WHERE user_id = ? ORDER BY id DESC').all(req.user.id).map(voiceOut),
+  });
+});
+
+voiceRouter.put('/voices/key', adminOnly, wrap(async (req, res) => {
+  const key = String(req.body?.api_key || '').trim();
+  if (key.length < 20) throw fail(400, 'Cole a chave da API da ElevenLabs (começa com sk_).');
+  await eleven(req.user.id, '/user', {}, key); // confere se a chave funciona
+  db.prepare('INSERT OR REPLACE INTO voice_keys (user_id, api_key) VALUES (?, ?)').run(req.user.id, key);
+  res.json({ ok: true });
+}));
+
+voiceRouter.delete('/voices/key', adminOnly, (req, res) => {
+  db.prepare('DELETE FROM voice_keys WHERE user_id = ?').run(req.user.id);
+  res.json({ ok: true });
+});
+
+// Clonar: as gravações já foram enviadas para a biblioteca (escondidas); aqui só mandamos para a ElevenLabs.
+voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  if (!name) throw fail(400, 'Dê um nome para a voz.');
+  const ids = Array.isArray(req.body?.media_ids) ? req.body.media_ids.map(Number).slice(0, 10) : [];
+  if (!ids.length) throw fail(400, 'Escolha de 1 a 10 gravações.');
+  const files = ids.map((id) => db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(id, req.user.id)).filter(Boolean);
+  if (files.some((m) => !m.mime.startsWith('audio/') && !m.mime.startsWith('video/'))) throw fail(400, 'Só gravações de áudio (ou vídeo com fala).');
+  if (files.some((m) => m.size > 11 * 1024 * 1024)) throw fail(400, 'Cada gravação pode ter no máximo 11 MB.');
+  if (files.reduce((a, m) => a + m.size, 0) > 55 * 1024 * 1024) throw fail(400, 'As gravações somam mais de 55 MB.');
+  const form = new FormData();
+  form.append('name', name);
+  form.append('description', 'Clonada pelo Zayed AI');
+  for (const m of files) form.append('files', new Blob([fs.readFileSync(path.join(MEDIA_DIR, m.file))], { type: m.mime }), m.original_name);
+  const r = await eleven(req.user.id, '/voices/add', { method: 'POST', body: form });
+  const { voice_id } = await r.json();
+  const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples) VALUES (?, ?, ?, ?)').run(req.user.id, name, voice_id, files.length);
+  // As gravações não são mais necessárias aqui.
+  for (const m of files) {
+    db.prepare('DELETE FROM media WHERE id = ? AND hidden = 1').run(m.id);
+    fs.rm(path.join(MEDIA_DIR, m.file), () => {});
+  }
+  res.status(201).json(voiceOut(db.prepare('SELECT * FROM voices WHERE id = ?').get(lastInsertRowid)));
+}));
+
+voiceRouter.patch('/voices/:id', adminOnly, wrap(async (req, res) => {
+  const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!v) throw fail(404, 'Voz não encontrada.');
+  const name = String(req.body?.name || '').trim().slice(0, 60);
+  if (!name) throw fail(400, 'Dê um nome para a voz.');
+  db.prepare('UPDATE voices SET name = ? WHERE id = ?').run(name, v.id);
+  res.json(voiceOut({ ...v, name }));
+}));
+
+voiceRouter.delete('/voices/:id', adminOnly, wrap(async (req, res) => {
+  const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!v) throw fail(404, 'Voz não encontrada.');
+  await eleven(req.user.id, `/voices/${encodeURIComponent(v.voice_id)}`, { method: 'DELETE' }).catch((e) => {
+    if (e.status !== 400) throw e; // já apagada lá: segue
+  });
+  db.prepare('DELETE FROM voices WHERE id = ?').run(v.id);
+  res.json({ ok: true });
+}));
+
+/** Ouvir um exemplo: gera o áudio e devolve o MP3. */
+voiceRouter.post('/voices/:id/preview', adminOnly, wrap(async (req, res) => {
+  const mediaId = await synthesize(req.user.id, Number(req.params.id), req.body?.text || 'Olá! Tudo bem? Esta é uma amostra da minha voz no Zayed AI.');
+  const m = db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId);
+  res.set('Content-Type', 'audio/mpeg');
+  res.sendFile(path.join(MEDIA_DIR, m.file));
+}));

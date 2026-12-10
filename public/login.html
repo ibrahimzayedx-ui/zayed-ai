@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Entrar — Zayed AI</title>
+  <meta name="description" content="Zayed AI: automatize o atendimento do seu WhatsApp." />
+  <link rel="icon" type="image/svg+xml" href="/img/logo-mark.svg" />
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <main class="auth-page">
+    <div class="auth-box">
+      <div class="brand"><img src="/img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></div>
+
+      <section class="card auth-card">
+        <h1 id="title">Entre na sua conta</h1>
+        <p class="sub" id="subtitle">Seu atendimento no WhatsApp, no piloto automático.</p>
+
+        <div class="alert" id="alert" hidden></div>
+
+        <form id="form" novalidate>
+          <div class="field" id="nameField" hidden>
+            <label for="name">Seu nome</label>
+            <input class="input" id="name" name="name" autocomplete="name" placeholder="Como devemos te chamar?" />
+          </div>
+          <div class="field">
+            <label for="email">E-mail</label>
+            <input class="input" id="email" name="email" type="email" autocomplete="email" placeholder="voce@empresa.com" required />
+          </div>
+          <div class="field">
+            <label for="password">Senha</label>
+            <input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="Mínimo de 8 caracteres" required />
+          </div>
+          <button class="btn btn-primary btn-block" id="submit" type="submit">Entrar</button>
+        </form>
+
+        <p class="auth-switch" id="switchText">
+          Ainda não tem conta? <a href="#" id="switchLink">Criar conta grátis</a>
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <script type="module">
+    import { api, auth } from '/js/api.js';
+
+    if (auth.token) location.replace('/app');
+
+    const $ = (id) => document.getElementById(id);
+    const qs = new URLSearchParams(location.search);
+    const ref = qs.get('ref'); // link de indicação
+    let mode = qs.get('modo') === 'cadastro' || ref ? 'register' : 'login';
+
+    function render() {
+      const reg = mode === 'register';
+      $('title').textContent = reg ? 'Crie sua conta' : 'Entre na sua conta';
+      $('subtitle').textContent = reg
+        ? 'Conecte seu WhatsApp e monte sua primeira automação em minutos.'
+        : 'Seu atendimento no WhatsApp, no piloto automático.';
+      $('nameField').hidden = !reg;
+      $('submit').textContent = reg ? 'Criar conta' : 'Entrar';
+      $('password').autocomplete = reg ? 'new-password' : 'current-password';
+      $('switchText').firstChild.textContent = reg ? 'Já tem conta? ' : 'Ainda não tem conta? ';
+      $('switchLink').textContent = reg ? 'Entrar' : 'Criar conta grátis';
+      $('alert').hidden = true;
+    }
+
+    $('switchLink').onclick = (e) => {
+      e.preventDefault();
+      mode = mode === 'login' ? 'register' : 'login';
+      render();
+    };
+
+    $('form').onsubmit = async (e) => {
+      e.preventDefault();
+      const body = { email: $('email').value, password: $('password').value };
+      if (mode === 'register') body.name = $('name').value;
+      if (mode === 'register' && ref) body.ref = ref;
+      $('submit').disabled = true;
+      try {
+        const data = await api(`/auth/${mode}`, { method: 'POST', body });
+        auth.save(data);
+        location.replace('/app');
+      } catch (err) {
+        $('alert').textContent = err.message;
+        $('alert').hidden = false;
+        $('submit').disabled = false;
+      }
+    };
+
+    render();
+  </script>
+</body>
+</html>

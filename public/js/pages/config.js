@@ -1,0 +1,58 @@
+// Configurações: submenu à esquerda (Conta, Atendimento, Avançado) e a seção escolhida à direita.
+import { auth } from '../api.js';
+import { icon } from '../ui.js';
+import team from './team.js';
+import tags from './tags.js';
+import quickReplies from './quickReplies.js';
+import connection from './connection.js';
+import webhooks from './webhooks.js';
+import outHooks from './outHooks.js';
+import voices from './voices.js';
+import { profile, security, devices, service, plan } from './settings.js';
+
+const GROUPS = [
+  { label: 'Conta', items: [
+    { key: 'perfil', label: 'Perfil', icon: 'user', page: profile },
+    { key: 'equipe', label: 'Equipe', icon: 'headset', page: team, admin: true },
+    { key: 'plano', label: 'Meu plano', icon: 'chart', page: plan, admin: true },
+    { key: 'seguranca', label: 'Segurança', icon: 'shield', page: security },
+  ] },
+  { label: 'Atendimento', items: [
+    { key: 'respostas', label: 'Respostas rápidas', icon: 'zap', page: quickReplies },
+    { key: 'etiquetas', label: 'Etiquetas', icon: 'tag', page: tags, admin: true },
+    { key: 'conexoes', label: 'Conexões', icon: 'wifi', page: connection, admin: true },
+    { key: 'atendimento', label: 'Horário e fila', icon: 'clock', page: service, admin: true },
+    { key: 'dispositivos', label: 'Dispositivos', icon: 'laptop', page: devices },
+  ] },
+  { label: 'Avançado', items: [
+    { key: 'integracoes', label: 'Integrações', icon: 'plug', page: webhooks, admin: true },
+    { key: 'webhook', label: 'Webhook', icon: 'split', page: outHooks, admin: true },
+    { key: 'vozes', label: 'Agentes de voz', icon: 'mic', page: voices, admin: true },
+  ] },
+];
+
+export default {
+  mount(root, [section], ctx) {
+    const agent = auth.user?.role === 'agent';
+    const groups = GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => !(i.admin && agent)) })).filter((g) => g.items.length);
+    const all = groups.flatMap((g) => g.items);
+    const cur = all.find((i) => i.key === section);
+    if (!cur) return ctx.navigate(`/app/configuracoes/${all[0].key}`, { replace: true });
+
+    root.innerHTML = `
+      <div class="cfg">
+        <aside class="cfg-nav">
+          <h1>Configurações</h1>
+          ${groups.map((g) => `
+            <div class="cfg-label">${g.label}</div>
+            ${g.items.map((i) => `<a href="/app/configuracoes/${i.key}" data-link class="${i === cur ? 'active' : ''}">${icon(i.icon)}<span>${i.label}</span></a>`).join('')}`).join('')}
+        </aside>
+        <div class="cfg-body" id="cfgBody"></div>
+      </div>`;
+    const sub = cur.page.mount(root.querySelector('#cfgBody'), [], ctx) || {};
+    return {
+      destroy: () => sub.destroy?.(),
+      onEvent: (n, d) => sub.onEvent?.(n, d),
+    };
+  },
+};

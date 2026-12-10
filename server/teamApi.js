@@ -1,0 +1,180 @@
+// Equipe (convites e papéis), perfil, configurações da conta e números de WhatsApp.
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { db } from './db.js';
+import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
+import { publish } from './events.js';
+import * as wa from './whatsapp.js';
+
+const wrap = (fn) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Erro interno. Tente novamente.' });
+  }
+};
+const fail = (status, message) => Object.assign(new Error(message), { status });
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const teamRouter = Router();
+teamRouter.use(requireAuth, roleGuard);
+
+// ---------- equipe ----------
+const memberOut = (u) => ({
+  id: u.id,
+  name: u.name,
+  email: u.email,
+  role: u.account_id ? u.role : 'owner',
+  active: !!u.active,
+  created_at: u.created_at,
+  open_chats: db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE assigned_to = ?').get(u.id).n,
+});
+
+teamRouter.get('/team', (req, res) => {
+  const uid = req.user.id;
+  const members = db.prepare('SELECT * FROM users WHERE id = ? OR account_id = ? ORDER BY account_id IS NOT NULL, id').all(uid, uid).map(memberOut);
+  const invites =
+    req.role === 'agent'
+      ? []
+      : db.prepare('SELECT id, token, role, name, created_at FROM invites WHERE account_id = ? AND used_at IS NULL ORDER BY id DESC').all(uid);
+  res.json({ members, invites, me: req.member.id, role: req.role });
+});
+
+teamRouter.post('/team/invites', adminOnly, wrap(async (req, res) => {
+  const role = req.body?.role === 'admin' ? 'admin' : 'agent';
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  const pending = db.prepare('SELECT COUNT(*) AS n FROM invites WHERE account_id = ? AND used_at IS NULL').get(req.user.id).n;
+  if (pending >= 20) throw fail(400, 'Muitos convites esperando. Cancele os que não vai usar.');
+  const token = crypto.randomBytes(20).toString('hex');
+  const { lastInsertRowid } = db.prepare('INSERT INTO invites (account_id, token, role, name) VALUES (?, ?, ?, ?)').run(req.user.id, token, role, name);
+  res.status(201).json(db.prepare('SELECT id, token, role, name, created_at FROM invites WHERE id = ?').get(lastInsertRowid));
+}));
+
+teamRouter.delete('/team/invites/:id', adminOnly, wrap(async (req, res) => {
+  const r = db.prepare('DELETE FROM invites WHERE id = ? AND account_id = ? AND used_at IS NULL').run(req.params.id, req.user.id);
+  if (!r.changes) throw fail(404, 'Convite não encontrado.');
+  res.json({ ok: true });
+}));
+
+function ownMember(req) {
+  const m = db.prepare('SELECT * FROM users WHERE id = ? AND account_id = ?').get(req.params.id, req.user.id);
+  if (!m) throw fail(404, 'Pessoa não encontrada na equipe (o dono da conta não pode ser alterado aqui).');
+  return m;
+}
+
+teamRouter.patch('/team/:id', adminOnly, wrap(async (req, res) => {
+  const m = ownMember(req);
+  if (m.id === req.member.id) throw fail(400, 'Você não pode mudar o seu próprio acesso.');
+  const role = req.body?.role !== undefined ? (req.body.role === 'admin' ? 'admin' : 'agent') : m.role;
+  const active = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : m.active;
+  db.prepare('UPDATE users SET role = ?, active = ? WHERE id = ?').run(role, active, m.id);
+  // Desativado: as conversas dele voltam para a fila.
+  if (!active) db.prepare('UPDATE contacts SET assigned_to = NULL WHERE assigned_to = ?').run(m.id);
+  res.json(memberOut(db.prepare('SELECT * FROM users WHERE id = ?').get(m.id)));
+}));
+
+teamRouter.delete('/team/:id', adminOnly, wrap(async (req, res) => {
+  const m = ownMember(req);
+  if (m.id === req.member.id) throw fail(400, 'Você não pode remover a si mesmo.');
+  db.prepare('UPDATE contacts SET assigned_to = NULL WHERE assigned_to = ?').run(m.id);
+  db.prepare('UPDATE messages SET sent_by = NULL WHERE sent_by = ?').run(m.id);
+  db.prepare('DELETE FROM users WHERE id = ?').run(m.id);
+  res.json({ ok: true });
+}));
+
+// ---------- perfil ----------
+teamRouter.get('/me', (req, res) => res.json({ user: publicUser(req.member) }));
+
+teamRouter.patch('/me', wrap(async (req, res) => {
+  const me = req.member;
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim().slice(0, 80) : me.name;
+  const email = b.email !== undefined ? String(b.email).trim().toLowerCase() : me.email;
+  if (name.length < 2) throw fail(400, 'Informe seu nome.');
+  if (!EMAIL_RE.test(email)) throw fail(400, 'E-mail inválido.');
+  const changingSecret = email !== me.email || b.new_password;
+  if (changingSecret && !(await bcrypt.compare(String(b.current_password || ''), me.password_hash))) {
+    throw fail(400, 'Para trocar o e-mail ou a senha, informe a senha atual.');
+  }
+  if (email !== me.email && db.prepare('SELECT 1 FROM users WHERE email = ? AND id <> ?').get(email, me.id)) throw fail(409, 'Já existe uma conta com este e-mail.');
+  let hash = me.password_hash;
+  if (b.new_password) {
+    if (String(b.new_password).length < 8) throw fail(400, 'A nova senha precisa ter pelo menos 8 caracteres.');
+    hash = await bcrypt.hash(String(b.new_password), 10);
+  }
+  db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ? WHERE id = ?').run(name, email, hash, me.id);
+  res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id)) });
+}));
+
+// ---------- configurações da conta ----------
+teamRouter.get('/settings', (req, res) => res.json(getSettings(req.user.id)));
+
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+teamRouter.patch('/settings', adminOnly, wrap(async (req, res) => {
+  const cur = getSettings(req.user.id);
+  const b = req.body || {};
+  const next = {
+    business_name: b.business_name !== undefined ? String(b.business_name).trim().slice(0, 80) : cur.business_name,
+    signature: b.signature !== undefined ? !!b.signature : cur.signature,
+    auto_assign: b.auto_assign !== undefined ? !!b.auto_assign : cur.auto_assign,
+    agents_see_all: b.agents_see_all !== undefined ? !!b.agents_see_all : cur.agents_see_all,
+    drop_minutes: [2, 5, 10, 15, 30, 60].includes(Number(b.drop_minutes)) ? Number(b.drop_minutes) : cur.drop_minutes,
+    hours: cur.hours,
+  };
+  if (b.hours) {
+    const days = {};
+    for (let d = 0; d < 7; d++) {
+      const span = b.hours.days?.[d];
+      if (Array.isArray(span) && HM.test(span[0]) && HM.test(span[1])) days[d] = [span[0], span[1]];
+    }
+    const tz = Number(b.hours.tz);
+    next.hours = {
+      enabled: !!b.hours.enabled,
+      tz: Number.isFinite(tz) && Math.abs(tz) <= 840 ? Math.round(tz) : cur.hours.tz,
+      days,
+      message: String(b.hours.message ?? cur.hours.message).slice(0, 1000),
+    };
+    if (next.hours.enabled && !next.hours.message.trim()) throw fail(400, 'Escreva a mensagem de fora do horário.');
+  }
+  db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify(next), req.user.id);
+  publish(req.user.id, 'settings', next);
+  res.json(next);
+}));
+
+// ---------- números de WhatsApp ----------
+teamRouter.get('/connections', (req, res) => res.json({ max: wa.MAX_CONNECTIONS, ...wa.getStatus(req.user.id) }));
+
+teamRouter.post('/connections', adminOnly, wrap(async (req, res) => {
+  const id = wa.createConnection(req.user.id, req.body?.name);
+  publish(req.user.id, 'wa', wa.getStatus(req.user.id));
+  res.status(201).json(wa.listConnections(req.user.id).find((c) => c.id === id));
+}));
+
+function ownConnection(req) {
+  const c = db.prepare('SELECT * FROM connections WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  if (!c) throw fail(404, 'Número não encontrado.');
+  return c;
+}
+
+teamRouter.patch('/connections/:id', adminOnly, wrap(async (req, res) => {
+  const c = ownConnection(req);
+  const b = req.body || {};
+  const name = b.name !== undefined ? String(b.name).trim().slice(0, 40) : c.name;
+  if (!name) throw fail(400, 'Dê um nome ao número.');
+  const color = b.color !== undefined ? (/^#[0-9a-f]{6}$/i.test(b.color) ? b.color : null) : c.color;
+  const paused = b.paused !== undefined ? (b.paused ? 1 : 0) : c.paused;
+  db.prepare('UPDATE connections SET name = ?, color = ?, paused = ? WHERE id = ?').run(name, color, paused, c.id);
+  publish(req.user.id, 'wa', wa.getStatus(req.user.id));
+  res.json(wa.listConnections(req.user.id).find((x) => x.id === c.id));
+}));
+
+teamRouter.post('/connections/:id/connect', adminOnly, wrap(async (req, res) => res.json(await wa.connect(ownConnection(req).id))));
+teamRouter.post('/connections/:id/disconnect', adminOnly, wrap(async (req, res) => res.json(await wa.disconnect(ownConnection(req).id))));
+
+teamRouter.delete('/connections/:id', adminOnly, wrap(async (req, res) => {
+  const c = ownConnection(req);
+  await wa.removeConnection(c.id);
+  res.json({ ok: true });
+}));

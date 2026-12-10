@@ -1,0 +1,391 @@
+// Conexão com o WhatsApp via WPPConnect (lendo o QR Code). Uma conta pode ter vários números.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { db, DATA_DIR } from './db.js';
+import { publish } from './events.js';
+import { upsertWaContact, receive, saveIncomingMedia, applyAck, applyRemoteChange } from './chat.js';
+
+// WA_FAKE=1: modo de desenvolvimento sem WhatsApp de verdade. Os envios só são registrados e as
+// confirmações (entregue, lida) chegam sozinhas. Serve para testar o chat sem mandar nada a ninguém.
+export const FAKE = process.env.WA_FAKE === '1';
+
+const sessions = new Map(); // connectionId -> { client, browser, status, qr, phone, error, attempt }
+
+// O perfil do navegador do WhatsApp Web cria caminhos internos muito longos. No Windows, se a
+// pasta do projeto já for longa, passa do limite de 260 caracteres e o WhatsApp mostra "erro de
+// banco de dados". Nesse caso o perfil fica numa pasta curta na pasta do usuário.
+const WA_DIR = path.resolve(
+  process.env.WA_DATA_DIR ||
+    (process.platform === 'win32' && DATA_DIR.length > 60 ? path.join(os.homedir(), '.zayed-ai') : DATA_DIR)
+);
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  '/usr/bin/google-chrome',
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/chromium',
+  '/usr/bin/chromium-browser',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+];
+
+function chromePath() {
+  return CHROME_CANDIDATES.find((p) => p && fs.existsSync(p));
+}
+
+export const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 5;
+
+function state(cid) {
+  if (!sessions.has(cid)) sessions.set(cid, { client: null, status: 'disconnected', qr: null, phone: null });
+  return sessions.get(cid);
+}
+
+const connRow = (cid) => db.prepare('SELECT * FROM connections WHERE id = ?').get(cid);
+
+/** Números da conta (no modo de teste, garante um número "conectado" de mentira). */
+export function listConnections(userId) {
+  let rows = db.prepare('SELECT * FROM connections WHERE user_id = ? ORDER BY id').all(userId);
+  if (FAKE && !rows.length) {
+    createConnection(userId, 'Principal');
+    rows = db.prepare('SELECT * FROM connections WHERE user_id = ? ORDER BY id').all(userId);
+  }
+  return rows.map(connStatus);
+}
+
+function connStatus(row) {
+  const extra = { color: row.color || null, paused: !!row.paused, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
+  if (FAKE) return { id: row.id, name: row.name, status: 'connected', qr: null, phone: row.phone || `55000000000${row.id}`, error: null, fake: true, ...extra };
+  const s = state(row.id);
+  return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, ...extra };
+}
+
+export function createConnection(userId, name) {
+  const n = db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(userId).n;
+  if (n >= MAX_CONNECTIONS) throw Object.assign(new Error(`O limite é de ${MAX_CONNECTIONS} números por conta.`), { status: 400 });
+  const key = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO connections (user_id, name, session_key) VALUES (?, ?, ?)')
+    .run(userId, String(name || '').trim().slice(0, 40) || (n ? `Número ${n + 1}` : 'Principal'), key);
+  return Number(lastInsertRowid);
+}
+
+/** Situação geral: conectado se algum número estiver conectado. */
+export function getStatus(userId) {
+  const list = listConnections(userId);
+  const order = ['connected', 'syncing', 'qr', 'starting', 'error', 'disconnected'];
+  const best = list.slice().sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
+  return {
+    status: best?.status || 'disconnected',
+    qr: best?.qr || null,
+    phone: best?.phone || null,
+    error: best?.error || null,
+    fake: FAKE || undefined,
+    connected: list.filter((c) => c.status === 'connected').length,
+    connections: list,
+  };
+}
+
+function setStatus(cid, status, extra = {}) {
+  const s = state(cid);
+  const prev = s.status;
+  const { manual, ...rest } = extra;
+  Object.assign(s, { status, ...rest });
+  // Quedas: saiu do ar sem ninguém desconectar; volta a contar quando reconecta.
+  if (prev === 'connected' && status !== 'connected' && !manual && !s.manualStop) {
+    db.prepare('INSERT INTO connection_drops (connection_id) VALUES (?)').run(cid);
+  }
+  if (status === 'connected' && prev !== 'connected') {
+    db.prepare("UPDATE connection_drops SET up_at = datetime('now') WHERE connection_id = ? AND up_at IS NULL").run(cid);
+    db.prepare("UPDATE connections SET connected_at = COALESCE(connected_at, datetime('now')) WHERE id = ?").run(cid);
+  }
+  if (status !== 'error') s.error = null;
+  db.prepare(
+    "UPDATE connections SET status = ?, phone = COALESCE(?, phone), updated_at = datetime('now') WHERE id = ?"
+  ).run(status === 'qr' || status === 'starting' ? 'connecting' : status, s.phone, cid);
+  const row = connRow(cid);
+  if (row) publish(row.user_id, 'wa', getStatus(row.user_id));
+}
+
+export async function connect(cid) {
+  const row = connRow(cid);
+  if (!row) throw Object.assign(new Error('Número não encontrado.'), { status: 404 });
+  if (FAKE) return connStatus(row);
+  const s = state(cid);
+  if (s.client || ['starting', 'qr', 'syncing'].includes(s.status)) return connStatus(row);
+  s.manualStop = false;
+  const userId = row.user_id;
+
+  let wpp;
+  try {
+    wpp = {
+      create: (await import('@wppconnect-team/wppconnect')).default.create,
+      // Lançador interno do WPPConnect (com as mesmas proteções anti-bloqueio dele). Abrimos o
+      // navegador por conta própria só para conseguir fechá-lo se o usuário cancelar a conexão.
+      initBrowser: (await import('@wppconnect-team/wppconnect/dist/controllers/browser.js')).initBrowser,
+      defaults: (await import('@wppconnect-team/wppconnect/dist/config/create-config.js')).defaultOptions,
+      logger: (await import('@wppconnect-team/wppconnect/dist/utils/logger.js')).defaultLogger,
+    };
+  } catch (err) {
+    setStatus(cid, 'error', { error: `WPPConnect não pôde ser carregado: ${err.message}` });
+    return connStatus(row);
+  }
+
+  const executablePath = chromePath();
+  if (!executablePath) {
+    setStatus(cid, 'error', { error: 'Nenhum Google Chrome encontrado. Instale o Chrome ou defina CHROME_PATH no .env.' });
+    return connStatus(row);
+  }
+
+  const sessionName = row.session_key;
+  const profileDir = path.join(WA_DIR, 'wa-browser', sessionName);
+  // Sem sessão salva (nunca conectou ou foi desconectado), começa com um perfil limpo:
+  // um perfil antigo ou corrompido faz o WhatsApp Web mostrar erro em vez do QR Code.
+  if (!row.phone) fs.rmSync(profileDir, { recursive: true, force: true });
+
+  setStatus(cid, 'starting', { qr: null });
+  // Cada tentativa tem um número; se o usuário cancelar, os retornos da tentativa antiga são ignorados.
+  const attempt = (s.attempt = (s.attempt || 0) + 1);
+  const stale = () => state(cid).attempt !== attempt;
+
+  const options = {
+    session: sessionName,
+    headless: true,
+    useChrome: false,
+    autoClose: 0,
+    logQR: false,
+    updatesLog: false,
+    disableWelcome: true,
+    folderNameToken: path.join(WA_DIR, 'wa-tokens'),
+    puppeteerOptions: { executablePath, userDataDir: profileDir },
+    catchQR: (base64Qr) => {
+      if (stale()) return;
+      if (state(cid).status !== 'connected') setStatus(cid, 'qr', { qr: base64Qr });
+    },
+    statusFind: (status) => {
+      if (stale()) return;
+      console.log(`[whatsapp] usuário ${userId}, número ${cid}: ${status}`);
+      if (['isLogged', 'qrReadSuccess'].includes(status)) {
+        if (state(cid).status !== 'connected') setStatus(cid, 'syncing', { qr: null });
+      } else if (['browserClose', 'autocloseCalled', 'serverClose'].includes(status)) {
+        cleanup(cid);
+      } else if (status === 'disconnectedMobile' && state(cid).status === 'connected') {
+        // O WPPConnect também emite isto ao abrir, antes do login; só vale depois de conectado.
+        cleanup(cid);
+      } else if (['qrReadError', 'qrReadFail'].includes(status)) {
+        setStatus(cid, 'error', { error: 'Não foi possível ler o QR Code. Tente de novo.' });
+      }
+    },
+  };
+
+  (async () => {
+    const browser = await wpp.initBrowser(sessionName, { ...wpp.defaults, ...options }, wpp.logger);
+    if (stale()) return void browser.close().catch(() => {});
+    state(cid).browser = browser;
+
+    const client = await wpp.create({ ...options, browser }); // resolve só depois do login
+    if (stale()) return void client.close().catch(() => {});
+    state(cid).client = client;
+
+    let phone = null;
+    try {
+      phone = String(await client.getWid()).replace(/@.*/, '');
+    } catch {}
+    setStatus(cid, 'connected', { qr: null, phone });
+
+    client.onMessage(async (msg) => {
+      if (msg.isGroupMsg || msg.fromMe || msg.from === 'status@broadcast' || msg.isStatus) return;
+      try {
+        const isMedia = msg.type !== 'chat' && (msg.isMedia || msg.isMMS || ['image', 'video', 'ptt', 'audio', 'document', 'sticker'].includes(msg.type));
+        const label = tipoMidia(msg.type);
+        const text = msg.type === 'chat' ? msg.body : `[${label}${msg.filename ? ': ' + msg.filename : ''}]${msg.caption ? `\n${msg.caption}` : ''}`;
+        let mediaId = null;
+        if (isMedia && (!msg.size || msg.size <= 16 * 1024 * 1024)) {
+          try {
+            const buf = await withTimeout(client.decryptFile(msg), 30000);
+            if (buf?.length) mediaId = saveIncomingMedia(userId, buf, msg.mimetype, msg.filename || `${label}`);
+          } catch (e) {
+            console.warn('[whatsapp] não baixei o arquivo recebido:', e.message);
+          }
+        }
+        // Endereços "@lid" escondem o telefone: busca o número real só para exibir.
+        // As respostas continuam indo para o endereço original (msg.from).
+        let phone = null;
+        if (String(msg.from).endsWith('@lid')) {
+          const entry = await withTimeout(client.getPnLidEntry(msg.from).catch(() => null), 5000);
+          const pn = entry?.phoneNumber;
+          phone = String(pn?.user || pn?._serialized || pn?.id || pn || '').replace(/@.*/, '').replace(/\D/g, '') || null;
+        }
+        const contact = upsertWaContact(userId, msg.from, msg.sender?.pushname || msg.notifyName, phone, cid);
+        await receive(userId, contact, text, {
+          mediaId,
+          waMsgId: idOf(msg.id),
+          quotedWaId: msg.quotedStanzaID || idOf(msg.quotedMsgId) || null,
+        });
+      } catch (e) {
+        console.error('[whatsapp] receber:', e.message);
+      }
+    });
+
+    client.onAck((ack) => {
+      try {
+        applyAck(idOf(ack.id), ack.ack);
+      } catch (e) {
+        console.error('[whatsapp] confirmação:', e.message);
+      }
+    });
+    client.onMessageEdit?.((data) => {
+      try {
+        if (!data?.msg?.fromMe) applyRemoteChange(data.id || idOf(data.msg?.id), { body: data.msg?.body });
+      } catch {}
+    });
+    client.onRevokedMessage?.((data) => {
+      try {
+        applyRemoteChange(idOf(data.refId) || idOf(data.id), { deleted: true });
+      } catch {}
+    });
+
+    client.onStateChange((st) => {
+      // Desconectado pelo celular: encerra.
+      if (!stale() && ['UNPAIRED', 'UNPAIRED_IDLE'].includes(String(st))) cleanup(cid);
+    });
+  })().catch((err) => {
+    if (stale()) return;
+    console.error('[whatsapp] falha ao iniciar:', err?.message || err);
+    cleanup(cid);
+    setStatus(cid, 'error', { error: 'Falha ao iniciar o WhatsApp. Tente novamente.' });
+  });
+
+  return connStatus(row);
+}
+
+/** O id das mensagens às vezes vem como texto e às vezes como objeto. */
+export const idOf = (id) => (!id ? null : typeof id === 'string' ? id : id._serialized || null);
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+
+function tipoMidia(type) {
+  return { image: 'imagem', video: 'vídeo', ptt: 'áudio', audio: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização' }[type] || type || 'mídia';
+}
+
+function cleanup(cid) {
+  const s = state(cid);
+  const { client, browser } = s;
+  s.client = null;
+  s.browser = null;
+  s.attempt = (s.attempt || 0) + 1;
+  setStatus(cid, 'disconnected', { qr: null });
+  client?.close().catch(() => {});
+  browser?.close().catch(() => {});
+}
+
+export async function disconnect(cid) {
+  const row = connRow(cid);
+  if (!row) throw Object.assign(new Error('Número não encontrado.'), { status: 404 });
+  if (FAKE) return connStatus(row);
+  const s = state(cid);
+  const { client, browser } = s;
+  const wasConnected = s.status === 'connected';
+  s.manualStop = true; // fechar o navegador aqui não conta como queda
+  s.client = null;
+  s.browser = null;
+  s.attempt = (s.attempt || 0) + 1; // cancela uma tentativa em andamento
+  if (client && wasConnected) await withTimeout(client.logout().catch(() => {}), 8000);
+  if (client) await withTimeout(client.close().catch(() => {}), 8000);
+  if (browser) await withTimeout(browser.close().catch(() => {}), 8000);
+  s.phone = null;
+  db.prepare('UPDATE connections SET phone = NULL, connected_at = NULL WHERE id = ?').run(cid);
+  setStatus(cid, 'disconnected', { qr: null, phone: null, manual: true });
+  return connStatus(connRow(cid));
+}
+
+/** Desconecta e apaga um número. As conversas ficam, sem número ligado. */
+export async function removeConnection(cid) {
+  await disconnect(cid);
+  const row = connRow(cid);
+  db.prepare('UPDATE contacts SET connection_id = NULL WHERE connection_id = ?').run(cid);
+  db.prepare('DELETE FROM connections WHERE id = ?').run(cid);
+  sessions.delete(cid);
+  if (row) publish(row.user_id, 'wa', getStatus(row.user_id));
+}
+
+/**
+ * Cliente que fala com este contato: o número em que a conversa acontece.
+ * Se esse número não estiver conectado (ou a conversa for antiga), usa o primeiro conectado.
+ */
+function clientFor(userId, chatId) {
+  const c = chatId ? db.prepare('SELECT connection_id FROM contacts WHERE user_id = ? AND wa_id = ?').get(userId, chatId) : null;
+  const own = c?.connection_id && state(c.connection_id);
+  if (own?.client && own.status === 'connected') return own.client;
+  if (c?.connection_id && connRow(c.connection_id)) {
+    const name = connRow(c.connection_id).name;
+    throw Object.assign(new Error(`O número "${name}" desta conversa está desconectado. Conecte na tela Conexão.`), { status: 409 });
+  }
+  for (const r of db.prepare('SELECT id FROM connections WHERE user_id = ? ORDER BY id').all(userId)) {
+    const s = state(r.id);
+    if (s.client && s.status === 'connected') {
+      if (chatId) db.prepare('UPDATE contacts SET connection_id = ? WHERE user_id = ? AND wa_id = ? AND connection_id IS NULL').run(r.id, userId, chatId);
+      return s.client;
+    }
+  }
+  throw Object.assign(new Error('O WhatsApp não está conectado. Conecte na tela Conexão.'), { status: 409 });
+}
+
+let fakeSeq = 0;
+function fakeSend(userId, chatId) {
+  // Conversa sem número (contato criado à mão): fica com o primeiro número da conta.
+  const first = listConnections(userId)[0];
+  if (first) db.prepare('UPDATE contacts SET connection_id = ? WHERE user_id = ? AND wa_id = ? AND connection_id IS NULL').run(first.id, userId, chatId);
+  const id = `true_${chatId}_FAKE${Date.now().toString(36)}${++fakeSeq}`;
+  setTimeout(() => applyAck(id, 1), 150);
+  setTimeout(() => applyAck(id, 2), 700);
+  setTimeout(() => applyAck(id, 3), 1600);
+  return id;
+}
+
+/** Envia texto; devolve o id da mensagem no WhatsApp. */
+export async function sendText(userId, chatId, text, { quotedWaId = null } = {}) {
+  if (FAKE) return fakeSend(userId, chatId);
+  const r = await clientFor(userId, chatId).sendText(chatId, text, quotedWaId ? { quotedMsg: quotedWaId } : undefined);
+  return idOf(r?.id);
+}
+
+export async function sendMedia(userId, chatId, { file, name, caption, voice, quotedWaId = null }) {
+  if (FAKE) return fakeSend(userId, chatId);
+  const client = clientFor(userId, chatId);
+  const r = voice
+    ? await client.sendPtt(chatId, file, name, undefined, quotedWaId || undefined)
+    : await client.sendFile(chatId, file, { filename: name, caption: caption || undefined, quotedMsg: quotedWaId || undefined });
+  return idOf(r?.id);
+}
+
+export async function deleteMessage(userId, chatId, waMsgId) {
+  if (FAKE) return;
+  await clientFor(userId, chatId).deleteMessage(chatId, waMsgId, false);
+}
+
+export async function editMessage(userId, chatId, waMsgId, text) {
+  if (FAKE) return;
+  await clientFor(userId, chatId).editMessage(waMsgId, text);
+}
+
+/** Avisa o cliente que a conversa foi lida (os tracinhos azuis). Não falha se estiver desconectado. */
+export async function sendSeen(userId, chatId) {
+  if (FAKE) return;
+  let client;
+  try {
+    client = clientFor(userId, chatId);
+  } catch {
+    return;
+  }
+  await withTimeout(client.sendSeen(chatId).catch(() => {}), 5000);
+}
+
+/** Ao subir o servidor, reabre os números que estavam conectados (o login fica salvo em data/). */
+export function restoreSessions() {
+  if (FAKE) return console.log('[whatsapp] modo de teste (WA_FAKE=1): nada é enviado de verdade.');
+  const rows = db.prepare("SELECT id FROM connections WHERE status IN ('connected', 'syncing')").all();
+  for (const { id } of rows) connect(id).catch(() => {});
+}

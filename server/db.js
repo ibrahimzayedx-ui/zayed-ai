@@ -1,0 +1,299 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+export const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+export const db = new DatabaseSync(path.join(DATA_DIR, 'zayed.db'));
+
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+
+  CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL,
+    email         TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS contacts (
+    id              INTEGER PRIMARY KEY,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    phone           TEXT NOT NULL,
+    wa_id           TEXT,
+    name            TEXT,
+    notes           TEXT NOT NULL DEFAULT '',
+    tags            TEXT NOT NULL DEFAULT '',
+    is_test         INTEGER NOT NULL DEFAULT 0,
+    bot_paused      INTEGER NOT NULL DEFAULT 0,
+    unread          INTEGER NOT NULL DEFAULT 0,
+    last_message    TEXT,
+    last_message_at TEXT,
+    created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, phone)
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    direction  TEXT NOT NULL CHECK (direction IN ('in', 'out')),
+    body       TEXT NOT NULL,
+    source     TEXT NOT NULL DEFAULT 'manual',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_messages_contact ON messages (contact_id, id);
+
+  CREATE TABLE IF NOT EXISTS flows (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    active     INTEGER NOT NULL DEFAULT 0,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    graph      TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS flow_runs (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id INTEGER NOT NULL UNIQUE REFERENCES contacts(id) ON DELETE CASCADE,
+    flow_id    INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    node_id    TEXT NOT NULL,
+    vars       TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS wa_sessions (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    status     TEXT NOT NULL DEFAULT 'disconnected',
+    phone      TEXT,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS tags (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL COLLATE NOCASE,
+    color      TEXT NOT NULL DEFAULT '#10b981',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, name)
+  );
+
+  CREATE TABLE IF NOT EXISTS media (
+    id            INTEGER PRIMARY KEY,
+    user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    file          TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    mime          TEXT NOT NULL,
+    size          INTEGER NOT NULL,
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS quick_replies (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    shortcut   TEXT NOT NULL COLLATE NOCASE,
+    body       TEXT NOT NULL DEFAULT '',
+    media_id   INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, shortcut)
+  );
+
+  -- Cada vez que um fluxo roda para um contato (métricas por fluxo).
+  CREATE TABLE IF NOT EXISTS flow_executions (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    flow_id    INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    contact_id INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+    status     TEXT NOT NULL DEFAULT 'running', -- running | waiting | completed | handoff | error | stopped | timeout
+    last_node  TEXT,
+    error      TEXT,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    ended_at   TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_exec_flow ON flow_executions (flow_id, started_at);
+  CREATE INDEX IF NOT EXISTS idx_exec_user ON flow_executions (user_id, started_at);
+
+  -- Passagens e erros por bloco.
+  CREATE TABLE IF NOT EXISTS flow_node_events (
+    id           INTEGER PRIMARY KEY,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    flow_id      INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    execution_id INTEGER REFERENCES flow_executions(id) ON DELETE CASCADE,
+    node_id      TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'visit', -- visit | error
+    message      TEXT,
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_nodeev_flow ON flow_node_events (flow_id, created_at);
+
+  -- Endereços que recebem as vendas do checkout (Kiwify, Hotmart, Eduzz...).
+  CREATE TABLE IF NOT EXISTS webhooks (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    token      TEXT NOT NULL UNIQUE,
+    rules      TEXT NOT NULL DEFAULT '{}',
+    received   INTEGER NOT NULL DEFAULT 0,
+    last_at    TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+
+  CREATE TABLE IF NOT EXISTS webhook_logs (
+    id         INTEGER PRIMARY KEY,
+    webhook_id INTEGER NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+    ok         INTEGER NOT NULL DEFAULT 1,
+    summary    TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_wlogs ON webhook_logs (webhook_id, id);
+
+  CREATE TABLE IF NOT EXISTS orders (
+    id             INTEGER PRIMARY KEY,
+    user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id     INTEGER REFERENCES contacts(id) ON DELETE SET NULL,
+    webhook_id     INTEGER REFERENCES webhooks(id) ON DELETE SET NULL,
+    source         TEXT NOT NULL DEFAULT 'manual', -- kiwify | hotmart | eduzz | ... | manual | etiqueta
+    external_id    TEXT NOT NULL,
+    status         TEXT NOT NULL DEFAULT 'pending', -- pending | abandoned | paid | canceled | refunded
+    amount_cents   INTEGER NOT NULL DEFAULT 0,
+    currency       TEXT NOT NULL DEFAULT 'BRL',
+    product        TEXT NOT NULL DEFAULT '',
+    customer_name  TEXT NOT NULL DEFAULT '',
+    customer_email TEXT NOT NULL DEFAULT '',
+    customer_phone TEXT NOT NULL DEFAULT '',
+    payment_method TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at     TEXT NOT NULL DEFAULT (datetime('now')),
+    paid_at        TEXT,
+    UNIQUE (user_id, source, external_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_orders_user ON orders (user_id, created_at);
+`);
+
+// Colunas novas em tabelas que já existiam (bancos criados por versões anteriores).
+function addColumn(table, def) {
+  const name = def.split(' ')[0];
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${def}`);
+}
+addColumn('contacts', "fields TEXT NOT NULL DEFAULT '{}'"); // variáveis guardadas pelos fluxos
+addColumn('contacts', 'in_service INTEGER NOT NULL DEFAULT 0'); // em atendimento por um humano
+addColumn('contacts', 'is_lead INTEGER NOT NULL DEFAULT 0');
+addColumn('messages', 'media_id INTEGER');
+addColumn('flows', "folder TEXT NOT NULL DEFAULT ''");
+addColumn('flows', 'archived INTEGER NOT NULL DEFAULT 0');
+addColumn('flows', 'share_token TEXT');
+addColumn('flow_runs', "wait_kind TEXT NOT NULL DEFAULT 'reply'"); // reply | timer | buffer
+addColumn('flow_runs', 'due_at TEXT'); // quando a espera vence (tempo limite, pausa longa, buffer)
+addColumn('flow_runs', 'is_test INTEGER NOT NULL DEFAULT 0');
+addColumn('messages', 'wa_msg_id TEXT'); // id da mensagem no WhatsApp (citar, apagar, editar, confirmações)
+addColumn('messages', 'ack INTEGER NOT NULL DEFAULT 0'); // -1 falhou, 0 enviando, 1 enviada, 2 entregue, 3 lida
+addColumn('messages', 'quoted_id INTEGER'); // mensagem citada (resposta)
+addColumn('messages', 'deleted INTEGER NOT NULL DEFAULT 0');
+addColumn('messages', 'edited INTEGER NOT NULL DEFAULT 0');
+addColumn('contacts', 'archived INTEGER NOT NULL DEFAULT 0');
+addColumn('contacts', 'service_taken INTEGER NOT NULL DEFAULT 0'); // um atendente assumiu a conversa
+addColumn('media', 'hidden INTEGER NOT NULL DEFAULT 0');
+addColumn('flows', 'position INTEGER NOT NULL DEFAULT 0'); // ordem na lista de automações
+addColumn('flow_runs', 'execution_id INTEGER');
+addColumn('contacts', 'lead_at TEXT'); // quando virou lead (funil)
+addColumn('tags', 'value_cents INTEGER NOT NULL DEFAULT 0'); // etiqueta com valor conta como venda // arquivos do chat: fora da biblioteca dos fluxos
+// ---------- Etapa 4: equipe, vários números, configurações ----------
+addColumn('users', 'account_id INTEGER'); // NULL = dono da conta; senão, membro da equipe do dono
+addColumn('users', "role TEXT NOT NULL DEFAULT 'owner'"); // owner | admin | agent
+addColumn('users', 'active INTEGER NOT NULL DEFAULT 1');
+addColumn('users', "settings TEXT NOT NULL DEFAULT '{}'"); // configurações da conta (só no dono)
+addColumn('users', 'last_assigned_at TEXT'); // rodízio da fila de atendimento
+addColumn('contacts', 'assigned_to INTEGER'); // atendente responsável pela conversa
+addColumn('contacts', 'connection_id INTEGER'); // número do WhatsApp em que a conversa acontece
+addColumn('contacts', 'away_at TEXT'); // última mensagem de fora do horário enviada
+addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
+db.exec(`
+  CREATE TABLE IF NOT EXISTS invites (
+    id         INTEGER PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token      TEXT NOT NULL UNIQUE,
+    role       TEXT NOT NULL DEFAULT 'agent',
+    name       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    used_at    TEXT
+  );
+  CREATE TABLE IF NOT EXISTS connections (
+    id          INTEGER PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL DEFAULT 'WhatsApp',
+    session_key TEXT NOT NULL UNIQUE,
+    status      TEXT NOT NULL DEFAULT 'disconnected',
+    phone       TEXT,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+// O número que já estava conectado vira a conexão "Principal" e mantém a mesma sessão salva.
+for (const w of db.prepare('SELECT * FROM wa_sessions WHERE user_id NOT IN (SELECT user_id FROM connections)').all()) {
+  const { lastInsertRowid } = db
+    .prepare("INSERT INTO connections (user_id, name, session_key, status, phone) VALUES (?, 'Principal', ?, ?, ?)")
+    .run(w.user_id, `user-${w.user_id}`, w.status, w.phone);
+  db.prepare('UPDATE contacts SET connection_id = ? WHERE user_id = ? AND connection_id IS NULL').run(lastInsertRowid, w.user_id);
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_messages_wa ON messages (wa_msg_id) WHERE wa_msg_id IS NOT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_runs_due ON flow_runs (due_at) WHERE due_at IS NOT NULL');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_flows_share ON flows (share_token) WHERE share_token IS NOT NULL');
+
+export const MEDIA_DIR = path.join(DATA_DIR, 'media');
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
+
+/** Chave usada para assinar os tokens de login. Gerada uma vez e guardada em data/. */
+export function getSecret() {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const file = path.join(DATA_DIR, 'secret.key');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(48).toString('hex'));
+  return fs.readFileSync(file, 'utf8').trim();
+}
+
+// ---------- Etapa 5: cor e pausa por número, quedas, aparelhos, indicações ----------
+addColumn('connections', 'color TEXT');
+addColumn('connections', 'paused INTEGER NOT NULL DEFAULT 0'); // robô desligado neste número
+addColumn('connections', 'connected_at TEXT');
+addColumn('users', 'ref_code TEXT');
+addColumn('users', 'referred_by INTEGER');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS connection_drops (
+    id            INTEGER PRIMARY KEY,
+    connection_id INTEGER NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+    down_at       TEXT NOT NULL DEFAULT (datetime('now')),
+    up_at         TEXT
+  );
+  CREATE TABLE IF NOT EXISTS sessions (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    sid        TEXT NOT NULL UNIQUE,
+    device     TEXT NOT NULL DEFAULT '',
+    ip         TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_seen  TEXT NOT NULL DEFAULT (datetime('now')),
+    revoked    INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS out_hooks (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    url        TEXT NOT NULL,
+    events     TEXT NOT NULL DEFAULT '[]',
+    secret     TEXT NOT NULL,
+    active     INTEGER NOT NULL DEFAULT 1,
+    logs       TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+

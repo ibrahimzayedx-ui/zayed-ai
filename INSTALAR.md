@@ -1,0 +1,148 @@
+# Instalação do Zayed AI na VPS
+
+Guia para quem vai instalar o sistema no servidor. O Zayed AI é um único programa em Node.js
+(sem banco externo: usa SQLite) que abre o WhatsApp Web num Google Chrome escondido.
+
+## 1. Requisitos do servidor
+
+- Linux (Ubuntu 22.04 ou 24.04 recomendado), mínimo **2 GB de RAM** (cada número de WhatsApp
+  conectado abre um Chrome; conte ~300 MB por número) e 10 GB de disco.
+- **Node.js 22.13 ou mais novo** (o sistema usa o SQLite que já vem no Node).
+- **Google Chrome** (estável).
+- **ffmpeg** (para mandar áudios como gravação de voz).
+- Um domínio ou subdomínio apontando para o IP da VPS (ex.: `app.seudominio.com.br`).
+
+```bash
+# Node.js 22
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt-get install -y nodejs ffmpeg nginx
+
+# Google Chrome
+wget https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt-get install -y ./google-chrome-stable_current_amd64.deb
+```
+
+## 2. Instalar o sistema
+
+Envie o arquivo `zayed-ai.zip` para o servidor. Ele já vem com a pasta `zayed-ai` dentro:
+
+```bash
+sudo apt-get install -y unzip
+sudo unzip /caminho/zayed-ai.zip -d /opt      # cria /opt/zayed-ai
+cd /opt/zayed-ai
+sudo PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
+sudo cp .env.example .env
+```
+
+Edite o `.env`:
+
+```ini
+PORT=3000
+# Chave longa e aleatória. Gere com:  openssl rand -hex 48
+JWT_SECRET=COLE_AQUI
+# O sistema fica atrás do nginx
+TRUST_PROXY=1
+# Caminho do Chrome instalado acima
+CHROME_PATH=/usr/bin/google-chrome
+# Opcional: agentes de voz
+# ELEVENLABS_API_KEY=
+```
+
+Teste rápido: `node server/index.js` deve mostrar `Zayed AI rodando em http://localhost:3000`.
+Pare com Ctrl+C.
+
+## 3. Manter rodando (systemd)
+
+Crie `/etc/systemd/system/zayed-ai.service`:
+
+```ini
+[Unit]
+Description=Zayed AI
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/zayed-ai
+ExecStart=/usr/bin/node server/index.js
+Restart=always
+RestartSec=5
+User=zayed
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo useradd --system --home /opt/zayed-ai zayed
+sudo chown -R zayed:zayed /opt/zayed-ai
+sudo systemctl daemon-reload
+sudo systemctl enable --now zayed-ai
+sudo journalctl -u zayed-ai -f   # ver o log
+```
+
+## 4. nginx + HTTPS
+
+`/etc/nginx/sites-available/zayed-ai`:
+
+```nginx
+server {
+    server_name app.seudominio.com.br;
+    client_max_body_size 20m;
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Atualizações ao vivo do painel (Server-Sent Events): sem buffer e sem tempo limite curto
+    location /api/events {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Connection '';
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+```bash
+sudo ln -s /etc/nginx/sites-available/zayed-ai /etc/nginx/sites-enabled/
+sudo nginx -t && sudo systemctl reload nginx
+sudo apt-get install -y certbot python3-certbot-nginx
+sudo certbot --nginx -d app.seudominio.com.br
+```
+
+Firewall: deixe abertas só as portas 22, 80 e 443 (a 3000 fica só para o próprio servidor).
+
+```bash
+sudo ufw allow OpenSSH && sudo ufw allow 'Nginx Full' && sudo ufw enable
+```
+
+## 5. Primeiro acesso
+
+Abra `https://app.seudominio.com.br`, crie a conta e vá em **Configurações › Conexões** para ler o
+QR Code do WhatsApp.
+
+## 6. Backup
+
+Tudo fica em `/opt/zayed-ai/data` (banco `zayed.db`, arquivos enviados em `media/` e o perfil do
+WhatsApp em `wa-browser/`). Faça cópia diária dessa pasta, por exemplo:
+
+```bash
+# /etc/cron.daily/zayed-backup
+tar czf /root/backup-zayed-$(date +%F).tgz -C /opt/zayed-ai data
+find /root -name 'backup-zayed-*.tgz' -mtime +14 -delete
+```
+
+## 7. Atualizar para uma versão nova
+
+```bash
+sudo systemctl stop zayed-ai
+# substitua as pastas server/, public/ e os arquivos package*.json (NÃO apague data/ nem .env)
+PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
+sudo systemctl start zayed-ai
+```

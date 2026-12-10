@@ -1,0 +1,247 @@
+// Painel: navegação entre telas, menu lateral e eventos em tempo real.
+import { api, auth, connectEvents } from './api.js';
+import { icon, initials, esc } from './ui.js';
+import overview from './pages/overview.js';
+import chats from './pages/chats.js';
+import contacts from './pages/contacts.js';
+import flows from './pages/flows.js';
+import editor from './pages/editor.js';
+import metrics from './pages/metrics.js';
+import orders from './pages/orders.js';
+import config from './pages/config.js';
+import referral from './pages/referral.js';
+import news from './pages/news.js';
+import help from './pages/help.js';
+
+// admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
+const MENU = [
+  { path: '/app', label: 'Visão geral', icon: 'trend', admin: true },
+  { path: '/app/automacoes', label: 'Automações', icon: 'flow', admin: true },
+  { path: '/app/conversas', label: 'Chat ao vivo', icon: 'chat', badge: 'unread' },
+  { path: '/app/contatos', label: 'Contatos', icon: 'contact' },
+  { path: '/app/metricas', label: 'Métricas', icon: 'chart', admin: true },
+  { path: '/app/pedidos', label: 'Pedidos', icon: 'bag', admin: true },
+];
+const ACCOUNT = [
+  { path: '/app/indique', label: 'Indique e Ganhe', icon: 'gift', admin: true },
+  { path: '/app/novidades', label: 'Novidades', icon: 'megaphone' },
+  { path: '/app/ajuda', label: 'Ajuda', icon: 'question' },
+  { path: '/app/configuracoes', label: 'Configurações', icon: 'gear' },
+];
+
+// Endereços antigos que viraram seções de Configurações.
+const MOVED = { conexao: 'conexoes', etiquetas: 'etiquetas', respostas: 'respostas', equipe: 'equipe', webhooks: 'integracoes' };
+
+const ROUTES = [
+  { re: /^\/app\/?$/, page: overview, admin: true },
+  { re: /^\/app\/conversas(?:\/(\d+))?\/?$/, page: chats },
+  { re: /^\/app\/contatos\/?$/, page: contacts },
+  { re: /^\/app\/pedidos\/?$/, page: orders, admin: true },
+  { re: /^\/app\/metricas(?:\/(\d+))?\/?$/, page: metrics, admin: true },
+  { re: /^\/app\/configuracoes(?:\/([a-z-]+))?\/?$/, page: config },
+  { re: /^\/app\/automacoes\/?$/, page: flows, admin: true },
+  { re: /^\/app\/automacoes\/(\d+)\/?$/, page: editor, admin: true, mini: true },
+  { re: /^\/app\/indique\/?$/, page: referral, admin: true },
+  { re: /^\/app\/novidades\/?$/, page: news },
+  { re: /^\/app\/ajuda\/?$/, page: help },
+];
+
+const isAgent = () => auth.user?.role === 'agent';
+
+const state = { wa: { status: 'disconnected' }, unread: 0 };
+const shell = document.getElementById('shell');
+const view = document.getElementById('view');
+let current = null; // { destroy?, onEvent? }
+
+export function navigate(path, { replace = false } = {}) {
+  if (path === location.pathname) return;
+  history[replace ? 'replaceState' : 'pushState']({}, '', path);
+  render();
+}
+
+function navHtml(items) {
+  const path = location.pathname.replace(/\/$/, '') || '/app';
+  return items.filter((item) => !(item.admin && isAgent())).map((item) => {
+    const active = item.path === '/app' ? path === '/app' : path.startsWith(item.path);
+    const n = item.badge === 'unread' ? state.unread : 0;
+    const count = n ? `<span class="count">${n > 99 ? '99+' : n}</span>` : '';
+    return `<a href="${item.path}" data-link class="${active ? 'active' : ''}" title="${item.label}">${icon(item.icon)}<span class="lbl">${item.label}</span>${count}</a>`;
+  }).join('');
+}
+
+function renderNav() {
+  document.getElementById('nav').innerHTML = navHtml(MENU);
+  document.getElementById('nav2').innerHTML = navHtml(ACCOUNT);
+}
+
+// ---------- menu recolhido ----------
+const MINI_KEY = 'zayed_side_mini';
+function applyMini(route) {
+  const mini = route?.mini || localStorage.getItem(MINI_KEY) === '1';
+  shell.classList.toggle('mini', mini);
+  const t = document.getElementById('sideToggle');
+  t.innerHTML = icon(mini ? 'chevRight' : 'chevLeft');
+  t.title = mini ? 'Abrir o menu' : 'Recolher o menu';
+}
+
+// ---------- avisos no topo ----------
+const DISMISS_KEY = 'zayed_alerts_closed';
+const closedAlerts = () => JSON.parse(sessionStorage.getItem(DISMISS_KEY) || '[]');
+let alertTimer;
+function refreshAlerts() {
+  clearTimeout(alertTimer);
+  alertTimer = setTimeout(async () => {
+    let list = [];
+    try {
+      list = await api('/alerts');
+    } catch {}
+    const closed = closedAlerts();
+    document.getElementById('alerts').innerHTML = list.filter((a) => !closed.includes(a.id)).map((a) => `
+      <div class="alert-bar ${a.level}" data-id="${esc(a.id)}">
+        ${icon('alert')}<span>${esc(a.text)}</span>
+        ${a.action ? `<a class="btn btn-sm" href="${esc(a.href)}" data-link>${esc(a.action)}</a>` : ''}
+        <button class="btn btn-sm btn-ghost btn-icon" data-close title="Fechar aviso">${icon('x')}</button>
+      </div>`).join('');
+  }, 300);
+}
+
+function render() {
+  current?.destroy?.();
+  current = null;
+  shell.classList.remove('nav-open');
+  closeMenus();
+
+  const path = location.pathname;
+  const moved = path.match(/^\/app\/(conexao|etiquetas|respostas|equipe|webhooks)\/?$/);
+  if (moved) return navigate(`/app/configuracoes/${MOVED[moved[1]]}`, { replace: true });
+  const route = ROUTES.find((r) => r.re.test(path));
+  const home = isAgent() ? '/app/conversas' : '/app';
+  if (!route || (route.admin && isAgent())) return navigate(home, { replace: true });
+  const params = path.match(route.re).slice(1);
+
+  renderNav();
+  applyMini(route);
+  refreshAlerts();
+  view.innerHTML = '';
+  view.scrollTop = 0;
+  current = route.page.mount(view, params, { navigate, state, refreshBadges, refreshAlerts }) || {};
+}
+
+// ---------- menus suspensos (empresa e usuário) ----------
+function closeMenus() {
+  document.querySelectorAll('.sidebar .dropdown').forEach((d) => (d.hidden = true));
+  document.querySelectorAll('.company, .user-card').forEach((b) => b.classList.remove('open'));
+}
+function toggleMenu(btn, menu, html) {
+  const open = menu.hidden;
+  closeMenus();
+  if (!open) return;
+  menu.innerHTML = html();
+  menu.hidden = false;
+  btn.classList.add('open');
+}
+
+let badgeTimer;
+function refreshBadges() {
+  clearTimeout(badgeTimer);
+  badgeTimer = setTimeout(async () => {
+    try {
+      const s = await api('/stats');
+      state.unread = s.unread;
+      state.wa = s.whatsapp;
+      renderNav();
+    } catch {}
+  }, 250);
+}
+
+function paintUser() {
+  const user = auth.user || {};
+  document.getElementById('userName').textContent = user.name || '';
+  document.getElementById('userEmail').textContent = user.role && user.role !== 'owner' ? `${user.role_label} · ${user.email}` : user.email || '';
+  document.getElementById('userAvatar').textContent = initials(user.name);
+  document.getElementById('companyName').textContent = user.account_name || user.name || '';
+}
+
+function boot() {
+  paintUser();
+  document.getElementById('companyIco').innerHTML = icon('building');
+  document.getElementById('companyChev').innerHTML = icon('chevDown');
+  document.getElementById('userChev').innerHTML = icon('chevDown');
+  document.getElementById('navOpen').innerHTML = icon('menu');
+  document.getElementById('navOpen').onclick = () => shell.classList.toggle('nav-open');
+  document.getElementById('sideToggle').onclick = () => {
+    const mini = !shell.classList.contains('mini');
+    localStorage.setItem(MINI_KEY, mini ? '1' : '0');
+    shell.classList.toggle('mini', mini);
+    applyMini({ mini });
+  };
+
+  const company = document.getElementById('company');
+  company.onclick = (e) => {
+    e.stopPropagation();
+    toggleMenu(company, document.getElementById('companyMenu'), () => `
+      <div class="dd-item current">${icon('building')}<span>${esc(auth.user?.account_name || '')}</span>${icon('check', 'ok')}</div>
+      ${isAgent() ? '' : `<div class="dd-sep"></div><a class="dd-item" href="/app/configuracoes/perfil" data-link>${icon('edit')}<span>Dados da empresa</span></a>
+      <a class="dd-item" href="/app/configuracoes/equipe" data-link>${icon('headset')}<span>Equipe</span></a>`}`);
+  };
+  const userCard = document.getElementById('userCard');
+  userCard.onclick = (e) => {
+    e.stopPropagation();
+    toggleMenu(userCard, document.getElementById('userMenu'), () => `
+      <a class="dd-item" href="/app/configuracoes/perfil" data-link>${icon('user')}<span>Meu perfil</span></a>
+      <a class="dd-item" href="/app/configuracoes/seguranca" data-link>${icon('shield')}<span>Segurança</span></a>
+      <a class="dd-item" href="/app/configuracoes/dispositivos" data-link>${icon('laptop')}<span>Dispositivos</span></a>
+      <div class="dd-sep"></div>
+      <button class="dd-item danger" data-logout>${icon('logout')}<span>Sair</span></button>`);
+  };
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-logout]')) return auth.logout();
+    if (!e.target.closest('.dropdown')) closeMenus();
+  });
+  document.getElementById('alerts').addEventListener('click', (e) => {
+    const bar = e.target.closest('.alert-bar');
+    if (!bar || !e.target.closest('[data-close]')) return;
+    sessionStorage.setItem(DISMISS_KEY, JSON.stringify([...closedAlerts(), bar.dataset.id]));
+    bar.remove();
+  });
+  window.addEventListener('zayed:user', paintUser);
+
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-link]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    navigate(a.getAttribute('href'));
+  });
+  window.addEventListener('popstate', render);
+
+  connectEvents({
+    message: (d) => {
+      current?.onEvent?.('message', d);
+      if (d.message.direction === 'in' && !d.contact.is_test) refreshBadges();
+    },
+    contact: (d) => current?.onEvent?.('contact', d),
+    ack: (d) => current?.onEvent?.('ack', d),
+    message_update: (d) => current?.onEvent?.('message_update', d),
+    order: (d) => current?.onEvent?.('order', d),
+    webhook: (d) => current?.onEvent?.('webhook', d),
+    wa: (d) => {
+      state.wa = d;
+      refreshAlerts();
+      current?.onEvent?.('wa', d);
+    },
+  });
+
+  // Atualiza os dados do acesso (papel pode ter mudado); se mudou, redesenha o menu.
+  api('/auth/me')
+    .then(({ user, token }) => {
+      const changed = user.role !== auth.user?.role;
+      auth.save({ token: token || auth.token, user });
+      paintUser();
+      if (changed) render();
+    })
+    .catch(() => {});
+  refreshBadges();
+  render();
+}
+
+boot();
