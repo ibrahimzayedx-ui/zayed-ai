@@ -56,7 +56,7 @@ num editor visual e acompanhe as conversas ao vivo.
 - **Atendimento em equipe**: "Assumir" deixa a conversa com quem assumiu; aba *Minhas*; transferir
   para outra pessoa; o nome de quem mandou aparece em cada mensagem. Opções: assinar as mensagens,
   distribuir a fila em rodízio quando o robô chama um atendente e atendente ver só as conversas dele.
-- **Vários números de WhatsApp** (até 5 por conta, `MAX_CONNECTIONS`): cada conversa responde pelo
+- **Vários números de WhatsApp** (até 10 por conta, `MAX_CONNECTIONS`; o plano pode limitar menos): cada conversa responde pelo
   número em que chegou, e o bloco Início pode responder em todos ou só em um número.
 - **Configurações**: meu perfil (nome, e-mail, senha), nome do negócio e horário de atendimento com
   aviso automático fora do horário (uma vez a cada 12 horas por contato).

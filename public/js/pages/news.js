@@ -22,7 +22,7 @@ const NEWS = [
     'Convide atendentes por link, com papéis de Administrador e Atendente.',
     'Assumir, transferir e aba Minhas no chat; assinatura opcional nas mensagens.',
     'Fila em rodízio e horário de atendimento com aviso automático.',
-    'Até 5 números de WhatsApp por conta.',
+    'Até 10 números de WhatsApp por conta.',
   ] },
   { date: '10/12/2026', tag: 'Vendas', title: 'Visão geral, métricas e pedidos', items: [
     'Funil de vendas, gráficos por período e métricas por fluxo e por bloco.',

@@ -95,7 +95,7 @@ if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   ins.run('Essencial', 'Para começar a automatizar um número.', 9700, 1, 2, 0, 0, 0, 0, 1);
   ins.run('Profissional', 'Mais números, equipe maior e áudios com voz clonada.', 19700, 3, 5, 1, 2, 10000, 1, 2);
-  ins.run('Escala', 'Para operações com vários números e muitos atendentes.', 39700, 5, 15, 1, 5, 30000, 0, 3);
+  ins.run('Escala', 'Para operações com vários números e muitos atendentes.', 39700, 10, 15, 1, 5, 30000, 0, 3);
 }
 if (!db.prepare('SELECT 1 FROM token_packs LIMIT 1').get()) {
   const ins = db.prepare('INSERT INTO token_packs (tokens, price_cents, featured) VALUES (?, ?, ?)');

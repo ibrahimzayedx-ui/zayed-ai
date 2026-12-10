@@ -78,7 +78,7 @@ export default {
     let contact = null;
     let messages = [];
     let hasOlder = false;
-    const view = { q: '', tab: 'all', tag: '', period: '' };
+    const view = { q: '', tab: 'all', tag: '', period: '', num: Number(localStorage.getItem('zayed_chat_num')) || 0 };
     // Estado do campo de mensagem
     let replyTo = null; // mensagem sendo citada
     let editing = null; // mensagem sendo editada
@@ -102,6 +102,7 @@ export default {
               </div>
               <div class="chat-tabs" id="tabs"></div>
               <div class="chat-filters">
+                <select class="select select-sm" id="fNum" hidden title="Mostrar conversas de qual número"></select>
                 <select class="select select-sm" id="fTag"><option value="">Todas as etiquetas</option></select>
                 <select class="select select-sm" id="fPeriod">${PERIODS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
               </div>
@@ -197,6 +198,7 @@ export default {
     function baseFilter(c) {
       const q = view.q.trim().toLowerCase();
       if (q && !(contactName(c).toLowerCase().includes(q) || c.phone.includes(q) || String(c.last_message || '').toLowerCase().includes(q))) return false;
+      if (view.num && c.connection_id !== view.num) return false;
       if (view.tag && !String(c.tags || '').split(',').some((t) => t.trim().toLowerCase() === view.tag.toLowerCase())) return false;
       return inPeriod(c);
     }
@@ -238,6 +240,16 @@ export default {
           </div>
         </div>`;
       }).join('');
+    }
+
+    // Filtro por número (chip): só aparece quando a conta tem mais de um número.
+    function renderNumFilter() {
+      const sel = $('#fNum');
+      if (!numbers.some((n) => n.id === view.num)) view.num = 0;
+      sel.hidden = numbers.length < 2;
+      sel.innerHTML = `<option value="0">Todos os números</option>${numbers.map((n) => `<option value="${n.id}">${esc(n.name)}${n.phone ? ` · ${esc(formatPhone(n.phone))}` : ''}</option>`).join('')}`;
+      sel.value = String(view.num);
+      sel.classList.toggle('on', !!view.num);
     }
 
     function renderTagFilter() {
@@ -801,6 +813,12 @@ export default {
       view.tab = b.dataset.tab;
       renderList();
     };
+    $('#fNum').onchange = (e) => {
+      view.num = Number(e.target.value) || 0;
+      localStorage.setItem('zayed_chat_num', String(view.num));
+      e.target.classList.toggle('on', !!view.num);
+      renderList();
+    };
     $('#fTag').onchange = (e) => {
       view.tag = e.target.value;
       renderList();
@@ -940,6 +958,7 @@ export default {
         quickReplies = q;
         team = tm.members;
         numbers = cn.connections || [];
+        renderNumFilter();
         renderTagFilter();
         renderList();
         if (openId) open(openId);

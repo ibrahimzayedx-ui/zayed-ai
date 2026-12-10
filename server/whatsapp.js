@@ -37,7 +37,7 @@ function chromePath() {
   return CHROME_CANDIDATES.find((p) => p && fs.existsSync(p));
 }
 
-export const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 5;
+export const MAX_CONNECTIONS = Number(process.env.MAX_CONNECTIONS) || 10;
 
 function state(cid) {
   if (!sessions.has(cid)) sessions.set(cid, { client: null, status: 'disconnected', qr: null, phone: null });
