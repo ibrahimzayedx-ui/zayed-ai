@@ -1,7 +1,8 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612102322';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102322';
-import { dispatchFlow } from '../dispatch.js?v=202612102322';
+import { api, auth, apiUrl, url } from '../api.js?v=202612102330';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102330';
+import { dispatchFlow } from '../dispatch.js?v=202612102330';
+import { openSendPicker } from '../sendPicker.js?v=202612102330';
 
 const TABS = [
   ['all', 'Todas'],
@@ -560,6 +561,10 @@ export default {
           if (!editing) ta.value = ta.value;
           renderComposerBar();
         }
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          return openPicker();
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           $('#composer').requestSubmit();
@@ -623,11 +628,7 @@ export default {
         menu.hidden = !menu.hidden;
         $('#attachBtn').classList.toggle('on', !menu.hidden);
       };
-      $('#qrBtn').onclick = () => {
-        ta.value = '/';
-        ta.focus();
-        ta.dispatchEvent(new Event('input'));
-      };
+      $('#qrBtn').onclick = openPicker;
       menu.onclick = (e) => {
         const b = e.target.closest('[data-pick]');
         if (!b) return;
@@ -749,6 +750,12 @@ export default {
     function closeQuickReplies() {
       qr.open = false;
       renderQuickReplies();
+    }
+
+    // Janela "Enviar" (botão ⚡ ou Ctrl+Enter).
+    function openPicker() {
+      closeQuickReplies();
+      openSendPicker({ contact, fill: (t) => fillVars(t, contact), onInsert: applyQuickReply });
     }
 
     function applyQuickReply(q) {

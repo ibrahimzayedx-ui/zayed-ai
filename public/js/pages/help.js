@@ -1,5 +1,5 @@
 // Ajuda: perguntas frequentes com busca e atalhos para as telas certas.
-import { icon, esc } from '../ui.js?v=202612102322';
+import { icon, esc } from '../ui.js?v=202612102330';
 
 const FAQ = [
   ['Primeiros passos', 'Como conecto meu WhatsApp?', 'Vá em <b>Configurações › Conexões</b>, clique em <b>Conectar número</b> e leia o QR Code com o celular (WhatsApp › Aparelhos conectados › Conectar um aparelho).', '/app/configuracoes/conexoes'],
