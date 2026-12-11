@@ -403,14 +403,15 @@ hookRouter.post('/:token', async (req, res) => {
     result = { ok: false, summary: `Erro ao registrar: ${e.message}` };
   }
   db.prepare("UPDATE webhooks SET received = received + 1, last_at = datetime('now') WHERE id = ?").run(w.id);
-  db.prepare('INSERT INTO webhook_logs (webhook_id, ok, summary, body) VALUES (?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO webhook_logs (webhook_id, ok, test, summary, body) VALUES (?, ?, ?, ?, ?)').run(
     w.id,
-    result.ok ? 1 : 0,
+    result.ok ? (result.partial ? 2 : 1) : 0,
+    req.query.teste === '1' ? 1 : 0,
     String(result.summary || '').slice(0, 500),
     JSON.stringify(body || {}).slice(0, 8000)
   );
-  // Guarda só os 50 avisos mais recentes de cada webhook.
-  db.prepare('DELETE FROM webhook_logs WHERE webhook_id = ? AND id NOT IN (SELECT id FROM webhook_logs WHERE webhook_id = ? ORDER BY id DESC LIMIT 50)').run(w.id, w.id);
+  // Guarda só os 200 avisos mais recentes de cada webhook.
+  db.prepare('DELETE FROM webhook_logs WHERE webhook_id = ? AND id NOT IN (SELECT id FROM webhook_logs WHERE webhook_id = ? ORDER BY id DESC LIMIT 200)').run(w.id, w.id);
   publish(w.user_id, 'webhook', { webhook_id: w.id, ok: result.ok, summary: result.summary });
   // Responde 200 mesmo sem reconhecer: senão o checkout fica reenviando para sempre.
   res.json({ ok: result.ok, message: result.summary });

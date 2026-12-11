@@ -25,6 +25,8 @@ const json = (s, d) => {
     return d;
   }
 };
+const PLATFORMS = ['kiwify', 'hotmart', 'eduzz', 'perfectpay', 'ticto', 'braip', 'skale'];
+const cleanPlatform = (v) => (PLATFORMS.includes(v) ? v : 'webhook');
 const monthKey = () => new Date().toISOString().slice(0, 7);
 
 const DEFAULT = { name_path: '', phone_path: '', fields: [], add_tags: [], remove_tags: [], flow_id: null, connection_id: null, register_order: false };
@@ -62,6 +64,7 @@ const listOut = (w) => ({
   id: w.id,
   name: w.name,
   kind: w.kind,
+  platform: w.platform && w.platform !== 'webhook' ? w.platform : '',
   active: !!w.active,
   month_hits: w.month_key === monthKey() ? w.month_hits : 0,
   received: w.received,
@@ -104,8 +107,8 @@ inHookRouter.post('/in-hooks', wrap(async (req, res) => {
   if (!name) throw fail(400, 'Dê um nome ao webhook.');
   const kind = req.body?.kind === 'orders' ? 'orders' : 'automation';
   const { lastInsertRowid } = db
-    .prepare("INSERT INTO webhooks (user_id, name, token, rules, platform, custom, kind, active, config) VALUES (?, ?, ?, '{}', 'webhook', 1, ?, 0, ?)")
-    .run(req.user.id, name, crypto.randomBytes(18).toString('hex'), kind, JSON.stringify(DEFAULT));
+    .prepare("INSERT INTO webhooks (user_id, name, token, rules, platform, custom, kind, active, config) VALUES (?, ?, ?, '{}', ?, 1, ?, 0, ?)")
+    .run(req.user.id, name, crypto.randomBytes(18).toString('hex'), cleanPlatform(req.body?.platform), kind, JSON.stringify(DEFAULT));
   res.status(201).json(fullOut(db.prepare('SELECT * FROM webhooks WHERE id = ?').get(lastInsertRowid)));
 }));
 
@@ -120,7 +123,8 @@ inHookRouter.patch('/in-hooks/:id', wrap(async (req, res) => {
   if (active && w.kind === 'automation' && (!config.name_path || !config.phone_path)) {
     throw fail(400, 'Para ativar, escolha os campos do nome e do telefone em "Ligar ao lead".');
   }
-  db.prepare('UPDATE webhooks SET name = ?, config = ?, active = ? WHERE id = ?').run(name, JSON.stringify(config), active, w.id);
+  const platform = b.platform !== undefined ? cleanPlatform(b.platform) : w.platform;
+  db.prepare('UPDATE webhooks SET name = ?, config = ?, active = ?, platform = ? WHERE id = ?').run(name, JSON.stringify(config), active, platform, w.id);
   res.json(fullOut(db.prepare('SELECT * FROM webhooks WHERE id = ?').get(w.id)));
 }));
 
@@ -133,8 +137,8 @@ inHookRouter.post('/in-hooks/:id/rotate', wrap(async (req, res) => {
 inHookRouter.post('/in-hooks/:id/duplicate', wrap(async (req, res) => {
   const w = own(req);
   const { lastInsertRowid } = db
-    .prepare("INSERT INTO webhooks (user_id, name, token, rules, platform, custom, kind, active, config) VALUES (?, ?, ?, '{}', 'webhook', 1, ?, 0, ?)")
-    .run(req.user.id, `${w.name} (cópia)`.slice(0, 60), crypto.randomBytes(18).toString('hex'), w.kind, w.config);
+    .prepare("INSERT INTO webhooks (user_id, name, token, rules, platform, custom, kind, active, config) VALUES (?, ?, ?, '{}', ?, 1, ?, 0, ?)")
+    .run(req.user.id, `${w.name} (cópia)`.slice(0, 60), crypto.randomBytes(18).toString('hex'), w.platform, w.kind, w.config);
   res.status(201).json(fullOut(db.prepare('SELECT * FROM webhooks WHERE id = ?').get(lastInsertRowid)));
 }));
 
@@ -145,7 +149,7 @@ inHookRouter.delete('/in-hooks/:id', wrap(async (req, res) => {
 
 inHookRouter.get('/in-hooks/:id/logs', wrap(async (req, res) => {
   const w = own(req);
-  res.json(db.prepare('SELECT id, ok, summary, body, created_at FROM webhook_logs WHERE webhook_id = ? ORDER BY id DESC LIMIT 50').all(w.id));
+  res.json(db.prepare('SELECT id, ok, test, summary, body, created_at FROM webhook_logs WHERE webhook_id = ? ORDER BY id DESC LIMIT 200').all(w.id));
 }));
 
 /** Chamado pelo endereço público quando o webhook é desta tela. */
@@ -203,5 +207,6 @@ export async function processCustom(w, body) {
       notes.push(`fluxo não disparado: ${e.message}`);
     }
   }
-  return { ok: true, summary: notes.join(' · ') };
+  // Parcial: o lead foi tratado, mas alguma ação não rodou.
+  return { ok: true, partial: notes.some((n) => /não (disparado|reconhecido)/.test(n)), summary: notes.join(' · ') };
 }

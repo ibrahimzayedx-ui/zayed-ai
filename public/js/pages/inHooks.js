@@ -1,15 +1,24 @@
 // Configurações › Webhook: recebe dados de outros sistemas (formulário, CRM, checkout...) e dispara ações.
 // Lista com busca → editor com endereço, campos do JSON, "Ligar ao lead", etiquetas e fluxo.
 // A aba "Enviar avisos" mostra o webhook de saída (outHooks.js).
-import { api, apiUrl } from '../api.js?v=202612110027';
-import { icon, esc, toast, modal, confirmDialog, timeLabel } from '../ui.js?v=202612110027';
-import outHooks from './outHooks.js?v=202612110027';
+import { api, apiUrl, query } from '../api.js?v=202612110031';
+import { icon, esc, toast, modal, confirmDialog, timeLabel } from '../ui.js?v=202612110031';
+import outHooks from './outHooks.js?v=202612110031';
+import { CATALOG } from './webhooks.js?v=202612110031';
 
 const KIND = { automation: 'Automação', orders: 'Pedidos' };
+const PLATS = CATALOG.filter((c) => c.group === 'pedidos' && !c.generic);
+const platName = (k) => PLATS.find((c) => c.key === k)?.name || '';
+const PAGE = 20;
+// Que ações rodaram, lido do resumo de cada requisição.
+const ACTIONS = { flow: ['Fluxo disparado', (s) => s.includes('fluxo disparado')], tags: ['Etiquetas aplicadas', (s) => / [+-]\S/.test(` ${s}`)], order: ['Pedido registrado', (s) => s.includes('pedido registrado') || /^(pago|pendente|cancelado|reembolsado|carrinho)/i.test(s)], none: ['Nenhuma ação', (s) => s.includes('nenhuma ação') || s.startsWith('Sem telefone') || s.startsWith('Não reconheci')] };
 const EXAMPLE = { customer: { name: 'Maria Souza', phone: '5571999990000', email: 'maria@exemplo.com' }, produto: 'Mentoria', valor: 497 };
 
 export default {
-  mount(root) {
+  mount(root, _args, ctx) {
+    let plat = PLATS.some((c) => c.key === query().get('platform')) ? query().get('platform') : ''; // filtro vindo de Integrações
+    let logF = { q: '', action: '', mode: '', from: '', to: '', page: 1 };
+    let logs = [];
     let hooks = [];
     let cur = null; // webhook aberto no editor
     let draft = null; // { name, active, config } em edição
@@ -47,6 +56,7 @@ export default {
         return;
       }
       $('#ihBody').innerHTML = `
+        ${plat ? `<div class="ih-filter">Mostrando só <b>${esc(platName(plat))}</b><button data-unfilter title="Mostrar todos">×</button></div>` : ''}
         <div class="ih-bar">
           <label class="search ih-search">${icon('search')}<input class="input" id="ihQ" placeholder="Buscar webhook pelo nome..." /></label>
           <button class="btn btn-primary" id="ihAdd">${icon('plus')} Novo webhook</button>
@@ -54,6 +64,11 @@ export default {
         <div id="ihList"><div class="loading">Carregando…</div></div>`;
       $('#ihQ').oninput = drawList;
       $('#ihAdd').onclick = create;
+      $('[data-unfilter]')?.addEventListener('click', () => {
+        plat = '';
+        history.replaceState(history.state, '', location.href.replace(/[?&]platform=[^&#]*/, ''));
+        shell();
+      });
       $('#ihList').onclick = async (e) => {
         const row = e.target.closest('[data-id]');
         if (!row) return;
@@ -82,17 +97,18 @@ export default {
       const box = $('#ihList');
       if (!box) return;
       const q = ($('#ihQ')?.value || '').trim().toLowerCase();
-      const rows = hooks.filter((h) => h.name.toLowerCase().includes(q));
-      if (!hooks.length) {
+      const mine = plat ? hooks.filter((h) => h.platform === plat) : hooks;
+      const rows = mine.filter((h) => h.name.toLowerCase().includes(q));
+      if (!mine.length) {
         box.innerHTML = `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('split')}</div><h3>Nenhum webhook ainda</h3>
-          <div class="small">Crie um endereço, aponte seu formulário, CRM ou checkout para ele e escolha o que acontece com cada dado.</div></div></div></div>`;
+          <div class="small">${plat ? `Crie um webhook, cole o endereço na ${esc(platName(plat))} e escolha o que acontece com cada venda.` : 'Crie um endereço, aponte seu formulário, CRM ou checkout para ele e escolha o que acontece com cada dado.'}</div></div></div></div>`;
         return;
       }
       box.innerHTML = `<div class="card table-wrap"><table class="table ih-table">
         <thead><tr><th>Nome</th><th>Tipo</th><th>Situação</th><th class="num">Disparos no mês</th><th class="num">Ações</th></tr></thead>
         <tbody>${rows.map((h) => `<tr class="clickable" data-id="${h.id}">
           <td><b>${esc(h.name)}</b>${h.last_at ? `<div class="small muted">Último dado ${timeLabel(h.last_at)}</div>` : ''}</td>
-          <td><span class="badge">${KIND[h.kind]}</span></td>
+          <td><span class="badge">${KIND[h.kind]}</span>${h.platform ? ` <span class="badge">${esc(platName(h.platform))}</span>` : ''}</td>
           <td><span class="ih-state ${h.active ? 'on' : ''}"><i></i>${h.active ? 'Ativo' : 'Inativo'}</span></td>
           <td class="num">${h.month_hits}</td>
           <td class="num"><button class="btn btn-ghost btn-icon" title="Editar">${icon('edit')}</button><button class="btn btn-ghost btn-icon" data-del title="Excluir">${icon('trash')}</button></td>
@@ -120,7 +136,7 @@ export default {
         </div>`,
         confirm: 'Criar',
         onConfirm: async (f) => {
-          made = await api('/in-hooks', { method: 'POST', body: { name, kind: f.kind.value } });
+          made = await api('/in-hooks', { method: 'POST', body: { name, kind: f.kind.value, platform: plat } });
         },
       });
       if (made) openEditor(made.id, made);
@@ -140,8 +156,9 @@ export default {
         flows = fl.filter((f) => !f.archived);
         conns = cn;
         tagCatalog = tg.map((t) => t.name);
-        draft = { name: h.name, active: h.active, config: structuredClone(h.config) };
+        draft = { name: h.name, active: h.active, platform: h.platform, config: structuredClone(h.config) };
         tab = 'config';
+        logF = { q: '', action: '', mode: '', from: '', to: '', page: 1 };
         drawEditor();
         // Sem dado ainda: confere de tempos em tempos (a ponte PHP pode não repassar os avisos ao vivo).
         timer = setInterval(() => {
@@ -223,12 +240,15 @@ export default {
               <button class="btn btn-ghost btn-icon" data-delrow title="Tirar">${icon('x')}</button>
               ${f.path ? `<div class="ih-cf-prev">${preview(f.path)}</div>` : ''}
             </div>`).join('')}
-          </div>` : `<div class="card card-pad">
-            <h2>Pedidos</h2>
-            <p class="card-sub">Cada dado que chega vira um card no quadro de Pedidos e muda de coluna quando o sistema reenviar a situação.</p>
-            <p class="small muted">Reconhecemos sozinhos os formatos mais comuns de checkout: situação (pago, pendente, cancelado, reembolsado), valor, produto, nome e telefone do cliente. Nada é enviado no WhatsApp.</p>
-          </div>`}
+          </div>` : ''}
         </div>
+
+        ${auto ? '' : `<div class="card card-pad ih-sec">
+          <div class="ih-sec-head"><span class="ih-ico">${icon('zap')}</span><div><b>Quadro de pedidos</b><p class="small muted">O que acontece quando um pedido chega.</p></div></div>
+          <div class="ih-info">${icon('inbox')} <span>Este webhook só alimenta o quadro de Pedidos. Cada pedido que chega com um código vira um card e muda de coluna quando a plataforma reenviar a situação. Dado sem código de pedido é ignorado, e nada acontece na conversa do lead.</span></div>
+          <div class="field ih-plat"><label>Plataforma</label><select class="input" data-cfg="platform"><option value="">Descobrir sozinho</option>${PLATS.map((c) => `<option value="${c.key}" ${draft.platform === c.key ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+            <p class="hint">Escolher a plataforma faz o quadro ler os campos no formato dela, em vez de adivinhar pelos nomes mais comuns.</p></div>
+        </div>`}
 
         ${auto ? `<div class="card card-pad ih-sec">
           <div class="ih-sec-head"><span class="ih-ico">${icon('tag')}</span><div><b>Etiquetas no contato</b><p class="small muted">Busque, escolha ou crie, como no nó de etiquetas do fluxo.</p></div></div>
@@ -298,13 +318,60 @@ export default {
     async function drawLogs() {
       $('#ihTab').innerHTML = '<div class="loading">Carregando…</div>';
       try {
-        const logs = await api(`/in-hooks/${cur.id}/logs`);
-        $('#ihTab').innerHTML = logs.length
-          ? `<div class="card ih-logs">${logs.map((l) => `<details class="ih-log"><summary><i class="dot-s ${l.ok ? 'on' : 'bad'}"></i><span>${esc(l.summary || (l.ok ? 'Recebido' : 'Falhou'))}</span><span class="muted small">${timeLabel(l.created_at)}</span></summary><pre class="code">${esc(pretty(l.body))}</pre></details>`).join('')}</div>`
-          : `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('inbox')}</div><h3>Nenhuma requisição ainda</h3><div class="small">Cada dado que chegar no endereço aparece aqui, com o que foi feito.</div></div></div></div>`;
+        logs = await api(`/in-hooks/${cur.id}/logs`);
+        paintLogs();
       } catch (e) {
         $('#ihTab').innerHTML = `<div class="alert">${esc(e.message)}</div>`;
       }
+    }
+
+    function paintLogs() {
+      const n = (f) => logs.filter(f).length;
+      const f = logF;
+      const day = (s) => String(s || '').slice(0, 10);
+      const list = logs.filter((l) => {
+        const text = `${l.summary} ${l.body}`.toLowerCase();
+        if (f.q && !text.includes(f.q.toLowerCase())) return false;
+        if (f.action && !ACTIONS[f.action][1](l.summary || '')) return false;
+        if (f.mode === 'real' && l.test) return false;
+        if (f.mode === 'test' && !l.test) return false;
+        if (f.from && day(l.created_at) < f.from) return false;
+        if (f.to && day(l.created_at) > f.to) return false;
+        return true;
+      });
+      const pages = Math.max(1, Math.ceil(list.length / PAGE));
+      f.page = Math.min(f.page, pages);
+      const shown = list.slice((f.page - 1) * PAGE, f.page * PAGE);
+      const state = (l) => (l.ok === 2 ? ['part', 'Parcial'] : l.ok ? ['on', 'Sucesso'] : ['bad', 'Com erro']);
+      $('#ihTab').innerHTML = `
+        <div class="ih-stats">
+          <div class="card ih-stat main"><b>${logs.length}</b><span>Recebidas</span></div>
+          <div class="card ih-stat"><b>${n((l) => l.ok === 1)}</b><span>Sucesso</span></div>
+          <div class="card ih-stat"><b>${n((l) => l.ok === 2)}</b><span>Parciais</span></div>
+          <div class="card ih-stat"><b>${n((l) => !l.ok)}</b><span>Com erro</span></div>
+        </div>
+        <form class="ih-lfilters" id="logForm">
+          <label class="search">${icon('search')}<input class="input" name="q" value="${esc(f.q)}" placeholder="Buscar lead, telefone ou texto" /></label>
+          <select class="input" name="action"><option value="">Todas as ações</option>${Object.entries(ACTIONS).map(([k, [l]]) => `<option value="${k}" ${f.action === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select class="input" name="mode"><option value="">Real e teste</option><option value="real" ${f.mode === 'real' ? 'selected' : ''}>Só reais</option><option value="test" ${f.mode === 'test' ? 'selected' : ''}>Só testes</option></select>
+          <div class="ih-period">${icon('calendar')}<input class="input" type="date" name="from" value="${f.from}" title="De" /><input class="input" type="date" name="to" value="${f.to}" title="Até" /></div>
+          <button class="btn btn-primary" type="submit">${icon('filter')} Filtrar</button>
+          <button class="btn" type="button" data-lclear>Limpar</button>
+        </form>
+        ${shown.length ? `<div class="card ih-logs">${shown.map((l) => { const [cls, lab] = state(l); return `<details class="ih-log"><summary><i class="dot-s ${cls}"></i><span>${esc(l.summary || lab)}</span>${l.test ? '<span class="badge">teste</span>' : ''}<span class="badge ih-b-${cls}">${lab}</span><span class="muted small">${timeLabel(l.created_at)}</span></summary><pre class="code">${esc(pretty(l.body))}</pre></details>`; }).join('')}</div>`
+          : `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('send')}</div><h3>${logs.length ? 'Nenhuma requisição com esses filtros' : 'Nenhuma requisição recebida ainda'}</h3><div class="small">${logs.length ? 'Mude ou limpe os filtros.' : 'Envie um dado para o endereço do webhook para ver aqui o que chegou e o que foi feito.'}</div></div></div></div>`}
+        <div class="ih-pager"><button class="btn btn-icon" data-lpage="-1" ${f.page <= 1 ? 'disabled' : ''}>${icon('arrowLeft')}</button><span>${f.page} / ${pages}</span><button class="btn btn-icon" data-lpage="1" ${f.page >= pages ? 'disabled' : ''}>${icon('arrowRight')}</button></div>`;
+      const form = $('#logForm');
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        logF = { q: form.q.value.trim(), action: form.action.value, mode: form.mode.value, from: form.from.value, to: form.to.value, page: 1 };
+        paintLogs();
+      };
+      form.querySelector('[data-lclear]').onclick = () => {
+        logF = { q: '', action: '', mode: '', from: '', to: '', page: 1 };
+        paintLogs();
+      };
+      root.querySelectorAll('[data-lpage]').forEach((b) => (b.onclick = () => ((logF.page += Number(b.dataset.lpage)), paintLogs())));
     }
     const pretty = (s) => {
       try {
@@ -318,11 +385,12 @@ export default {
       try {
         const h = await api(`/in-hooks/${cur.id}`);
         const changed = JSON.stringify(h.sample) !== JSON.stringify(cur.sample);
+        const first = !cur.sample;
         cur = { ...cur, sample: h.sample, fields: h.fields, month_hits: h.month_hits };
         if (changed && tab === 'config') {
           syncDraft();
           drawEditor();
-          if (quiet) toast('Chegou um dado. Os campos já aparecem para escolher.');
+          if (quiet && first) toast('Chegou um dado. Os campos já aparecem para escolher.');
         } else if (!quiet) toast('Nenhum dado novo.');
       } catch (e) {
         if (!quiet) toast(e.message, 'error');
@@ -345,6 +413,8 @@ export default {
       if (fl) c.flow_id = Number(fl.value) || null;
       const cn = root.querySelector('[data-cfg="connection_id"]');
       if (cn) c.connection_id = Number(cn.value) || null;
+      const pf = root.querySelector('[data-cfg="platform"]');
+      if (pf) draft.platform = pf.value;
       const ro = root.querySelector('[data-cfg="register_order"]');
       if (ro) c.register_order = ro.checked;
     }
@@ -365,9 +435,9 @@ export default {
       const btn = root.querySelector('[data-save]');
       btn.disabled = true;
       try {
-        const h = await api(`/in-hooks/${cur.id}`, { method: 'PATCH', body: { name: draft.name, active: draft.active, config: draft.config } });
+        const h = await api(`/in-hooks/${cur.id}`, { method: 'PATCH', body: { name: draft.name, active: draft.active, platform: draft.platform, config: draft.config } });
         cur = h;
-        draft = { name: h.name, active: h.active, config: structuredClone(h.config) };
+        draft = { name: h.name, active: h.active, platform: h.platform, config: structuredClone(h.config) };
         tagCatalog = [...new Set([...tagCatalog, ...h.config.add_tags, ...h.config.remove_tags])];
         drawEditor();
         toast('Webhook salvo.');
@@ -422,7 +492,7 @@ export default {
       if (t.closest('[data-reload]')) return refreshSample();
       if (t.closest('[data-sendtest]')) {
         try {
-          await fetch(apiUrl(cur.path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(EXAMPLE) });
+          await fetch(apiUrl(`${cur.path}?teste=1`), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(EXAMPLE) });
           await refreshSample(true);
         } catch (err) {
           toast(err.message, 'error');
@@ -471,7 +541,7 @@ export default {
         sub?.destroy?.();
       },
       onEvent(name, d) {
-        if (name === 'webhook' && cur && d?.webhook_id === cur.id) refreshSample(true);
+        if (name === 'webhook' && cur && d?.webhook_id === cur.id) tab === 'logs' ? drawLogs() : refreshSample(true);
         else if (name === 'webhook' && !cur && view === 'in') loadList();
       },
     };

@@ -206,6 +206,7 @@ addColumn('webhooks', "config TEXT NOT NULL DEFAULT '{}'");
 addColumn('webhooks', 'sample TEXT'); // último JSON recebido
 addColumn('webhooks', "month_key TEXT NOT NULL DEFAULT ''");
 addColumn('webhooks', 'month_hits INTEGER NOT NULL DEFAULT 0');
+addColumn('webhook_logs', 'test INTEGER NOT NULL DEFAULT 0'); // enviado pelo botão de teste da tela
 // Perfis das respostas prontas (um por produto, por exemplo). "Geral" é o padrão de cada conta.
 db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (
   id          INTEGER PRIMARY KEY,

@@ -1,8 +1,8 @@
 // Webhooks de venda: o endereço que o checkout chama, regras por situação, histórico e teste.
-import { api, apiUrl, appSearch } from '../api.js?v=202612110027';
-import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612110027';
-import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612110027';
-import { openMetaAds } from '../metaAds.js?v=202612110027';
+import { api, apiUrl, appSearch } from '../api.js?v=202612110031';
+import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612110031';
+import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612110031';
+import { openMetaAds } from '../metaAds.js?v=202612110031';
 
 const SAMPLE = {
   order_id: 'TESTE-001',
@@ -20,7 +20,7 @@ const GROUPS = [
   { key: 'anuncios', label: 'Anúncios', text: 'Junte o gasto com anúncios às vendas, para ver quanto cada campanha trouxe de volta.' },
   { key: 'pedidos', label: 'Pedidos', text: 'Checkouts e plataformas que avisam cada venda por webhook. O pedido cai no quadro e pode disparar etiquetas e automações.' },
 ];
-const CATALOG = [
+export const CATALOG = [
   { key: 'meta', group: 'anuncios', name: 'Meta Ads', text: 'Campanhas do Facebook e do Instagram.', mark: 'M', color: '#1877f2', ads: true },
   { key: 'kiwify', group: 'pedidos', name: 'Kiwify', text: 'Vendas, Pix gerado, carrinho abandonado e reembolso.', mark: 'K', color: '#16a34a' },
   { key: 'hotmart', group: 'pedidos', name: 'Hotmart', text: 'Compras aprovadas, boletos e cancelamentos.', mark: 'H', color: '#f04e23' },
@@ -33,7 +33,7 @@ const CATALOG = [
 ];
 
 export default {
-  mount(root) {
+  mount(root, _args, ctx) {
     root.innerHTML = `
       <div class="page">
         <div class="page-head">
@@ -45,23 +45,25 @@ export default {
         <div class="int-tabs" id="intTabs"></div>
         <div class="int-search">${icon('search')}<input class="input" id="intQ" placeholder="Procurar integração" autocomplete="off" /></div>
         <div id="catalog"></div>
-        <div class="page-head" style="margin-top:28px" id="mineHead">
+        <div class="page-head" style="margin-top:28px" id="mineHead" hidden>
           <div><h2 style="margin:0">Suas conexões de venda</h2>
             <p>O endereço de cada uma vai no seu checkout. Defina o que acontece em cada situação do pedido.</p></div>
           <button class="btn" id="add">${icon('plus')} Nova conexão</button>
         </div>
-        ${local ? `<div class="hint-bar">${icon('alert')} <span>O painel está rodando só neste computador (<b>${esc(location.host)}</b>). Para o checkout conseguir avisar, o Zayed AI precisa estar publicado na internet. Até lá, use <b>Testar</b> para conferir.</span></div>` : ''}
+        ${local ? `<div class="hint-bar" id="localHint">${icon('alert')} <span>O painel está rodando só neste computador (<b>${esc(location.host)}</b>). Para o checkout conseguir avisar, o Zayed AI precisa estar publicado na internet. Até lá, use <b>Testar</b> para conferir.</span></div>` : ''}
         <div id="list"><div class="loading">Carregando…</div></div>
       </div>`;
     const $ = (s) => root.querySelector(s);
     let hooks = [];
     let flows = [];
     let meta = null; // status do Meta Ads
+    let inHooks = []; // webhooks da tela Configurações › Webhook
     const open = new Set();
     let tab = 'todas';
     let q = '';
     const platformOf = (w) => w.platform || (w.last_source && w.last_source !== 'webhook' ? w.last_source : '') || '';
     const hooksFor = (key) => hooks.filter((w) => platformOf(w) === key);
+    const countFor = (key) => hooksFor(key).length + inHooks.filter((w) => (w.platform || 'webhook') === key).length;
 
     function renderCatalog() {
       const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -74,13 +76,13 @@ export default {
         if (!list.length) return '';
         return `<section class="int-group"><h2>${g.label} <span class="int-count">${list.length}</span></h2><p class="muted">${g.text}</p>
           <div class="int-grid">${list.map((c) => {
-            const mine = hooksFor(c.key);
+            const n = countFor(c.key);
             return `<div class="card int-card ${c.soon ? 'soon' : ''}">
               <div class="int-logo" style="background:${c.color}">${c.generic ? icon('link') : c.mark}</div>
               <div class="int-info"><b>${esc(c.name)}</b><span>${esc(c.text)}</span></div>
               ${c.ads ? (meta?.connected ? `<button class="btn btn-sm int-on" data-meta>${icon('check', 'mini')} Conectado</button>` : '<button class="btn btn-sm" data-meta>Conectar</button>')
                 : c.soon ? '<span class="badge">Em breve</span>'
-                : mine.length ? `<button class="btn btn-sm int-on" data-goto="${c.key}">${icon('check', 'mini')} Conectado${mine.length > 1 ? ` (${mine.length})` : ''}</button>`
+                : n ? `<button class="btn btn-sm int-on" data-connect="${c.key}">${icon('check', 'mini')} Conectado${n > 1 ? ` (${n})` : ''}</button>`
                 : `<button class="btn btn-sm" data-connect="${c.key}">Conectar</button>`}
             </div>`;
           }).join('')}</div></section>`;
@@ -98,19 +100,11 @@ export default {
     $('#intQ').oninput = (e) => { q = e.target.value.trim(); renderCatalog(); };
     $('#catalog').onclick = async (e) => {
       if (e.target.closest('[data-meta]')) return openMetaAds((s) => { meta = s; renderCatalog(); });
-      const go = e.target.closest('[data-goto]');
-      if (go) return scrollToHook(hooksFor(go.dataset.goto)[0]?.id);
-      const c = CATALOG.find((x) => x.key === e.target.closest('[data-connect]')?.dataset.connect);
+      // Cada plataforma abre a tela de Webhook já filtrada por ela (clicar no card inteiro também vale).
+      const card = e.target.closest('[data-connect]') || e.target.closest('.int-card')?.querySelector('[data-connect]');
+      const c = CATALOG.find((x) => x.key === card?.dataset.connect);
       if (!c) return;
-      try {
-        const w = await api('/webhooks', { method: 'POST', body: { name: c.generic ? 'Meu sistema' : c.name, platform: c.key } });
-        hooks.push({ ...w, orders: 0 });
-        render();
-        scrollToHook(w.id);
-        toast(`Conexão com ${c.name} criada. Copie o endereço e cole na plataforma.`);
-      } catch (err) {
-        toast(err.message, 'error');
-      }
+      ctx.navigate(c.generic ? '/app/configuracoes/webhook' : `/app/configuracoes/webhook?platform=${c.key}`);
     };
 
     const flowOptions = (sel) =>
@@ -157,6 +151,8 @@ export default {
     function render() {
       renderCatalog();
       if (!hooks.length) {
+        $('#list').innerHTML = '';
+        return;
         $('#list').innerHTML = `<div class="card"><div class="empty"><div>
           <div class="icon-wrap">${icon('link')}</div>
           <h3>Nenhuma conexão de venda ainda</h3>
@@ -169,7 +165,10 @@ export default {
     }
 
     async function load() {
-      [hooks, flows, meta] = await Promise.all([api('/webhooks'), api('/flows'), api('/meta-ads').catch(() => null)]);
+      [hooks, flows, meta, inHooks] = await Promise.all([api('/webhooks'), api('/flows'), api('/meta-ads').catch(() => null), api('/in-hooks').catch(() => [])]);
+      // Conexões antigas (feitas antes da tela de Webhook) continuam aqui embaixo.
+      $('#mineHead').hidden = !hooks.length;
+      $('#localHint')?.toggleAttribute('hidden', !hooks.length);
       flows = flows.filter((f) => !f.archived);
       render();
     }
