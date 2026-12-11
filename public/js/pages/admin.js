@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query } from '../api.js?v=202612102227';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102227';
-import { locale } from '../i18n.js?v=202612102227';
+import { api, url, query } from '../api.js?v=202612102231';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102231';
+import { locale } from '../i18n.js?v=202612102231';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -41,7 +41,7 @@ export default {
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
     const ROLE = { admin: 'Administrador da conta', agent: 'Atendente' };
     const contas = () => `${d.me_principal ? '' : `<div class="notice">${icon('shield')}<span>Você é administrador: tem acesso total. Só o administrador principal pode excluir contas, usuários e administradores.</span></div>`}
-      <div class="card"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Válido até</th><th>Tokens</th><th>Criado em</th><th></th></tr></thead><tbody>
+      <div class="card table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Válido até</th><th>Tokens</th><th>Criado em</th><th></th></tr></thead><tbody>
       ${d.accounts.map((a) => `<tr>
         <td><b>${esc(a.name)}</b> ${roleBadge(a)}<div class="muted small">${esc(a.email)}</div></td>
         <td>${a.super ? 'Acesso total' : a.unlimited ? '<span class="badge ok">Liberado</span>' : a.active ? `${esc(a.plan || '')} ${a.trial ? '<span class="badge warn">teste</span>' : '<span class="badge ok">ativo</span>'}` : `<span class="badge danger">${a.plan ? 'vencido' : 'sem plano'}</span>`}</td>
@@ -55,7 +55,7 @@ export default {
       </tbody></table></div>`;
 
     const planos = () => `<div class="row-actions"><button class="btn btn-primary" data-newplan>${icon('plus')} Novo plano</button></div>
-      <div class="card"><table class="table"><thead><tr><th>Plano</th><th>Preço</th><th>Números</th><th>Equipe</th><th>Voz</th><th>Tokens/período</th><th>Situação</th><th></th></tr></thead><tbody>
+      <div class="card table-wrap"><table class="table"><thead><tr><th>Plano</th><th>Preço</th><th>Números</th><th>Equipe</th><th>Voz</th><th>Tokens/período</th><th>Situação</th><th></th></tr></thead><tbody>
       ${d.plans.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.featured ? ' <span class="badge ok">destaque</span>' : ''}<div class="muted small">${esc(p.description)}</div></td>
         <td>${p.price} <span class="muted small">/ ${p.days} dias</span>${p.annual_price ? `<div class="muted small">${p.annual_price} / ano</div>` : ''}</td><td>${p.max_connections}</td><td>${p.max_members}</td>
         <td>${p.voice ? `sim, ${p.max_voices} ${p.max_voices === 1 ? 'voz' : 'vozes'}` : 'não'}</td><td>${num(p.monthly_tokens)}</td>
@@ -64,14 +64,14 @@ export default {
       </tbody></table></div>`;
 
     const pacotes = () => `<div class="row-actions"><button class="btn btn-primary" data-newpack>${icon('plus')} Novo pacote</button></div>
-      <div class="card"><table class="table"><thead><tr><th>Tokens</th><th>Preço</th><th>A cada mil</th><th>Situação</th><th></th></tr></thead><tbody>
+      <div class="card table-wrap"><table class="table"><thead><tr><th>Tokens</th><th>Preço</th><th>A cada mil</th><th>Situação</th><th></th></tr></thead><tbody>
       ${d.packs.map((p) => `<tr><td><b>${num(p.tokens)}</b>${p.featured ? ' <span class="badge ok">mais vendido</span>' : ''}</td><td>${p.price}</td>
         <td>${brl(p.price_cents / (p.tokens / 1000))}</td><td>${p.active ? '<span class="badge ok">à venda</span>' : '<span class="badge">escondido</span>'}</td>
         <td><button class="btn btn-sm" data-pack="${p.id}">${icon('edit')} Editar</button></td></tr>`).join('')}
       </tbody></table></div>`;
 
     const STATUS = { paid: ['ok', 'Pago'], pending: ['warn', 'Aguardando'], expired: ['', 'Expirado'], failed: ['danger', 'Falhou'] };
-    const pagamentos = () => `<div class="card">${d.payments.length ? `<table class="table"><thead><tr><th>Data</th><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
+    const pagamentos = () => `<div class="card table-wrap">${d.payments.length ? `<table class="table"><thead><tr><th>Data</th><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
       ${d.payments.map((p) => `<tr><td>${date(p.created_at)}</td><td>${esc(p.user_name)}<div class="muted small">${esc(p.user_email)}</div></td><td>${esc(p.description)}</td><td>${p.amount}</td>
         <td><span class="badge ${STATUS[p.status]?.[0] || ''}">${STATUS[p.status]?.[1] || p.status}</span></td>
         <td>${['pending', 'expired'].includes(p.status) ? `<button class="btn btn-sm" data-settle="${p.id}" title="Use quando receber o valor por fora">Confirmar recebido</button>` : ''}</td></tr>`).join('')}

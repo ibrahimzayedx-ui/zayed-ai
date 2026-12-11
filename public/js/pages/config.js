@@ -1,15 +1,15 @@
 // Configurações: submenu à esquerda (Conta, Atendimento, Avançado) e a seção escolhida à direita.
-import { auth } from '../api.js?v=202612102227';
-import { icon } from '../ui.js?v=202612102227';
-import team from './team.js?v=202612102227';
-import tags from './tags.js?v=202612102227';
-import quickReplies from './quickReplies.js?v=202612102227';
-import connection from './connection.js?v=202612102227';
-import webhooks from './webhooks.js?v=202612102227';
-import outHooks from './outHooks.js?v=202612102227';
-import voices from './voices.js?v=202612102227';
-import { profile, security, devices, service } from './settings.js?v=202612102227';
-import { myPlan, subscription, credits } from './billing.js?v=202612102227';
+import { auth } from '../api.js?v=202612102231';
+import { icon } from '../ui.js?v=202612102231';
+import team from './team.js?v=202612102231';
+import tags from './tags.js?v=202612102231';
+import quickReplies from './quickReplies.js?v=202612102231';
+import connection from './connection.js?v=202612102231';
+import webhooks from './webhooks.js?v=202612102231';
+import outHooks from './outHooks.js?v=202612102231';
+import voices from './voices.js?v=202612102231';
+import { profile, security, devices, service } from './settings.js?v=202612102231';
+import { myPlan, subscription, credits } from './billing.js?v=202612102231';
 
 const GROUPS = [
   { label: 'Conta', items: [
@@ -54,6 +54,10 @@ export default {
         </aside>
         <div class="cfg-body" id="cfgBody"></div>
       </div>`;
+    // No celular o menu vira uma faixa que rola para o lado: deixa o item aberto à vista.
+    const nav = root.querySelector('.cfg-nav');
+    const on = nav.querySelector('a.active');
+    if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
     const sub = cur.page.mount(root.querySelector('#cfgBody'), [], ctx) || {};
     return {
       destroy: () => sub.destroy?.(),
