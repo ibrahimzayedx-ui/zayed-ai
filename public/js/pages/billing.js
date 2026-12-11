@@ -1,6 +1,6 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102001';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102001';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102133';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102133';
 
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
 const short = (n) => (n >= 1000 ? `${num(Math.round(n / 100) / 10)}k`.replace(',0k', 'k') : num(n));
@@ -70,29 +70,44 @@ export const subscription = {
           <h2>${b.trial_ended ? 'Seu teste grátis acabou' : b.plan ? `Seu plano ${esc(b.plan.name)} venceu` : 'Escolha um plano para começar'}</h2>
           <p>Para continuar usando o Zayed AI (robô, chat ao vivo, contatos e automações), escolha um plano abaixo e pague por Pix.
           Suas conversas, contatos e automações estão guardados e voltam na hora em que o pagamento for confirmado.</p></div></div>` : '';
+      const hasAnnual = b.plans.some((p) => p.annual_price_cents);
+      let annual = hasAnnual && sessionStorage.getItem('zayed_periodo') === 'anual';
+      const bestSave = Math.max(0, ...b.plans.map((p) => p.annual_save || 0));
+      const draw = () => {
       root.querySelector('#body').innerHTML = `${lock || statusCard(b)}
-        <div class="plan-grid">${b.plans.map((p) => `
+        ${hasAnnual ? `<div class="period-switch">
+          <button type="button" class="${annual ? '' : 'on'}" data-period="mensal">Mensal</button>
+          <button type="button" class="${annual ? 'on' : ''}" data-period="anual">Anual${bestSave ? ` <span class="period-save">até -${bestSave}%</span>` : ''}</button></div>` : ''}
+        <div class="plan-grid">${b.plans.map((p) => { const yr = annual && p.annual_price_cents; return `
           <div class="card plan-card ${p.featured ? 'featured' : ''} ${p.id === cur ? 'current' : ''}">
             ${p.featured ? '<span class="plan-flag">mais escolhido</span>' : ''}
             <h3>${esc(p.name)}</h3>
             <p class="muted small">${esc(p.description)}</p>
-            <div class="plan-price"><b>${p.price}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
+            ${yr ? `<div class="plan-price"><b>${p.annual_price}</b><span class="muted">/ano</span></div>
+              <div class="plan-annual-note">equivale a ${p.annual_monthly}/mês${p.annual_save ? ` · <b>economize ${p.annual_save}%</b>` : ''}</div>`
+              : `<div class="plan-price"><b>${p.price}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
+              ${annual ? '<div class="plan-annual-note muted">Este plano é só mensal</div>' : ''}`}
             <ul class="plan-feats">
               ${feat(true, `${p.max_connections} ${p.max_connections === 1 ? 'número' : 'números'} de WhatsApp`)}
               ${feat(true, `${p.max_members} ${p.max_members === 1 ? 'pessoa' : 'pessoas'} na equipe`)}
-              ${feat(true, 'Automações, chat ao vivo e métricas')}
               ${feat(p.voice, p.voice ? `Voz com IA: até ${p.max_voices} ${p.max_voices === 1 ? 'voz clonada' : 'vozes clonadas'}` : 'Sem voz com IA')}
-              ${feat(p.monthly_tokens > 0, p.monthly_tokens ? `${num(p.monthly_tokens)} tokens de voz por período` : 'Sem tokens de voz incluídos')}
+              ${feat(p.monthly_tokens > 0, p.monthly_tokens ? (yr ? `${num(p.monthly_tokens * 12)} tokens de voz no ano` : `${num(p.monthly_tokens)} tokens de voz por período`) : 'Sem tokens de voz incluídos')}
             </ul>
             ${b.unlimited ? '<button class="btn" disabled>Conta liberada</button>'
-              : `<button class="btn ${p.featured ? 'btn-primary' : ''}" data-plan="${p.id}">${p.id === cur ? 'Renovar' : b.active && !b.trial ? 'Mudar para este' : 'Assinar'}</button>`}
-          </div>`).join('')}</div>
+              : `<button class="btn ${p.featured ? 'btn-primary' : ''}" data-plan="${p.id}" data-yr="${yr ? 1 : ''}">${p.id === cur ? 'Renovar' : b.active && !b.trial ? 'Mudar para este' : 'Assinar'}${yr ? ' por 1 ano' : ''}</button>`}
+            ${(p.features || []).length ? `<div class="plan-funcs"><div class="plan-funcs-title">Funções:</div>
+              <ul class="plan-feats">${p.features.map((t) => feat(true, esc(t))).join('')}</ul></div>` : ''}
+          </div>`; }).join('')}</div>
         <p class="muted small">Renovar o mesmo plano soma os dias à validade atual. Ao mudar de plano, ele começa no dia do pagamento. Os tokens do plano são renovados a cada pagamento; os tokens comprados à parte nunca expiram.</p>
         ${pays.length ? `<div class="card card-pad"><h2>Pagamentos</h2><table class="table"><thead><tr><th>Data</th><th>Descrição</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
           ${pays.map((p) => `<tr><td>${date(p.created_at)}</td><td>${esc(p.description)}</td><td>${p.amount}</td><td>${payBadge(p)}</td></tr>`).join('')}</tbody></table></div>` : ''}`;
+      };
+      draw();
       root.querySelector('#body').onclick = (e) => {
         const btn = e.target.closest('[data-plan]');
-        if (btn) ctx.navigate(`/app/checkout?tipo=plano&id=${btn.dataset.plan}`);
+        if (btn) return ctx.navigate(`/app/checkout?tipo=plano&id=${btn.dataset.plan}${btn.dataset.yr ? '&periodo=anual' : ''}`);
+        const sw = e.target.closest('[data-period]');
+        if (sw) { annual = sw.dataset.period === 'anual'; sessionStorage.setItem('zayed_periodo', annual ? 'anual' : 'mensal'); draw(); }
       };
     }).catch((e) => (root.querySelector('#body').textContent = e.message));
   },
@@ -158,6 +173,7 @@ export const checkout = {
     const q = query();
     const kind = q.get('tipo') === 'creditos' ? 'pack' : 'plan';
     const id = Number(q.get('id'));
+    const wantYear = kind === 'plan' && q.get('periodo') === 'anual';
     let timer = null;
     let tick = null;
     root.innerHTML = `<div class="page checkout"><div class="loading">Carregando…</div></div>`;
@@ -170,7 +186,11 @@ export const checkout = {
         page.innerHTML = `<div class="empty"><div><h3>Não encontrei esse ${kind === 'plan' ? 'plano' : 'pacote'}.</h3><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
         return;
       }
-      const title = kind === 'plan' ? `Plano ${esc(item.name)}` : `${num(item.tokens)} tokens`;
+      const yr = wantYear && !!item.annual_price_cents;
+      const price = yr ? item.annual_price : item.price;
+      const days = yr ? 365 : item.days;
+      const tokens = yr ? item.monthly_tokens * 12 : item.monthly_tokens;
+      const title = kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : `${num(item.tokens)} tokens`;
       const u = auth.user || {};
       page.innerHTML = `
         <div class="co-top"><a href="${back}" data-link class="btn btn-ghost btn-sm">${icon('arrowLeft')} Voltar</a><span class="muted small">${icon('shield', 'mini')} Pagamento protegido</span></div>
@@ -192,17 +212,18 @@ export const checkout = {
             <div class="notice">${icon('clock')}<span>Ao confirmar, geramos um código Pix válido por 30 minutos. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o banco confirmar o pagamento, normalmente em segundos.</span></div>
             ${b.pay_ready ? '' : `<div class="alert">O pagamento online ainda não foi ativado nesta plataforma. Fale com o suporte.</div>`}
             <div class="alert" id="coErr" hidden></div>
-            <button class="btn btn-primary btn-lg" type="submit" id="coGo" ${b.pay_ready ? '' : 'disabled'}>${icon('qr')} Gerar Pix de ${item.price}</button>
+            <button class="btn btn-primary btn-lg" type="submit" id="coGo" ${b.pay_ready ? '' : 'disabled'}>${icon('qr')} Gerar Pix de ${price}</button>
           </form>
           <aside class="card card-pad co-sum">
             <h2>Resumo</h2>
-            <div class="co-item"><b>${title}</b><span class="badge">${kind === 'plan' ? `${item.days} dias` : 'Pagamento único'}</span></div>
+            <div class="co-item"><b>${title}</b><span class="badge">${kind === 'plan' ? (yr ? '1 ano' : `${days} dias`) : 'Pagamento único'}</span></div>
             <div class="muted small">${kind === 'plan' ? esc(item.description) : 'Tokens para gerar áudio com voz clonada'}</div>
-            <div class="co-line"><span>${kind === 'plan' ? 'Assinatura' : 'Pacote de tokens'}</span><b>${item.price}</b></div>
-            <div class="co-total"><span>Total</span><b>${item.price}</b></div>
+            <div class="co-line"><span>${kind === 'plan' ? (yr ? 'Assinatura anual' : 'Assinatura') : 'Pacote de tokens'}</span><b>${price}</b></div>
+            ${yr && item.annual_save ? `<div class="co-line"><span>Economia no anual</span><b class="ok-text">${item.annual_save}%</b></div>` : ''}
+            <div class="co-total"><span>Total</span><b>${price}</b></div>
             <ul class="plan-feats">
               ${kind === 'plan'
-                ? `<li>${icon('check', 'mini')} Vale por ${item.days} dias a partir do pagamento</li><li>${icon('check', 'mini')} Sem renovação automática</li>${item.monthly_tokens ? `<li>${icon('check', 'mini')} ${num(item.monthly_tokens)} tokens de voz inclusos</li>` : ''}`
+                ? `<li>${icon('check', 'mini')} Vale por ${days} dias a partir do pagamento</li><li>${icon('check', 'mini')} Sem renovação automática</li>${tokens ? `<li>${icon('check', 'mini')} ${num(tokens)} tokens de voz inclusos</li>` : ''}`
                 : `<li>${icon('check', 'mini')} Pagamento único</li><li>${icon('check', 'mini')} Tokens que não vencem</li><li>${icon('check', 'mini')} Saldo liberado após a confirmação</li>`}
             </ul>
             <a href="${back}" data-link class="small">Escolher outro ${kind === 'plan' ? 'plano' : 'pacote'}</a>
@@ -219,13 +240,13 @@ export const checkout = {
         go.disabled = true;
         go.innerHTML = '<span class="spinner sm"></span> Gerando Pix…';
         try {
-          const pay = await api('/billing/checkout', { method: 'POST', body: { kind, item_id: id, name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value } });
+          const pay = await api('/billing/checkout', { method: 'POST', body: { kind, item_id: id, period: yr ? 'anual' : 'mensal', name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value } });
           showPix(pay, b.pay_fake);
         } catch (er) {
           err.textContent = er.message;
           err.hidden = false;
           go.disabled = false;
-          go.innerHTML = `${icon('qr')} Gerar Pix de ${item.price}`;
+          go.innerHTML = `${icon('qr')} Gerar Pix de ${price}`;
         }
       };
 

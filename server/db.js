@@ -190,6 +190,7 @@ function addColumn(table, def) {
 addColumn('contacts', "fields TEXT NOT NULL DEFAULT '{}'"); // variáveis guardadas pelos fluxos
 addColumn('contacts', 'in_service INTEGER NOT NULL DEFAULT 0'); // em atendimento por um humano
 addColumn('contacts', 'is_lead INTEGER NOT NULL DEFAULT 0');
+addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
 addColumn('messages', 'media_id INTEGER');
 addColumn('flows', "folder TEXT NOT NULL DEFAULT ''");
 addColumn('flows', 'archived INTEGER NOT NULL DEFAULT 0');

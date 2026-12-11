@@ -88,6 +88,8 @@ addColumn('users', 'extra_tokens INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'unlimited INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'on_trial INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'platform_admin INTEGER NOT NULL DEFAULT 0'); // administrador da plataforma (acesso total)
+addColumn('plans', "features TEXT NOT NULL DEFAULT ''"); // funções mostradas no card, uma por linha
+const annualNew = addColumn('plans', 'annual_price_cents INTEGER NOT NULL DEFAULT 0'); // preço do plano anual (0 = sem opção anual)
 
 // Planos e pacotes de exemplo (o administrador muda tudo pelo painel).
 if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
@@ -97,6 +99,8 @@ if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
   ins.run('Profissional', 'Mais números, equipe maior e áudios com voz clonada.', 19700, 3, 5, 1, 2, 10000, 1, 2);
   ins.run('Escala', 'Para operações com vários números e muitos atendentes.', 39700, 10, 15, 1, 5, 30000, 0, 3);
 }
+// Plano anual começa com 2 meses grátis (10x o mensal); o administrador muda pelo painel.
+if (annualNew) db.exec('UPDATE plans SET annual_price_cents = price_cents * 10 WHERE days = 30');
 if (!db.prepare('SELECT 1 FROM token_packs LIMIT 1').get()) {
   const ins = db.prepare('INSERT INTO token_packs (tokens, price_cents, featured) VALUES (?, ?, ?)');
   [[10000, 1990, 0], [25000, 4490, 0], [50000, 8490, 0], [100000, 15990, 1], [150000, 22990, 0], [200000, 28990, 0]].forEach((p) => ins.run(...p));
@@ -246,14 +250,15 @@ export function planGate(req, res, next) {
 }
 
 /** Plano pago (ou dado pelo administrador): soma os dias à validade atual e renova os tokens do plano. */
-function grantPlan(accountId, plan, days, note) {
+function grantPlan(accountId, plan, days, note, tokensMult = 1) {
+  const tokens = plan.monthly_tokens * tokensMult;
   const a = accountRow(accountId);
   const until = parseUtc(a.plan_until);
   const keep = a.plan_id === plan.id && !a.on_trial && until && until > new Date(); // renovação do mesmo plano: soma
   const base = keep ? a.plan_until : null;
   db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(COALESCE(?, 'now'), ?), plan_tokens = ?, on_trial = 0 WHERE id = ?`)
-    .run(plan.id, base, `+${days} days`, plan.monthly_tokens, accountId);
-  if (plan.monthly_tokens) ledger(accountId, plan.monthly_tokens, 'plan', `${note} (tokens do plano renovados)`);
+    .run(plan.id, base, `+${days} days`, tokens, accountId);
+  if (tokens) ledger(accountId, tokens, 'plan', `${note} (tokens do plano renovados)`);
 }
 
 function grantTokens(accountId, tokens, kind, note) {
@@ -263,11 +268,33 @@ function grantTokens(accountId, tokens, kind, note) {
 
 // ---------- saída ----------
 const reais = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+// Funções padrão do card, quando o administrador ainda não escreveu as do plano.
+function defaultFeatures(p) {
+  return [
+    'Automações montadas com blocos, sem escrever código',
+    'Robô atendendo 24h no servidor, mesmo com seu computador desligado',
+    'Chat ao vivo para assumir qualquer conversa na hora',
+    'Etiquetas e filtros para organizar seus contatos',
+    'Respostas rápidas para você e sua equipe',
+    'Envio de fotos, vídeos, áudios e arquivos',
+    'Disparo de mensagens para listas de contatos',
+    ...(p.voice ? ['Áudios com a sua voz clonada, como se fossem gravados na hora'] : []),
+    'Métricas e pedidos num só painel',
+  ];
+}
+function planFeatures(p) {
+  const own = String(p.features || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  return own.length ? own : defaultFeatures(p);
+}
 function planOut(p) {
   return {
     id: p.id, name: p.name, description: p.description, price_cents: p.price_cents, price: reais(p.price_cents), days: p.days,
     max_connections: p.max_connections, max_members: p.max_members, voice: !!p.voice, max_voices: p.max_voices,
     monthly_tokens: p.monthly_tokens, featured: !!p.featured, active: !!p.active, position: p.position,
+    features: planFeatures(p), custom_features: !!String(p.features || '').trim(),
+    annual_price_cents: p.annual_price_cents || 0, annual_price: p.annual_price_cents ? reais(p.annual_price_cents) : null,
+    annual_monthly: p.annual_price_cents ? reais(Math.round(p.annual_price_cents / 12)) : null,
+    annual_save: p.annual_price_cents && p.days === 30 ? Math.max(0, Math.round(100 - (p.annual_price_cents * 100) / (p.price_cents * 12))) : 0,
   };
 }
 const packOut = (p) => ({ id: p.id, tokens: p.tokens, price_cents: p.price_cents, price: reais(p.price_cents), featured: !!p.featured, active: !!p.active });
@@ -360,7 +387,8 @@ export function settlePayment(paymentId, how = 'pix') {
   const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   if (p.kind === 'plan') {
     const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(p.item_id);
-    if (plan) grantPlan(p.user_id, plan, plan.days, `Plano ${plan.name} pago (${how})`);
+    const annual = !!JSON.parse(p.payer || '{}').annual;
+    if (plan) grantPlan(p.user_id, plan, annual ? 365 : plan.days, `Plano ${plan.name}${annual ? ' anual' : ''} pago (${how})`, annual ? 12 : 1);
   } else {
     const pack = db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
     const tokens = pack?.tokens || Number(JSON.parse(p.payer || '{}').tokens) || 0;
@@ -443,11 +471,14 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
   const recent = db.prepare("SELECT COUNT(*) AS n FROM payments WHERE user_id = ? AND created_at > datetime('now', '-1 hour')").get(req.user.id).n;
   if (recent >= 10) throw fail(429, 'Muitas tentativas de pagamento. Espere um pouco e tente de novo.');
 
-  const description = kind === 'plan' ? `Zayed AI · Plano ${item.name} (${item.days} dias)` : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
-  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}) };
+  const annual = kind === 'plan' && b.period === 'anual';
+  if (annual && !item.annual_price_cents) throw fail(400, 'Este plano não tem opção anual.');
+  const amount = annual ? item.annual_price_cents : item.price_cents;
+  const description = kind === 'plan' ? `Zayed AI · Plano ${item.name} (${annual ? 'anual, 365 dias' : `${item.days} dias`})` : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
+  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(annual ? { annual: true } : {}) };
   const { lastInsertRowid } = db
     .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(req.user.id, kind, item.id, description, item.price_cents, 'pending', JSON.stringify(payer));
+    .run(req.user.id, kind, item.id, description, amount, 'pending', JSON.stringify(payer));
   const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(lastInsertRowid);
   try {
     const pix = await createPix(pay, payer);
@@ -525,16 +556,18 @@ function planFields(b) {
   if (!name) throw fail(400, 'Dê um nome ao plano.');
   const price = int(b.price_cents, 100, 1e8);
   return [name, String(b.description || '').trim().slice(0, 200), price, int(b.days || 30, 1, 366), int(b.max_connections, 1, 50), int(b.max_members, 1, 500),
-    b.voice ? 1 : 0, int(b.max_voices, 0, 100), int(b.monthly_tokens, 0, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1, int(b.position, 0, 999)];
+    b.voice ? 1 : 0, int(b.max_voices, 0, 100), int(b.monthly_tokens, 0, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1, int(b.position, 0, 999),
+    String(b.features || '').split('\n').map((x) => x.trim().slice(0, 140)).filter(Boolean).slice(0, 20).join('\n'),
+    b.annual_price_cents ? int(b.annual_price_cents, 100, 1e9) : 0];
 }
 billingRouter.post('/admin/plans', superOnly, wrap(async (req, res) => {
-  const { lastInsertRowid } = db.prepare(`INSERT INTO plans (name, description, price_cents, days, max_connections, max_members, voice, max_voices, monthly_tokens, featured, active, position)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...planFields(req.body || {}));
+  const { lastInsertRowid } = db.prepare(`INSERT INTO plans (name, description, price_cents, days, max_connections, max_members, voice, max_voices, monthly_tokens, featured, active, position, features, annual_price_cents)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...planFields(req.body || {}));
   res.status(201).json(planOut(db.prepare('SELECT * FROM plans WHERE id = ?').get(lastInsertRowid)));
 }));
 billingRouter.put('/admin/plans/:id', superOnly, wrap(async (req, res) => {
   const r = db.prepare(`UPDATE plans SET name = ?, description = ?, price_cents = ?, days = ?, max_connections = ?, max_members = ?, voice = ?, max_voices = ?,
-    monthly_tokens = ?, featured = ?, active = ?, position = ? WHERE id = ?`).run(...planFields(req.body || {}), req.params.id);
+    monthly_tokens = ?, featured = ?, active = ?, position = ?, features = ?, annual_price_cents = ? WHERE id = ?`).run(...planFields(req.body || {}), req.params.id);
   if (!r.changes) throw fail(404, 'Plano não encontrado.');
   res.json(planOut(db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id)));
 }));

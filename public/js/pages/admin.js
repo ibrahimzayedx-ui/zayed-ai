@@ -1,6 +1,6 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query } from '../api.js?v=202612102001';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102001';
+import { api, url, query } from '../api.js?v=202612102133';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102133';
 
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
 const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -56,7 +56,7 @@ export default {
     const planos = () => `<div class="row-actions"><button class="btn btn-primary" data-newplan>${icon('plus')} Novo plano</button></div>
       <div class="card"><table class="table"><thead><tr><th>Plano</th><th>Preço</th><th>Números</th><th>Equipe</th><th>Voz</th><th>Tokens/período</th><th>Situação</th><th></th></tr></thead><tbody>
       ${d.plans.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.featured ? ' <span class="badge ok">destaque</span>' : ''}<div class="muted small">${esc(p.description)}</div></td>
-        <td>${p.price} <span class="muted small">/ ${p.days} dias</span></td><td>${p.max_connections}</td><td>${p.max_members}</td>
+        <td>${p.price} <span class="muted small">/ ${p.days} dias</span>${p.annual_price ? `<div class="muted small">${p.annual_price} / ano</div>` : ''}</td><td>${p.max_connections}</td><td>${p.max_members}</td>
         <td>${p.voice ? `sim, ${p.max_voices} ${p.max_voices === 1 ? 'voz' : 'vozes'}` : 'não'}</td><td>${num(p.monthly_tokens)}</td>
         <td>${p.active ? '<span class="badge ok">à venda</span>' : '<span class="badge">escondido</span>'}</td>
         <td><button class="btn btn-sm" data-plan="${p.id}">${icon('edit')} Editar</button></td></tr>`).join('')}
@@ -102,6 +102,8 @@ export default {
       return `<div class="grid-2">
         <div class="field"><label>Nome</label><input class="input" name="name" value="${esc(p.name || '')}" /></div>
         <div class="field"><label>Preço (R$)</label><input class="input" name="price" inputmode="decimal" value="${p.price_cents ? money(p.price_cents) : ''}" placeholder="97,00" /></div>
+        <div class="field"><label>Preço anual (R$)</label><input class="input" name="annual_price" inputmode="decimal" value="${p.annual_price_cents ? money(p.annual_price_cents) : ''}" placeholder="970,00" /><span class="hint">Vale 365 dias. Vazio = sem opção anual.</span></div>
+        <div class="field"></div>
         <div class="field" style="grid-column:1/-1"><label>Descrição curta</label><input class="input" name="description" value="${esc(p.description || '')}" /></div>
         <div class="field"><label>Dias de validade</label><input class="input" type="number" name="days" value="${p.days || 30}" /></div>
         <div class="field"><label>Ordem na tela</label><input class="input" type="number" name="position" value="${p.position || 0}" /></div>
@@ -110,6 +112,8 @@ export default {
         <div class="field"><label>Vozes clonadas</label><input class="input" type="number" name="max_voices" value="${p.max_voices || 0}" /></div>
         <div class="field"><label>Tokens de voz por período</label><input class="input" type="number" name="monthly_tokens" value="${p.monthly_tokens || 0}" /></div>
       </div>
+      <div class="field"><label>Funções (uma por linha)</label><textarea class="input" name="features" rows="7" placeholder="Uma função por linha">${esc(p.custom_features ? (p.features || []).join('\n') : '')}</textarea>
+        <span class="hint">Aparecem no card do plano com um ✓. Deixe vazio para usar a lista padrão${p.features?.length && !p.custom_features ? ': ' + esc(p.features.join(' · ')) : ''}.</span></div>
       <label class="check-row"><input type="checkbox" name="voice" ${p.voice ? 'checked' : ''} /> <span>Inclui voz com IA</span></label>
       <label class="check-row"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''} /> <span>Destacar como "mais escolhido"</span></label>
       <label class="check-row"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''} /> <span>À venda (desmarque para esconder; quem já tem continua com ele)</span></label>`;
@@ -117,7 +121,7 @@ export default {
     const planBody = (f) => ({
       name: f.name.value, description: f.description.value, price_cents: cents(f.price.value), days: f.days.value, position: f.position.value,
       max_connections: f.max_connections.value, max_members: f.max_members.value, max_voices: f.max_voices.value, monthly_tokens: f.monthly_tokens.value,
-      voice: f.voice.checked, featured: f.featured.checked, active: f.active.checked,
+      voice: f.voice.checked, featured: f.featured.checked, active: f.active.checked, features: f.features.value, annual_price_cents: cents(f.annual_price.value),
     });
     const packForm = (p = {}) => `<div class="grid-2">
         <div class="field"><label>Tokens</label><input class="input" type="number" name="tokens" value="${p.tokens || ''}" placeholder="10000" /></div>

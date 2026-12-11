@@ -1,7 +1,7 @@
 // Webhooks de venda: o endereço que o checkout chama, regras por situação, histórico e teste.
-import { api, apiUrl } from '../api.js?v=202612102001';
-import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612102001';
-import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612102001';
+import { api, apiUrl } from '../api.js?v=202612102133';
+import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612102133';
+import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612102133';
 
 const SAMPLE = {
   order_id: 'TESTE-001',
@@ -14,16 +14,38 @@ const SAMPLE = {
 };
 const local = /^(localhost|127\.|\[::1\])/.test(location.host);
 
+// Catálogo de integrações. "soon" = ainda não disponível.
+const GROUPS = [
+  { key: 'anuncios', label: 'Anúncios', text: 'Junte o gasto com anúncios às vendas, para ver quanto cada campanha trouxe de volta.' },
+  { key: 'pedidos', label: 'Pedidos', text: 'Checkouts e plataformas que avisam cada venda por webhook. O pedido cai no quadro e pode disparar etiquetas e automações.' },
+];
+const CATALOG = [
+  { key: 'meta', group: 'anuncios', name: 'Meta Ads', text: 'Campanhas do Facebook e do Instagram.', mark: 'M', color: '#1877f2', soon: true },
+  { key: 'kiwify', group: 'pedidos', name: 'Kiwify', text: 'Vendas, Pix gerado, carrinho abandonado e reembolso.', mark: 'K', color: '#16a34a' },
+  { key: 'hotmart', group: 'pedidos', name: 'Hotmart', text: 'Compras aprovadas, boletos e cancelamentos.', mark: 'H', color: '#f04e23' },
+  { key: 'eduzz', group: 'pedidos', name: 'Eduzz', text: 'Faturas pagas, abertas e reembolsadas.', mark: 'E', color: '#0d47a1' },
+  { key: 'perfectpay', group: 'pedidos', name: 'Perfect Pay', text: 'Status de cada venda lido automaticamente.', mark: 'P', color: '#7c3aed' },
+  { key: 'ticto', group: 'pedidos', name: 'Ticto', text: 'Pedidos com oferta, valor e comprador.', mark: 'T', color: '#0ea5e9' },
+  { key: 'webhook', group: 'pedidos', name: 'Outro sistema', text: 'Qualquer plataforma que envie um POST com os dados da venda.', mark: '', color: '#334155', generic: true },
+];
+
 export default {
   mount(root) {
     root.innerHTML = `
       <div class="page">
         <div class="page-head">
           <div>
-            <h1>Webhooks de venda</h1>
-            <p>Cole o endereço no seu checkout (Kiwify, Hotmart, Eduzz, Perfect Pay, Ticto…). Cada venda vira um pedido e pode disparar etiquetas e automações.</p>
+            <h1>Integrações</h1>
+            <p>Ligue o Zayed AI às plataformas que você já usa.</p>
           </div>
-          <button class="btn btn-primary" id="add">${icon('plus')} Novo webhook</button>
+        </div>
+        <div class="int-tabs" id="intTabs"></div>
+        <div class="int-search">${icon('search')}<input class="input" id="intQ" placeholder="Procurar integração" autocomplete="off" /></div>
+        <div id="catalog"></div>
+        <div class="page-head" style="margin-top:28px" id="mineHead">
+          <div><h2 style="margin:0">Suas conexões de venda</h2>
+            <p>O endereço de cada uma vai no seu checkout. Defina o que acontece em cada situação do pedido.</p></div>
+          <button class="btn" id="add">${icon('plus')} Nova conexão</button>
         </div>
         ${local ? `<div class="hint-bar">${icon('alert')} <span>O painel está rodando só neste computador (<b>${esc(location.host)}</b>). Para o checkout conseguir avisar, o Zayed AI precisa estar publicado na internet. Até lá, use <b>Testar</b> para conferir.</span></div>` : ''}
         <div id="list"><div class="loading">Carregando…</div></div>
@@ -32,6 +54,58 @@ export default {
     let hooks = [];
     let flows = [];
     const open = new Set();
+    let tab = 'todas';
+    let q = '';
+    const platformOf = (w) => w.platform || (w.last_source && w.last_source !== 'webhook' ? w.last_source : '') || '';
+    const hooksFor = (key) => hooks.filter((w) => platformOf(w) === key);
+
+    function renderCatalog() {
+      const norm = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const items = CATALOG.filter((c) => (tab === 'todas' || c.group === tab) && (!q || norm(`${c.name} ${c.text}`).includes(norm(q))));
+      const count = (g) => CATALOG.filter((c) => c.group === g).length;
+      $('#intTabs').innerHTML = [['todas', 'Todas', CATALOG.length], ...GROUPS.map((g) => [g.key, g.label, count(g.key)])]
+        .map(([k, l, n]) => `<button type="button" class="${tab === k ? 'on' : ''}" data-tab="${k}">${l} <span>${n}</span></button>`).join('');
+      const sections = GROUPS.map((g) => {
+        const list = items.filter((c) => c.group === g.key);
+        if (!list.length) return '';
+        return `<section class="int-group"><h2>${g.label} <span class="int-count">${list.length}</span></h2><p class="muted">${g.text}</p>
+          <div class="int-grid">${list.map((c) => {
+            const mine = hooksFor(c.key);
+            return `<div class="card int-card ${c.soon ? 'soon' : ''}">
+              <div class="int-logo" style="background:${c.color}">${c.generic ? icon('link') : c.mark}</div>
+              <div class="int-info"><b>${esc(c.name)}</b><span>${esc(c.text)}</span></div>
+              ${c.soon ? '<span class="badge">Em breve</span>'
+                : mine.length ? `<button class="btn btn-sm int-on" data-goto="${c.key}">${icon('check', 'mini')} Conectado${mine.length > 1 ? ` (${mine.length})` : ''}</button>`
+                : `<button class="btn btn-sm" data-connect="${c.key}">Conectar</button>`}
+            </div>`;
+          }).join('')}</div></section>`;
+      }).join('');
+      $('#catalog').innerHTML = sections || '<p class="muted">Nenhuma integração com esse nome.</p>';
+    }
+    const scrollToHook = (id) => {
+      const el = root.querySelector(`.hook[data-id="${id}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.classList.add('flash');
+      setTimeout(() => el.classList.remove('flash'), 1600);
+    };
+    $('#intTabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; renderCatalog(); } };
+    $('#intQ').oninput = (e) => { q = e.target.value.trim(); renderCatalog(); };
+    $('#catalog').onclick = async (e) => {
+      const go = e.target.closest('[data-goto]');
+      if (go) return scrollToHook(hooksFor(go.dataset.goto)[0]?.id);
+      const c = CATALOG.find((x) => x.key === e.target.closest('[data-connect]')?.dataset.connect);
+      if (!c) return;
+      try {
+        const w = await api('/webhooks', { method: 'POST', body: { name: c.generic ? 'Meu sistema' : c.name, platform: c.key } });
+        hooks.push({ ...w, orders: 0 });
+        render();
+        scrollToHook(w.id);
+        toast(`Conexão com ${c.name} criada. Copie o endereço e cole na plataforma.`);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
 
     const flowOptions = (sel) =>
       `<option value="">— nenhuma —</option>${flows.map((f) => `<option value="${f.id}" ${Number(sel) === f.id ? 'selected' : ''}>${esc(f.name)}</option>`).join('')}`;
@@ -42,7 +116,7 @@ export default {
       return `<div class="card hook" data-id="${w.id}">
         <div class="hook-head">
           <div class="hook-title">
-            <div class="icon-wrap-sm">${icon('link')}</div>
+            ${(() => { const c = CATALOG.find((x) => x.key === platformOf(w)); return c ? `<div class="int-logo sm" style="background:${c.color}">${c.generic ? icon('link') : c.mark}</div>` : `<div class="icon-wrap-sm">${icon('link')}</div>`; })()}
             <div><b>${esc(w.name)}</b>
               <div class="small muted">${w.received ? `${w.received} aviso(s) recebidos · último ${timeLabel(w.last_at)} · ${w.orders} pedido(s)` : 'Nenhum aviso recebido ainda'}</div></div>
           </div>
@@ -75,12 +149,12 @@ export default {
     }
 
     function render() {
+      renderCatalog();
       if (!hooks.length) {
         $('#list').innerHTML = `<div class="card"><div class="empty"><div>
           <div class="icon-wrap">${icon('link')}</div>
-          <h3>Nenhum webhook ainda</h3>
-          <div class="small">Crie um para receber as vendas do seu checkout no painel.</div>
-          <button class="btn btn-primary" style="margin-top:14px" data-first>${icon('plus')} Criar webhook</button>
+          <h3>Nenhuma conexão de venda ainda</h3>
+          <div class="small">Escolha uma plataforma acima e clique em <b>Conectar</b>.</div>
         </div></div></div>`;
         return;
       }

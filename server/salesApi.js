@@ -302,7 +302,8 @@ const webhookOut = (w) => ({ ...w, rules: JSON.parse(w.rules || '{}'), path: `/a
 salesRouter.get('/webhooks', (req, res) => {
   const rows = db
     .prepare(
-      `SELECT w.*, (SELECT COUNT(*) FROM orders o WHERE o.webhook_id = w.id) AS orders
+      `SELECT w.*, (SELECT COUNT(*) FROM orders o WHERE o.webhook_id = w.id) AS orders,
+              (SELECT o.source FROM orders o WHERE o.webhook_id = w.id ORDER BY o.id DESC LIMIT 1) AS last_source
          FROM webhooks w WHERE w.user_id = ? ORDER BY w.id`
     )
     .all(req.user.id);
@@ -312,9 +313,10 @@ salesRouter.get('/webhooks', (req, res) => {
 salesRouter.post('/webhooks', wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 60) || 'Meu checkout';
   const token = crypto.randomBytes(18).toString('hex');
+  const platform = ['kiwify', 'hotmart', 'eduzz', 'perfectpay', 'ticto', 'webhook'].includes(req.body?.platform) ? req.body.platform : '';
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO webhooks (user_id, name, token, rules) VALUES (?, ?, ?, ?)')
-    .run(req.user.id, name, token, JSON.stringify(cleanRules(req.user.id, req.body?.rules)));
+    .prepare('INSERT INTO webhooks (user_id, name, token, rules, platform) VALUES (?, ?, ?, ?, ?)')
+    .run(req.user.id, name, token, JSON.stringify(cleanRules(req.user.id, req.body?.rules)), platform);
   res.status(201).json(webhookOut(db.prepare('SELECT * FROM webhooks WHERE id = ?').get(lastInsertRowid)));
 }));
 
