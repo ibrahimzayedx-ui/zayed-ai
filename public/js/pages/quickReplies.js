@@ -1,7 +1,7 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612102237';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102237';
+import { api, auth, apiUrl } from '../api.js?v=202612102243';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102243';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
@@ -45,7 +45,7 @@ export default {
           <div class="int-tabs" id="types"></div>
           <div class="search" style="width:260px">${icon('search')}<input class="input" id="q" placeholder="Buscar atalhos" /></div>
         </div>
-        <div class="card" id="list"><div class="loading">Carregando…</div></div>
+        <div class="qr-list" id="list"><div class="loading">Carregando…</div></div>
       </div>`;
 
     const $ = (s) => root.querySelector(s);
@@ -78,29 +78,103 @@ export default {
     }
 
     function renderList() {
+      stopAudio();
       const q = $('#q').value.trim().toLowerCase();
       const list = rows.filter((r) => r.profile_id === current()?.id && typeOf(r) === type
         && (!q || r.shortcut.toLowerCase().includes(q) || r.body.toLowerCase().includes(q) || (r.media_name || '').toLowerCase().includes(q)));
       if (!list.length) {
-        $('#list').innerHTML = `<div class="empty"><div>
+        $('#list').innerHTML = `<div class="card"><div class="empty"><div>
           <div class="icon-wrap">${icon('folder')}</div>
           <h3>${q ? 'Nada encontrado' : 'Nenhum atalho aqui'}</h3>
           <div class="small">${q ? 'Tente outra busca.' : 'Crie o primeiro atalho deste perfil.'}</div>
-        </div></div>`;
+        </div></div></div>`;
         return;
       }
-      $('#list').innerHTML = `<div class="table-wrap"><table class="table">
-        <thead><tr><th>Atalho</th><th>${type === 'text' ? 'Mensagem' : 'Arquivo e legenda'}</th><th></th></tr></thead>
-        <tbody>${list.map((r) => `
-          <tr data-id="${r.id}">
-            <td><code class="shortcut">/${esc(r.shortcut)}</code></td>
-            <td class="muted qr-body">${r.media_name ? `<div>${icon('paperclip', 'mini')} ${esc(r.media_name)}</div>` : ''}${esc(r.body.slice(0, 140))}${r.body.length > 140 ? '…' : ''}</td>
-            <td style="text-align:right;white-space:nowrap">
-              <button class="btn btn-sm btn-ghost" data-edit title="Editar">${icon('edit')}</button>
-              <button class="btn btn-sm btn-ghost btn-danger" data-del title="Excluir">${icon('trash')}</button>
-            </td>
-          </tr>`).join('')}</tbody></table></div>`;
+      const sub = (r) => {
+        const m = r.media_mime || '';
+        if (!r.media_id) return esc(r.body.replace(/\s+/g, ' ').slice(0, 110)) + (r.body.length > 110 ? '…' : '');
+        const kind = m.startsWith('audio/') ? 'Áudio' : m.startsWith('image/') ? 'Foto' : m.startsWith('video/') ? 'Vídeo' : 'Documento';
+        return `${kind} · <span class="qr-file">${esc(r.media_name || '')}</span>`;
+      };
+      const ico = (r) => (typeOf(r) === 'audio' ? 'mic' : typeOf(r) === 'text' ? 'message' : 'file');
+      $('#list').innerHTML = list.map((r) => `
+        <div class="qr-item" data-id="${r.id}" ${q ? '' : 'draggable="true"'}>
+          ${q ? '' : `<span class="qr-grip" title="Arraste para mudar a ordem">${icon('grip')}</span>`}
+          <span class="qr-ico">${icon(ico(r))}</span>
+          <div class="qr-info"><b>/${esc(r.shortcut)}</b><span>${sub(r)}</span></div>
+          <div class="qr-acts">
+            ${typeOf(r) === 'audio' ? `<button class="btn btn-sm btn-ghost qr-play" data-play title="Ouvir o áudio">${icon('play')}</button>`
+              : r.media_id ? `<button class="btn btn-sm btn-ghost" data-open title="Abrir o arquivo">${icon('external')}</button>` : ''}
+            <button class="btn btn-sm btn-ghost" data-edit title="Editar">${icon('edit')}</button>
+            <button class="btn btn-sm btn-ghost btn-danger" data-del title="Excluir">${icon('trash')}</button>
+          </div>
+        </div>`).join('');
     }
+
+    // Ouvir o áudio / abrir o arquivo: o arquivo pede login, então baixa com o token e toca pelo navegador.
+    let audio = null;
+    let playing = 0;
+    const blobs = new Map();
+    async function fileUrl(mediaId) {
+      if (blobs.has(mediaId)) return blobs.get(mediaId);
+      const res = await fetch(apiUrl(`/api/media/${mediaId}/file`), { headers: { Authorization: `Bearer ${auth.token}` } });
+      if (!res.ok) throw new Error('Não foi possível abrir o arquivo.');
+      const url = URL.createObjectURL(await res.blob());
+      blobs.set(mediaId, url);
+      return url;
+    }
+    function playIcon(id, on) {
+      const b = root.querySelector(`.qr-item[data-id="${id}"] [data-play]`);
+      if (b) { b.innerHTML = icon(on ? 'pause' : 'play'); b.classList.toggle('on', on); b.title = on ? 'Pausar' : 'Ouvir o áudio'; }
+    }
+    function stopAudio() {
+      if (audio) audio.pause();
+      if (playing) playIcon(playing, false);
+      playing = 0;
+    }
+    async function togglePlay(r) {
+      if (playing === r.id) return stopAudio();
+      stopAudio();
+      try {
+        playing = r.id;
+        playIcon(r.id, true);
+        audio = new Audio(await fileUrl(r.media_id));
+        audio.onended = stopAudio;
+        await audio.play();
+      } catch (err) {
+        stopAudio();
+        toast(err.message || 'Não foi possível tocar este áudio.', 'error');
+      }
+    }
+
+    // Arrastar para mudar a ordem (salva na hora).
+    let dragId = 0;
+    $('#list').addEventListener('dragstart', (e) => {
+      const it = e.target.closest('.qr-item');
+      if (!it) return;
+      dragId = Number(it.dataset.id);
+      it.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+    });
+    $('#list').addEventListener('dragover', (e) => {
+      const over = e.target.closest('.qr-item');
+      const drag = root.querySelector('.qr-item.dragging');
+      if (!over || !drag || over === drag) return;
+      e.preventDefault();
+      const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      over.parentNode.insertBefore(drag, after ? over.nextSibling : over);
+    });
+    $('#list').addEventListener('dragend', async () => {
+      const drag = root.querySelector('.qr-item.dragging');
+      if (!drag) return;
+      drag.classList.remove('dragging');
+      const shown = [...root.querySelectorAll('.qr-item')].map((el) => Number(el.dataset.id));
+      const others = rows.filter((r) => !shown.includes(r.id)).map((r) => r.id);
+      const ids = [...shown, ...others];
+      rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+      dragId = 0;
+      try { await api('/quick-replies/order', { method: 'POST', body: { ids } }); } catch (err) { toast(err.message, 'error'); }
+    });
 
     function render() {
       if (!current()) return;
@@ -292,10 +366,13 @@ export default {
       }
     };
     $('#list').addEventListener('click', async (e) => {
-      const tr = e.target.closest('tr[data-id]');
+      const tr = e.target.closest('.qr-item');
       if (!tr) return;
       const r = rows.find((x) => x.id === Number(tr.dataset.id));
-      if (e.target.closest('[data-edit]')) openForm(r);
+      if (e.target.closest('[data-play]')) togglePlay(r);
+      else if (e.target.closest('[data-open]')) {
+        try { window.open(await fileUrl(r.media_id), '_blank', 'noopener'); } catch (err) { toast(err.message, 'error'); }
+      } else if (e.target.closest('[data-edit]')) { stopAudio(); openForm(r); }
       else if (e.target.closest('[data-del]')) {
         if (!(await confirmDialog('Excluir atalho?', `O atalho /${r.shortcut} será apagado.`))) return;
         try {
@@ -309,5 +386,11 @@ export default {
     });
 
     load().catch((e) => ($('#list').innerHTML = `<div class="alert" style="margin:16px">${esc(e.message)}</div>`));
+    return {
+      destroy() {
+        stopAudio();
+        blobs.forEach((u) => URL.revokeObjectURL(u));
+      },
+    };
   },
 };

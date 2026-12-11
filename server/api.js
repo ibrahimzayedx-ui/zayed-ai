@@ -307,7 +307,7 @@ api.get('/quick-replies', (req, res) => {
     db.prepare(
       `SELECT q.*, m.original_name AS media_name, m.mime AS media_mime
          FROM quick_replies q LEFT JOIN media m ON m.id = q.media_id
-        WHERE q.user_id = ? ORDER BY q.shortcut`
+        WHERE q.user_id = ? ORDER BY q.sort_order, q.shortcut`
     ).all((defaultProfile(req.user.id), req.user.id))
   );
 });
@@ -325,9 +325,17 @@ api.post('/quick-replies', wrap(async (req, res) => {
   const q = quickReplyInput(req.body);
   checkQuickReply(req, q);
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id, profile_id) VALUES (?, ?, ?, ?, ?)')
-    .run(req.user.id, q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id);
+    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id, profile_id, sort_order) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM quick_replies WHERE user_id = ?))')
+    .run(req.user.id, q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id, req.user.id);
   res.status(201).json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(lastInsertRowid));
+}));
+
+/** Nova ordem (lista de ids na ordem desejada), vinda do arrastar na tela. */
+api.post('/quick-replies/order', wrap(async (req, res) => {
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(Boolean).slice(0, 2000);
+  const up = db.prepare('UPDATE quick_replies SET sort_order = ? WHERE id = ? AND user_id = ?');
+  ids.forEach((id, i) => up.run(i + 1, id, req.user.id));
+  res.json({ ok: true });
 }));
 
 api.patch('/quick-replies/:id', wrap(async (req, res) => {

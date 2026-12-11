@@ -202,6 +202,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (
 )`);
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_qr_profiles_share ON qr_profiles (share_token) WHERE share_token IS NOT NULL');
 addColumn('quick_replies', 'profile_id INTEGER');
+addColumn('quick_replies', 'sort_order INTEGER NOT NULL DEFAULT 0'); // ordem escolhida arrastando na tela
 addColumn('messages', 'media_id INTEGER');
 addColumn('flows', "folder TEXT NOT NULL DEFAULT ''");
 addColumn('flows', 'archived INTEGER NOT NULL DEFAULT 0');

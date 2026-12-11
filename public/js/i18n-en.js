@@ -1545,4 +1545,10 @@ export const EN = {
   "Formato não aceito aqui. Use: {0}": "Format not accepted here. Use: {0}",
   "No chat você digita": "In chat you type",
   "Dê um título ao atalho (letras ou números).": "Give the shortcut a title (letters or numbers).",
+  "Ouvir o áudio": "Play the audio",
+  "Abrir o arquivo": "Open the file",
+  "Arraste para mudar a ordem": "Drag to change the order",
+  "Foto": "Photo",
+  "Não foi possível abrir o arquivo.": "Could not open the file.",
+  "Não foi possível tocar este áudio.": "Could not play this audio.",
 };

@@ -1,6 +1,6 @@
 // Gráficos simples em HTML (barras por dia e barras horizontais), com dica ao passar o mouse.
-import { esc } from './ui.js?v=202612102237';
-import { locale } from './i18n.js?v=202612102237';
+import { esc } from './ui.js?v=202612102243';
+import { locale } from './i18n.js?v=202612102243';
 
 // Cores das séries (validadas para daltonismo no fundo escuro do painel).
 export const SERIES = { green: '#3b82f6', blue: '#22d3ee' };

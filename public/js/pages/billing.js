@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102237';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102237';
-import { locale } from '../i18n.js?v=202612102237';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102243';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102243';
+import { locale } from '../i18n.js?v=202612102243';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1e6 ? `${num(Math.round(n / 1e5) / 10)}M` : n >= 1000 ? `${num(Math.round(n / 100) / 10)}k` : num(n)).replace(/[,.]0([kM])$/, '$1');
