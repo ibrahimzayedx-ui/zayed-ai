@@ -1,6 +1,6 @@
 // Janela "Enviar" do chat: escolhe um fluxo, texto, áudio, imagem, vídeo ou documento e manda para o contato.
-import { api, url } from './api.js?v=202612102330';
-import { icon, esc, toast, modal, contactName } from './ui.js?v=202612102330';
+import { api, url } from './api.js?v=202612102335';
+import { icon, esc, toast, modal, contactName } from './ui.js?v=202612102335';
 
 const CATS = [
   ['flow', 'Fluxos', 'flow'],
@@ -55,10 +55,12 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert }) {
         <label class="sp-prof">${icon('user')}<select class="select" id="spProfile"><option value="">Todos os perfis</option></select></label>
       </div>
       <div class="sp-body">
-        <nav class="sp-nav" id="spNav"></nav>
+        <div class="sp-side">
+          <nav class="sp-nav" id="spNav"></nav>
+          <div class="sp-keys"><span>↑↓ navegar</span><span>⏎ enviar · esc fechar</span></div>
+        </div>
         <div class="sp-list" id="spList"><div class="loading">Carregando…</div></div>
       </div>
-      <div class="sp-keys"><span>↑↓ navegar</span><span>⏎ enviar · esc fechar</span></div>
     </div>`;
   document.body.appendChild(back);
   const $ = (s) => back.querySelector(s);
@@ -72,7 +74,7 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert }) {
     ]);
     st.profiles = profiles;
     st.items = [
-      ...flows.filter((f) => f.active && !f.archived).map((f) => ({ kind: 'flow', id: f.id, title: f.name, sub: f.trigger === 'manual' ? 'Disparo manual' : 'Automação ativa', flow: f })),
+      ...flows.filter((f) => f.active && !f.archived).map((f) => ({ kind: 'flow', id: f.id, title: f.name, sub: '', flow: f })),
       ...replies.map((q) => ({
         kind: kindOf(q),
         id: q.id,
