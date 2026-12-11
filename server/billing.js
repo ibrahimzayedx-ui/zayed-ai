@@ -402,6 +402,14 @@ function mpReason(status, j) {
   return `${j.message || `erro ${status}`}.`;
 }
 
+// Motivos mais comuns de um Pix recusado na hora pelo Mercado Pago.
+const PIX_REFUSED = {
+  rejected_by_high_risk: 'a análise de segurança do Mercado Pago barrou. Isso acontece muito quando quem paga é o próprio dono da conta que recebe (mesmo CPF ou e-mail) ou quando a conta é nova. Teste com o CPF e o e-mail de outra pessoa.',
+  rejected_high_risk: 'a análise de segurança do Mercado Pago barrou. Teste com o CPF e o e-mail de outra pessoa (não o dono da conta que recebe).',
+  rejected_by_regulations: 'a conta que recebe tem alguma pendência de cadastro. Abra o app do Mercado Pago e confira se há algo para completar ou validar.',
+  rejected_by_bank: 'o banco recusou. Tente de novo em alguns minutos.',
+  rejected_insufficient_data: 'faltaram dados de quem paga. Confira nome completo, CPF e e-mail.',
+};
 async function createPix(pay, payer) {
   const expires = new Date(Date.now() + PIX_MINUTES * 60000);
   if (FAKE_PAY()) {
@@ -422,6 +430,10 @@ async function createPix(pay, payer) {
       payer: { email: payer.email, first_name: first, last_name: rest.join(' ') || first, identification: payer.doc },
     }),
   });
+  if (j.status === 'rejected' || j.status === 'cancelled') {
+    console.warn('[pix] recusado pelo Mercado Pago:', j.id, j.status_detail);
+    throw fail(MP_ERR, `O Mercado Pago recusou o Pix (${j.status_detail || j.status}): ${PIX_REFUSED[j.status_detail] || 'tente de novo em alguns minutos ou use outro CPF/e-mail de pagador.'}`);
+  }
   const t = j.point_of_interaction?.transaction_data || {};
   if (!t.qr_code) throw fail(MP_ERR, 'O Mercado Pago não devolveu o código Pix. Confira se a conta tem uma chave Pix cadastrada.');
   return { provider: 'mercadopago', provider_id: String(j.id), pix_code: t.qr_code, pix_qr: t.qr_code_base64 ? `data:image/png;base64,${t.qr_code_base64}` : null, expires };
