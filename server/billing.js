@@ -124,7 +124,7 @@ export function platform() {
   return out;
 }
 // Dados do Mercado Pago ficam fora de platform() para nunca irem para a tela por engano.
-const MP_KEYS = ['mp_token', 'mp_account', 'mp_notify_base'];
+const MP_KEYS = ['mp_token', 'mp_account', 'mp_notify_base', 'mp_public_key'];
 function mpSetting(key) {
   return db.prepare('SELECT value FROM platform WHERE key = ?').get(key)?.value || '';
 }
@@ -348,6 +348,9 @@ export function validDoc(raw) {
 const MP = 'https://api.mercadopago.com';
 // O token colado em Administração › Pagamentos vale mais que o do .env.
 const MP_TOKEN = () => mpSetting('mp_token') || process.env.MP_ACCESS_TOKEN || '';
+// Public Key: vai para o navegador montar o formulário de cartão do Mercado Pago (não é segredo).
+const MP_PUBLIC_KEY = () => mpSetting('mp_public_key') || process.env.MP_PUBLIC_KEY || '';
+const cardReady = () => FAKE_PAY() || (!!MP_TOKEN() && !!MP_PUBLIC_KEY());
 const MP_SOURCE = () => (mpSetting('mp_token') ? 'painel' : process.env.MP_ACCESS_TOKEN ? 'env' : '');
 /** Endereço que o Mercado Pago chama quando o Pix é pago. Com a ponte PHP vira .../index.php?p=/api/public/... */
 function notifyUrl() {
@@ -424,6 +427,67 @@ async function createPix(pay, payer) {
   return { provider: 'mercadopago', provider_id: String(j.id), pix_code: t.qr_code, pix_qr: t.qr_code_base64 ? `data:image/png;base64,${t.qr_code_base64}` : null, expires };
 }
 
+// ---------- cartão (formulário seguro do Mercado Pago no checkout) ----------
+// O navegador manda só o token do cartão gerado pelo Mercado Pago: número, validade e código nunca passam por aqui.
+const CARD_REFUSED = {
+  cc_rejected_insufficient_amount: 'o cartão não tem limite suficiente.',
+  cc_rejected_bad_filled_security_code: 'o código de segurança (CVV) está errado.',
+  cc_rejected_bad_filled_date: 'a validade do cartão está errada.',
+  cc_rejected_bad_filled_card_number: 'o número do cartão está errado.',
+  cc_rejected_bad_filled_other: 'algum dado do cartão está errado. Confira e tente de novo.',
+  cc_rejected_call_for_authorize: 'o banco pediu autorização. Ligue para o banco do cartão, autorize a compra e tente de novo.',
+  cc_rejected_card_disabled: 'o cartão está bloqueado ou não foi ativado. Fale com o banco.',
+  cc_rejected_duplicated_payment: 'esse pagamento já foi feito agora há pouco. Confira antes de tentar de novo.',
+  cc_rejected_high_risk: 'o pagamento foi recusado pela análise de segurança. Tente outro cartão ou o Pix.',
+  cc_rejected_max_attempts: 'o limite de tentativas foi atingido. Tente outro cartão ou o Pix.',
+  cc_rejected_blacklist: 'o pagamento foi recusado. Tente outro cartão ou o Pix.',
+};
+async function payByCard(pay, payer, card) {
+  const cardFail = (msg) => {
+    db.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").run(pay.id);
+    return fail(422, msg);
+  };
+  if (!cardReady()) throw cardFail('O pagamento com cartão ainda não foi ativado nesta plataforma. Use o Pix.');
+  const token = String(card.token || '').slice(0, 200);
+  if (!token) throw cardFail('Preencha os dados do cartão.');
+  const installments = Math.min(12, Math.max(1, Math.round(Number(card.installments) || 1)));
+  if (FAKE_PAY()) {
+    // Modo de teste: "fake-recusado" simula um cartão recusado.
+    if (token === 'fake-recusado') throw cardFail('Cartão recusado: o cartão não tem limite suficiente.');
+    db.prepare("UPDATE payments SET provider = 'fake', provider_id = ?, expires_at = datetime('now') WHERE id = ?").run(`fake-card-${pay.id}`, pay.id);
+    settlePayment(pay.id, 'cartão de teste');
+    return;
+  }
+  const id = card.identification && /^(CPF|CNPJ)$/.test(card.identification.type) ? { type: card.identification.type, number: String(card.identification.number || '').replace(/\D/g, '') } : payer.doc;
+  let j;
+  try {
+    j = await mp('/v1/payments', {
+      method: 'POST',
+      headers: { 'X-Idempotency-Key': `zayed-card-${pay.id}` },
+      body: JSON.stringify({
+        transaction_amount: pay.amount_cents / 100,
+        token,
+        description: pay.description,
+        installments,
+        payment_method_id: String(card.payment_method_id || '').slice(0, 40),
+        ...(card.issuer_id ? { issuer_id: String(card.issuer_id).slice(0, 20) } : {}),
+        external_reference: `zayed-${pay.id}`,
+        statement_descriptor: 'ZAYED AI',
+        binary_mode: true, // aprova ou recusa na hora, sem ficar "em análise"
+        ...(notifyUrl() ? { notification_url: notifyUrl() } : {}),
+        payer: { email: payer.email, identification: id },
+      }),
+    });
+  } catch (e) {
+    db.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").run(pay.id);
+    throw e;
+  }
+  db.prepare("UPDATE payments SET provider = 'mercadopago', provider_id = ?, expires_at = datetime('now', '+30 minutes') WHERE id = ?").run(String(j.id), pay.id);
+  if (j.status === 'approved') return void settlePayment(pay.id, 'cartão');
+  if (j.status === 'rejected') throw cardFail(`Cartão recusado: ${CARD_REFUSED[j.status_detail] || 'o banco não aprovou. Tente outro cartão ou o Pix.'}`);
+  // Em análise (raro com binary_mode): o aviso ou a consulta liberam depois.
+}
+
 const sqlTime = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 
 /** Marca como pago e libera o que foi comprado (uma vez só). */
@@ -480,6 +544,8 @@ billingRouter.get('/billing', (req, res) => {
     ...st,
     pay_ready: payReady(),
     pay_fake: FAKE_PAY(),
+    card_ready: cardReady(),
+    mp_public_key: FAKE_PAY() ? '' : MP_PUBLIC_KEY(),
     plans: db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut),
     packs: db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
     usage: {
@@ -531,6 +597,10 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
     .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(req.user.id, kind, item.id, description, amount, 'pending', JSON.stringify(payer));
   const pay = db.prepare('SELECT * FROM payments WHERE id = ?').get(lastInsertRowid);
+  if (b.method === 'card') {
+    await payByCard(pay, payer, b.card || {});
+    return res.status(201).json(paymentOut(db.prepare('SELECT * FROM payments WHERE id = ?').get(pay.id)));
+  }
   try {
     const pix = await createPix(pay, payer);
     db.prepare('UPDATE payments SET provider = ?, provider_id = ?, pix_code = ?, pix_qr = ?, expires_at = ? WHERE id = ?')
@@ -581,6 +651,8 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
       account: mpSetting('mp_token') ? mpSetting('mp_account') : '',
       hint: MP_TOKEN() ? `${MP_TOKEN().slice(0, 8)}••••${MP_TOKEN().slice(-4)}` : '',
       notify_url: notifyUrl(),
+      public_key: MP_PUBLIC_KEY(),
+      card: cardReady(),
       can_edit: isPrincipal(req.user),
     },
     plans: plans.map(planOut),
@@ -618,6 +690,11 @@ const principalOnly = (req, res, next) =>
 billingRouter.put('/admin/mercadopago', principalOnly, wrap(async (req, res) => {
   const token = String(req.body?.token || '').trim();
   const base = String(req.body?.api_base || '').trim().replace(/\/+$/, '').slice(0, 300);
+  const pk = String(req.body?.public_key || '').trim();
+  if (pk) {
+    if (pk.startsWith('TEST-')) throw fail(400, 'Essa é a Public Key de teste. Use a de produção (começa com APP_USR-).');
+    if (!/^APP_USR-[0-9a-f-]{20,}$/i.test(pk) && !(process.env.WA_FAKE === '1' && pk.startsWith('TESTE'))) throw fail(400, 'A Public Key de produção começa com APP_USR- (fica logo acima do Access Token, em Credenciais de produção).');
+  }
   if (token) {
     const fakeOk = process.env.WA_FAKE === '1' && token.startsWith('TESTE');
     if (!/^APP_USR-[\w-]{20,}$/.test(token) && !fakeOk) {
@@ -640,6 +717,7 @@ billingRouter.put('/admin/mercadopago', principalOnly, wrap(async (req, res) => 
     setPlatform('mp_token', token);
     setPlatform('mp_account', [who.nickname, who.email].filter(Boolean).join(' · ').slice(0, 120));
   } else if (!MP_TOKEN()) throw fail(400, 'Cole o Access Token do Mercado Pago.');
+  if (pk) setPlatform('mp_public_key', pk);
   // Endereço do painel visto pelo navegador (com a ponte PHP, se houver): é por ele que o aviso do Pix chega.
   if (/^https:\/\/[^\s"'<>]+$/.test(base)) setPlatform('mp_notify_base', base);
   res.json({ ok: true });

@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110108';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110108';
-import { locale } from '../i18n.js?v=202612110108';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110112';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110112';
+import { locale } from '../i18n.js?v=202612110112';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1e6 ? `${num(Math.round(n / 1e5) / 10)}M` : n >= 1000 ? `${num(Math.round(n / 100) / 10)}k` : num(n)).replace(/[,.]0([kM])$/, '$1');
@@ -258,10 +258,14 @@ export const checkout = {
             </div>
             <div class="co-sec">Forma de pagamento</div>
             <div class="pay-opts">
-              <button type="button" class="pay-opt on">${icon('qr')} Pix</button>
-              <button type="button" class="pay-opt" disabled>${icon('card')} Cartão <span class="badge">em breve</span></button>
+              <button type="button" class="pay-opt on" data-method="pix">${icon('qr')} Pix</button>
+              <button type="button" class="pay-opt" data-method="card" ${b.card_ready ? '' : 'disabled'}>${icon('card')} Cartão ${b.card_ready ? '' : '<span class="badge">em breve</span>'}</button>
             </div>
-            <div class="notice">${icon('clock')}<span>Ao confirmar, geramos um código Pix válido por 30 minutos. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o banco confirmar o pagamento, normalmente em segundos.</span></div>
+            <div id="cardArea" hidden>
+              <div class="notice">${icon('shield')}<span>Os dados do cartão vão direto para o Mercado Pago, com segurança. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o pagamento for aprovado. Sem renovação automática: nada é cobrado de novo sem você pedir.</span></div>
+              <div id="cardBox" class="card-box"></div>
+            </div>
+            <div class="notice" id="pixNotice">${icon('clock')}<span>Ao confirmar, geramos um código Pix válido por 30 minutos. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o banco confirmar o pagamento, normalmente em segundos.</span></div>
             ${b.pay_ready ? '' : `<div class="alert">O pagamento online ainda não foi ativado nesta plataforma. Fale com o suporte.</div>`}
             <div class="alert" id="coErr" hidden></div>
             <button class="btn btn-primary btn-lg" type="submit" id="coGo" ${b.pay_ready ? '' : 'disabled'}>${icon('qr')} Gerar Pix de ${price}</button>
@@ -284,15 +288,93 @@ export const checkout = {
       const f = page.querySelector('#coForm');
       f.doc.oninput = () => (f.doc.value = maskDoc(f.doc.value));
       f.phone.oninput = () => (f.phone.value = maskPhone(f.phone.value));
+      const base = () => ({ kind, item_id: id, period: yr ? 'anual' : 'mensal', name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value });
+      const amount = (yr ? item.annual_price_cents : item.price_cents) / 100;
+      let method = 'pix';
+      let brick = null;
+      const showErr = (m) => {
+        const err = page.querySelector('#coErr');
+        err.textContent = m;
+        err.hidden = !m;
+        if (m) err.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      };
+      // Cobra no cartão com o token gerado pelo formulário do Mercado Pago.
+      const payCard = async (card) => {
+        showErr('');
+        const pay = await api('/billing/checkout', { method: 'POST', body: { ...base(), method: 'card', card } });
+        if (pay.status === 'paid') return paid();
+        page.querySelector('.co-form').innerHTML = `<div class="paid-ok"><div class="v-ico big">${icon('clock')}</div><h1>Pagamento em análise</h1>
+          <p class="muted">O Mercado Pago está conferindo o pagamento. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram'} sozinho assim que for aprovado.</p><a class="btn" href="${back}" data-link>Voltar</a></div>`;
+      };
+      const loadSdk = () => window.MercadoPago ? Promise.resolve() : new Promise((ok, no) => {
+        const s = document.createElement('script');
+        s.src = 'https://sdk.mercadopago.com/js/v2';
+        s.onload = ok;
+        s.onerror = () => no(new Error('Não consegui carregar o formulário do Mercado Pago. Confira a internet e tente de novo.'));
+        document.head.append(s);
+      });
+      async function mountCard() {
+        const box = page.querySelector('#cardBox');
+        if (b.pay_fake || !b.mp_public_key) {
+          // Modo de teste: sem Mercado Pago de verdade.
+          box.innerHTML = `<div class="fake-card"><b>${icon('flask')} Cartão de teste</b><span class="muted small">Nada é cobrado. Simule um cartão aprovado ou recusado.</span>
+            <div class="toolbar"><button type="button" class="btn btn-primary" data-fakecard="fake">Pagar ${price} (aprovado)</button><button type="button" class="btn" data-fakecard="fake-recusado">Simular recusa</button></div></div>`;
+          box.onclick = async (e) => {
+            const t = e.target.closest('[data-fakecard]');
+            if (!t) return;
+            t.disabled = true;
+            try {
+              await payCard({ token: t.dataset.fakecard, installments: 1 });
+            } catch (er) {
+              showErr(er.message);
+              t.disabled = false;
+            }
+          };
+          return;
+        }
+        if (brick) return;
+        box.innerHTML = '<div class="loading">Carregando o formulário do cartão…</div>';
+        try {
+          await loadSdk();
+          box.innerHTML = '';
+          const mp = new window.MercadoPago(b.mp_public_key, { locale: 'pt-BR' });
+          brick = await mp.bricks().create('cardPayment', 'cardBox', {
+            initialization: { amount, payer: { email: f.email.value.trim() } },
+            customization: { visual: { style: { theme: 'dark' } }, paymentMethods: { maxInstallments: 12 } },
+            callbacks: {
+              onReady: () => {},
+              onError: (er) => console.warn('[cartão]', er),
+              onSubmit: (data) => payCard({ token: data.token, payment_method_id: data.payment_method_id, issuer_id: data.issuer_id, installments: data.installments, identification: data.payer?.identification })
+                .catch((er) => { showErr(er.message); throw er; }),
+            },
+          });
+        } catch (er) {
+          box.innerHTML = '';
+          showErr(er.message || 'Não consegui abrir o formulário do cartão.');
+        }
+      }
+      page.querySelector('.pay-opts').onclick = (e) => {
+        const o = e.target.closest('[data-method]');
+        if (!o || o.disabled || o.dataset.method === method) return;
+        method = o.dataset.method;
+        page.querySelectorAll('[data-method]').forEach((x) => x.classList.toggle('on', x === o));
+        const card = method === 'card';
+        page.querySelector('#cardArea').hidden = !card;
+        page.querySelector('#pixNotice').hidden = card;
+        page.querySelector('#coGo').hidden = card;
+        showErr('');
+        if (card) mountCard();
+      };
       f.onsubmit = async (e) => {
         e.preventDefault();
+        if (method === 'card') return;
         const err = page.querySelector('#coErr');
         err.hidden = true;
         const go = page.querySelector('#coGo');
         go.disabled = true;
         go.innerHTML = '<span class="spinner sm"></span> Gerando Pix…';
         try {
-          const pay = await api('/billing/checkout', { method: 'POST', body: { kind, item_id: id, period: yr ? 'anual' : 'mensal', name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value } });
+          const pay = await api('/billing/checkout', { method: 'POST', body: base() });
           showPix(pay, b.pay_fake);
         } catch (er) {
           err.textContent = er.message;

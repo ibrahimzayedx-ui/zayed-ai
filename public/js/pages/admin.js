@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110108';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110108';
-import { locale } from '../i18n.js?v=202612110108';
+import { api, url, query, apiUrl } from '../api.js?v=202612110112';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110112';
+import { locale } from '../i18n.js?v=202612110112';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -83,10 +83,13 @@ export default {
         ${m.can_edit ? `<ol class="mp-steps">
             <li>Em <b>mercadopago.com.br/developers</b>, abra <b>Suas integrações</b> e crie uma aplicação do tipo <b>Checkout Transparente</b>.</li>
             <li>Em <b>Credenciais de produção</b>, copie o <b>Access Token</b> (começa com <code>APP_USR-</code>). A conta precisa ter uma chave Pix.</li>
+            <li>Para aceitar <b>cartão</b>, copie também a <b>Public Key</b> (fica logo acima do Access Token).</li>
             <li>Cole abaixo e salve. Conferimos o token com o Mercado Pago antes de guardar.</li>
           </ol>
           <div class="field"><label>Access Token de produção</label><input class="input mono" type="password" name="token" autocomplete="off" spellcheck="false" placeholder="${m.source === 'painel' ? 'Deixe vazio para manter o atual' : 'APP_USR-...'}" /></div>
           <p class="hint">O token fica guardado só no servidor e não aparece de novo nesta tela. Não mande ele por chat nem e-mail.</p>
+          <div class="field"><label>Public Key de produção (para cartão)</label><input class="input mono" name="public_key" autocomplete="off" spellcheck="false" value="${esc(m.public_key || '')}" placeholder="APP_USR-xxxxxxxx-xxxx-..." /></div>
+          <p class="hint">${m.card ? `${icon('check', 'mini')} Cartão ligado no checkout.` : 'Sem a Public Key, o checkout aceita só Pix.'} A Public Key não é segredo: ela serve para mostrar o formulário de cartão do Mercado Pago.</p>
           <div class="mp-actions"><button class="btn btn-primary" type="submit">${m.source === 'painel' ? 'Trocar token' : 'Conferir e salvar'}</button>
             ${m.source === 'painel' ? '<button class="btn btn-ghost btn-danger" type="button" data-mpdel>Remover token</button>' : ''}</div>
           <p class="hint">${m.notify_url ? `${icon('check', 'mini')} Aviso automático do Pix pago: <code>${esc(m.notify_url)}</code>` : 'Ao salvar, também ligamos o aviso automático de Pix pago para este endereço do painel.'}</p>`
@@ -252,7 +255,7 @@ export default {
         const btn = f.querySelector('[type=submit]');
         btn.disabled = true;
         try {
-          await api('/admin/mercadopago', { method: 'PUT', body: { token: f.token.value.trim(), api_base: location.origin + apiUrl('') } });
+          await api('/admin/mercadopago', { method: 'PUT', body: { token: f.token.value.trim(), public_key: f.public_key.value.trim(), api_base: location.origin + apiUrl('') } });
           f.token.value = '';
           toast('Mercado Pago ligado. Os clientes já podem pagar por Pix.');
           await load();
