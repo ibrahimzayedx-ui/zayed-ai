@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110647';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110647';
-import { locale } from '../i18n.js?v=202612110647';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110658';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110658';
+import { locale } from '../i18n.js?v=202612110658';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
@@ -246,7 +246,7 @@ const maskPhone = (v) => {
 export const checkout = {
   mount(root, _p, ctx) {
     const q = query();
-    const kind = q.get('tipo') === 'creditos' ? 'pack' : 'plan';
+    const kind = q.get('tipo') === 'creditos' ? 'pack' : q.get('tipo') === 'numeros' ? 'numbers' : 'plan';
     const id = Number(q.get('id'));
     const wantYear = kind === 'plan' && q.get('periodo') === 'anual';
     let timer = null;
@@ -256,9 +256,11 @@ export const checkout = {
     const back = kind === 'pack' ? '/app/configuracoes/creditos' : '/app/configuracoes/assinatura';
 
     api('/billing').then((b) => {
-      const item = kind === 'plan' ? b.plans.find((p) => p.id === id) : b.packs.find((p) => p.id === id);
+      const offer = b.numbers_offer;
+      const item = kind === 'numbers' ? (offer && { ...offer, name: offer.plan, max_connections: offer.included, price_cents: offer.amount_cents, days: offer.days_left })
+        : kind === 'plan' ? b.plans.find((p) => p.id === id) : b.packs.find((p) => p.id === id);
       if (!item) {
-        page.innerHTML = `<div class="empty"><div><h3>Não encontrei esse ${kind === 'plan' ? 'plano' : 'pacote'}.</h3><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
+        page.innerHTML = `<div class="empty"><div><h3>${kind === 'numbers' ? 'Não há aumento de números esperando pagamento.' : `Não encontrei esse ${kind === 'plan' ? 'plano' : 'pacote'}.`}</h3><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
         return;
       }
       const yr = wantYear && !!item.annual_price_cents;
@@ -271,7 +273,8 @@ export const checkout = {
       const basePrice = yr ? item.annual_price : item.price;
       const days = yr ? 365 : item.days;
       const tokens = yr ? item.monthly_tokens * 12 : item.monthly_tokens;
-      const title = kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : `${num(item.tokens)} tokens`;
+      const title = kind === 'numbers' ? `+${item.add} ${item.add === 1 ? 'número' : 'números'} de WhatsApp` : kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : `${num(item.tokens)} tokens`;
+      const release = kind === 'plan' ? 'O plano é liberado' : kind === 'numbers' ? 'Os novos números são liberados' : 'Os tokens entram no saldo';
       const u = auth.user || {};
       page.innerHTML = `
         <div class="co-top">
@@ -294,16 +297,24 @@ export const checkout = {
               <button type="button" class="pay-opt" data-method="card" ${b.card_ready ? '' : 'disabled'}>${icon('card')} Cartão ${b.card_ready ? '' : '<span class="badge">em breve</span>'}</button>
             </div>
             <div id="cardArea" hidden>
-              <div class="notice">${icon('shield')}<span>Os dados do cartão vão direto para o Mercado Pago, com segurança. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o pagamento for aprovado. Sem renovação automática: nada é cobrado de novo sem você pedir.</span></div>
+              <div class="notice">${icon('shield')}<span>Os dados do cartão vão direto para o Mercado Pago, com segurança. ${release} assim que o pagamento for aprovado. Sem renovação automática: nada é cobrado de novo sem você pedir.</span></div>
               <div id="cardBox" class="card-box"></div>
             </div>
-            <div class="notice" id="pixNotice">${icon('clock')}<span>Ao confirmar, geramos um código Pix válido por 30 minutos. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram no saldo'} assim que o banco confirmar o pagamento, normalmente em segundos.</span></div>
+            <div class="notice" id="pixNotice">${icon('clock')}<span>Ao confirmar, geramos um código Pix válido por 30 minutos. ${release} assim que o banco confirmar o pagamento, normalmente em segundos.</span></div>
             ${b.pay_ready ? '' : `<div class="alert">O pagamento online ainda não foi ativado nesta plataforma. Fale com o suporte.</div>`}
             <div class="alert" id="coErr" hidden></div>
             <button class="btn btn-primary btn-lg" type="submit" id="coGo" ${b.pay_ready ? '' : 'disabled'}>${icon('qr')} Gerar Pix de ${price}</button>
           </form>
           <aside class="card card-pad co-sum">
             <h2>Resumo</h2>
+            ${kind === 'numbers' ? `<div class="co-item"><b>${title}</b><span class="badge">até ${date(item.plan_until)}</span></div>
+            <div class="muted small">No seu plano ${esc(item.name)}: de ${item.current_total} para <b>${item.total}</b> números de WhatsApp.</div>
+            <div class="co-line"><span>${item.add} × ${money(item.unit_cents)}/mês × ${item.months} ${item.months === 1 ? 'mês' : 'meses'} restantes</span><b>${price}</b></div>
+            <div class="co-total"><span>Total</span><b>${price}</b></div>
+            <ul class="plan-feats"><li>${icon('check', 'mini')} Vale até o fim do seu plano atual</li><li>${icon('check', 'mini')} Pagamento único</li><li>${icon('check', 'mini')} Liberado assim que o pagamento for confirmado</li></ul>
+            <a href="${back}" data-link class="small muted co-other">${icon('arrowLeft', 'mini')} Voltar ao painel</a>
+          </aside>
+        </div>` : `
             <div class="co-item"><b>${title}</b><span class="badge">${kind === 'plan' ? (yr ? '1 ano' : `${days} dias`) : 'Pagamento único'}</span></div>
             <div class="muted small">${kind === 'plan' ? esc(item.description) : 'Tokens para gerar áudio com voz clonada'}</div>
             <div class="co-line"><span>${kind === 'plan' ? (yr ? 'Assinatura anual' : 'Assinatura') : 'Pacote de tokens'}${kind === 'plan' ? ` · ${item.max_connections} ${item.max_connections === 1 ? 'número' : 'números'}` : ''}</span><b>${basePrice}</b></div>
@@ -318,7 +329,7 @@ export const checkout = {
             <a href="${back}" data-link class="small co-other">Escolher outro ${kind === 'plan' ? 'plano' : 'pacote'}</a>
             <a href="${back}" data-link class="small muted co-other">${icon('arrowLeft', 'mini')} Voltar ao painel</a>
           </aside>
-        </div>`;
+        </div>`}`;
       const f = page.querySelector('#coForm');
       f.doc.oninput = () => (f.doc.value = maskDoc(f.doc.value));
       f.phone.oninput = () => (f.phone.value = maskPhone(f.phone.value));
@@ -338,7 +349,7 @@ export const checkout = {
         const pay = await api('/billing/checkout', { method: 'POST', body: { ...base(), method: 'card', card } });
         if (pay.status === 'paid') return paid();
         page.querySelector('.co-form').innerHTML = `<div class="paid-ok"><div class="v-ico big">${icon('clock')}</div><h1>Pagamento em análise</h1>
-          <p class="muted">O Mercado Pago está conferindo o pagamento. ${kind === 'plan' ? 'O plano é liberado' : 'Os tokens entram'} sozinho assim que for aprovado.</p><a class="btn" href="${back}" data-link>Voltar</a></div>`;
+          <p class="muted">O Mercado Pago está conferindo o pagamento. ${release} assim que for aprovado.</p><a class="btn" href="${back}" data-link>Voltar</a></div>`;
       };
       const loadSdk = () => window.MercadoPago ? Promise.resolve() : new Promise((ok, no) => {
         const s = document.createElement('script');
@@ -473,7 +484,7 @@ export const checkout = {
         page.querySelector('.co-form').innerHTML = `<div class="paid-ok">
           <div class="v-ico big">${icon('check')}</div>
           <h1>Pagamento confirmado!</h1>
-          <p class="muted">${kind === 'plan' ? `Seu plano ${esc(item.name)} está ativo.` : `${num(item.tokens)} tokens entraram no seu saldo.`}</p>
+          <p class="muted">${kind === 'numbers' ? `Agora seu plano tem ${item.total} números de WhatsApp. Conecte os novos em Conexões.` : kind === 'plan' ? `Seu plano ${esc(item.name)} está ativo.` : `${num(item.tokens)} tokens entraram no seu saldo.`}</p>
           <a class="btn btn-primary" href="${back}" data-link>Continuar</a></div>`;
       }
     }).catch((e) => (page.textContent = e.message));

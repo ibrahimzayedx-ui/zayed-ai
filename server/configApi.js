@@ -91,6 +91,11 @@ configRouter.get('/alerts', (req, res) => {
         text: bill.trial ? `Seu teste grátis termina em ${bill.hours_left <= 48 ? `${bill.hours_left} ${bill.hours_left === 1 ? 'hora' : 'horas'}` : `${bill.days_left} dias`}. Assine um plano para continuar usando o sistema depois disso.` : `Seu plano vence em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Renove para o robô não parar.`,
       });
     }
+    if (bill.numbers_offer && req.role !== 'agent') {
+      const o = bill.numbers_offer;
+      alerts.unshift({ id: `numbers-${o.created_at}`, level: 'warn', action: 'Pagar agora', href: '/app/checkout?tipo=numeros',
+        text: `Seu plano pode passar para ${o.total} números de WhatsApp. Falta pagar ${o.amount} para liberar ${o.add === 1 ? 'o novo número' : `os ${o.add} novos números`}.` });
+    }
     if (bill.active && bill.limits.voice && bill.tokens.total < 500 && db.prepare('SELECT 1 FROM voices WHERE user_id = ? LIMIT 1').get(req.user.id)) {
       alerts.push({ id: `tokens-${bill.tokens.total}`, level: 'warn', action: 'Comprar tokens', href: '/app/configuracoes/creditos',
         text: `Restam ${bill.tokens.total.toLocaleString('pt-BR')} tokens de voz. Quando acabarem, os blocos "Áudio com voz" deixam de mandar áudio.` });

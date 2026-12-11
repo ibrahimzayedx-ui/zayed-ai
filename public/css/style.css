@@ -1478,4 +1478,5 @@ body { background: radial-gradient(1200px 600px at 75% -10%, rgba(59,130,246,.10
 .attach-menu .am-off, .am-off { opacity: .5; }
 .attach-menu button svg:last-child:not(.am-ico svg) { width: 13px; height: 13px; margin-left: auto; opacity: .7; }
 .feat-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; }
+.nq-box { margin: 8px 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13px; line-height: 1.5; }
 

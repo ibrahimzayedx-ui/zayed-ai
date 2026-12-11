@@ -89,6 +89,7 @@ addColumn('users', 'unlimited INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'on_trial INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'platform_admin INTEGER NOT NULL DEFAULT 0'); // administrador da plataforma (acesso total)
 addColumn('users', 'extra_numbers INTEGER NOT NULL DEFAULT 0');
+addColumn('users', "numbers_offer TEXT NOT NULL DEFAULT ''"); // aumento de números criado pelo administrador, esperando o cliente pagar
 addColumn('plans', "blocked TEXT NOT NULL DEFAULT ''"); // funções que o plano NÃO libera (flows,tags,audio,image,file) // números de WhatsApp comprados além dos do plano
 addColumn('plans', "features TEXT NOT NULL DEFAULT ''"); // funções mostradas no card, uma por linha
 const annualNew = addColumn('plans', 'annual_price_cents INTEGER NOT NULL DEFAULT 0'); // preço do plano anual (0 = sem opção anual)
@@ -204,11 +205,40 @@ export function billingState(accountId) {
     hours_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 3600000)) : null,
     plan: plan ? planOut(plan) : null,
     extra_numbers: a.on_trial ? 0 : a.extra_numbers || 0,
+    numbers_offer: active && !free && !a.on_trial ? readOffer(a) : null,
     plan_until: a.plan_until,
     days_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 86400000)) : null,
     tokens: { plan: a.plan_tokens, extra: a.extra_tokens, total: a.plan_tokens + a.extra_tokens },
     limits,
     clone_cost: platform().clone_cost,
+  };
+}
+
+// ---------- aumento de números no meio do plano ----------
+function readOffer(a) {
+  try {
+    const o = JSON.parse(a.numbers_offer || 'null');
+    return o && o.total > 0 ? o : null;
+  } catch {
+    return null;
+  }
+}
+/** Valor para passar a ter `total` números até o fim do plano atual: cada número a mais x preço mensal x meses que faltam. */
+export function numbersQuote(accountId, total) {
+  const a = accountRow(accountId);
+  const plan = a?.plan_id ? db.prepare('SELECT * FROM plans WHERE id = ?').get(a.plan_id) : null;
+  const until = parseUtc(a?.plan_until);
+  if (!plan || !until || until <= new Date() || a.on_trial) return null;
+  const included = plan.max_connections;
+  const t = Math.min(included + 50, Math.max(included, Math.round(Number(total) || included)));
+  const extra = t - included;
+  const add = extra - (a.extra_numbers || 0);
+  const daysLeft = Math.max(1, Math.ceil((until - Date.now()) / 86400000));
+  const months = Math.max(1, Math.ceil((daysLeft - 1) / 30.42)); // 365 dias = 12 meses; 31 dias = 1 mês
+  return {
+    plan: plan.name, included, current_total: included + (a.extra_numbers || 0), total: t, extra, add,
+    days_left: daysLeft, months, unit_cents: platform().extra_number_cents,
+    amount_cents: Math.max(0, add) * platform().extra_number_cents * months, plan_until: a.plan_until,
   };
 }
 
@@ -303,7 +333,7 @@ function grantPlan(accountId, plan, days, note, tokensMult = 1, extraNumbers = n
   const until = parseUtc(a.plan_until);
   const keep = a.plan_id === plan.id && !a.on_trial && until && until > new Date(); // renovação do mesmo plano: soma
   const base = keep ? a.plan_until : null;
-  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(COALESCE(?, 'now'), ?), plan_tokens = ?, on_trial = 0, extra_numbers = COALESCE(?, extra_numbers) WHERE id = ?`)
+  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(COALESCE(?, 'now'), ?), plan_tokens = ?, on_trial = 0, extra_numbers = COALESCE(?, extra_numbers), numbers_offer = '' WHERE id = ?`)
     .run(plan.id, base, `+${days} days`, tokens, extraNumbers, accountId);
   if (tokens) ledger(accountId, tokens, 'plan', `${note} (tokens do plano renovados)`);
 }
@@ -543,6 +573,10 @@ export function settlePayment(paymentId, how = 'pix') {
     const annual = !!info.annual;
     const extra = Math.max(0, Number(info.extra_numbers) || 0);
     if (plan) grantPlan(p.user_id, plan, annual ? 365 : plan.days, `Plano ${plan.name}${annual ? ' anual' : ''}${extra ? ` + ${extra} número(s) extra(s)` : ''} pago (${how})`, annual ? 12 : 1, extra);
+  } else if (p.kind === 'numbers') {
+    // Aumento de números pago: passa a valer na hora, até o fim do plano atual.
+    const info = JSON.parse(p.payer || '{}');
+    db.prepare("UPDATE users SET extra_numbers = ?, numbers_offer = '' WHERE id = ?").run(Math.max(0, Number(info.extra_total) || 0), p.user_id);
   } else {
     const pack = db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
     const tokens = pack?.tokens || Number(JSON.parse(p.payer || '{}').tokens) || 0;
@@ -618,8 +652,13 @@ billingRouter.get('/billing/payments', ownerOnly, (req, res) => {
 billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
   if (!payReady()) throw fail(409, 'O pagamento online ainda não foi configurado. Fale com o suporte para ativar seu plano.');
   const b = req.body || {};
-  const kind = b.kind === 'pack' ? 'pack' : 'plan';
-  const item = kind === 'plan'
+  const kind = b.kind === 'pack' ? 'pack' : b.kind === 'numbers' ? 'numbers' : 'plan';
+  let offer = null;
+  if (kind === 'numbers') {
+    offer = billingState(req.user.id).numbers_offer;
+    if (!offer) throw fail(404, 'Não há aumento de números esperando pagamento nesta conta.');
+  }
+  const item = kind === 'numbers' ? db.prepare('SELECT * FROM plans WHERE id = ?').get(accountRow(req.user.id).plan_id) : kind === 'plan'
     ? db.prepare('SELECT * FROM plans WHERE id = ? AND active = 1').get(Number(b.item_id))
     : db.prepare('SELECT * FROM token_packs WHERE id = ? AND active = 1').get(Number(b.item_id));
   if (!item) throw fail(404, kind === 'plan' ? 'Plano não encontrado.' : 'Pacote não encontrado.');
@@ -634,17 +673,20 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
   const recent = db.prepare("SELECT COUNT(*) AS n FROM payments WHERE user_id = ? AND created_at > datetime('now', '-1 hour')").get(req.user.id).n;
   if (recent >= 10) throw fail(429, 'Muitas tentativas de pagamento. Espere um pouco e tente de novo.');
 
+  if (kind === 'numbers' && !offer.amount_cents) throw fail(400, 'Este aumento não tem valor a pagar.');
   const annual = kind === 'plan' && b.period === 'anual';
   if (annual && !item.annual_price_cents) throw fail(400, 'Este plano não tem opção anual.');
   // Números de WhatsApp a mais que os do plano: cada um custa o valor de "número extra" por mês (x12 no anual).
   const numbers = kind === 'plan' ? Math.min(item.max_connections + 50, Math.max(item.max_connections, Math.round(Number(b.numbers) || item.max_connections))) : 0;
   const extra = kind === 'plan' ? numbers - item.max_connections : 0;
   const extraCents = extra * platform().extra_number_cents * (annual ? 12 : 1);
-  const amount = (annual ? item.annual_price_cents : item.price_cents) + extraCents;
-  const description = kind === 'plan'
+  const amount = kind === 'numbers' ? offer.amount_cents : (annual ? item.annual_price_cents : item.price_cents) + extraCents;
+  const description = kind === 'numbers'
+    ? `Zayed AI · ${offer.add} ${offer.add === 1 ? 'número extra' : 'números extras'} no plano ${item.name} (total ${offer.total} números, até ${String(offer.plan_until).slice(0, 10).split('-').reverse().join('/')})`
+    : kind === 'plan'
     ? `Zayed AI · Plano ${item.name} (${annual ? 'anual, 365 dias' : `${item.days} dias`})${extra ? ` + ${extra} ${extra === 1 ? 'número extra' : 'números extras'}` : ''}`
     : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
-  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}) };
+  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}), ...(kind === 'numbers' ? { extra_total: offer.extra, numbers_total: offer.total } : {}) };
   const { lastInsertRowid } = db
     .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(req.user.id, kind, item.id, description, amount, 'pending', JSON.stringify(payer));
@@ -713,7 +755,8 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
       const st = billingState(a.id);
       return { id: a.id, name: a.name, email: a.email, created_at: a.created_at, plan: name[a.plan_id] || null, plan_until: a.plan_until,
         active: st.active, trial: st.trial, super: st.super, principal: st.principal, platform_admin: !!a.platform_admin, unlimited: !!a.unlimited,
-        tokens: a.plan_tokens + a.extra_tokens, members: members.filter((m) => m.account_id === a.id) };
+        tokens: a.plan_tokens + a.extra_tokens, members: members.filter((m) => m.account_id === a.id),
+        numbers: st.active && !st.unlimited && !st.super ? st.limits.connections : null, extra_numbers: st.extra_numbers || 0, numbers_offer: st.numbers_offer };
     }),
     payments: db.prepare(`SELECT p.*, u.name AS user_name, u.email AS user_email FROM payments p JOIN users u ON u.id = p.user_id
       ORDER BY p.id DESC LIMIT 100`).all().map((x) => ({ ...paymentOut(x), user_name: x.user_name, user_email: x.user_email })),
@@ -838,6 +881,35 @@ billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
   if (b.unlimited !== undefined) db.prepare('UPDATE users SET unlimited = ? WHERE id = ?').run(b.unlimited ? 1 : 0, a.id);
   if (b.end_plan) db.prepare("UPDATE users SET plan_until = datetime('now', '-1 second') WHERE id = ?").run(a.id); // encerrar um teste conta como "teste acabou"
   res.json(billingState(a.id));
+}));
+
+// Aumentar (ou diminuir) os números de WhatsApp de um cliente no meio do plano.
+billingRouter.get('/admin/accounts/:id/numbers', superOnly, wrap(async (req, res) => {
+  const q = numbersQuote(Number(req.params.id), req.query.total);
+  if (!q) throw fail(400, 'Essa conta não tem um plano pago ativo.');
+  res.json(q);
+}));
+billingRouter.post('/admin/accounts/:id/numbers', superOnly, wrap(async (req, res) => {
+  const a = db.prepare('SELECT * FROM users WHERE id = ? AND account_id IS NULL').get(req.params.id);
+  if (!a) throw fail(404, 'Conta não encontrada.');
+  const b = req.body || {};
+  if (b.mode === 'cancel') {
+    db.prepare("UPDATE users SET numbers_offer = '' WHERE id = ?").run(a.id);
+    return res.json({ ok: true });
+  }
+  const q = numbersQuote(a.id, b.total);
+  if (!q) throw fail(400, 'Essa conta não tem um plano pago ativo. Dê ou renove um plano primeiro.');
+  if (q.add === 0) throw fail(400, `O cliente já tem ${q.total} ${q.total === 1 ? 'número' : 'números'}.`);
+  // Sem cobrança (diminuir, ou já recebido por fora): muda na hora.
+  if (b.mode === 'free' || q.add < 0) {
+    db.prepare("UPDATE users SET extra_numbers = ?, numbers_offer = '' WHERE id = ?").run(q.extra, a.id);
+    return res.json({ ok: true, applied: true, total: q.total });
+  }
+  // Com cobrança: o cliente vê o aviso no painel e paga por Pix ou cartão; ao confirmar, os números são liberados.
+  const amount = b.amount !== undefined && String(b.amount).trim() !== '' ? int(Number(String(b.amount).replace(/\./g, '').replace(',', '.')) * 100, 100, 1e8) : q.amount_cents;
+  if (!amount) throw fail(400, 'Defina um valor para a cobrança, ou libere sem cobrar.');
+  db.prepare('UPDATE users SET numbers_offer = ? WHERE id = ?').run(JSON.stringify({ ...q, amount_cents: amount, amount: reais(amount), created_at: new Date().toISOString() }), a.id);
+  res.json({ ok: true, charged: true, amount: reais(amount) });
 }));
 
 // Pagamento recebido por fora (transferência, dinheiro): libera na mão.

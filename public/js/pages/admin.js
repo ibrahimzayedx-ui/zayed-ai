@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110647';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110647';
-import { locale } from '../i18n.js?v=202612110647';
+import { api, url, query, apiUrl } from '../api.js?v=202612110658';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110658';
+import { locale } from '../i18n.js?v=202612110658';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -49,6 +49,7 @@ export default {
         <td>${a.super || a.unlimited ? '∞' : num(a.tokens)}</td>
         <td>${date(a.created_at)}</td>
         <td class="nowrap">${a.principal ? '' : `<button class="btn btn-sm" data-acc="${a.id}">Gerenciar</button>`}
+          ${a.numbers ? `<button class="btn btn-sm" data-nums="${a.id}" title="Aumentar os números de WhatsApp do plano">${icon('wifi')} ${a.numbers} ${a.numbers === 1 ? 'número' : 'números'}${a.numbers_offer ? ' <span class="badge warn">a pagar</span>' : ''}</button>` : ''}
           ${d.me_principal && !a.principal ? `<button class="btn btn-sm btn-ghost btn-icon btn-danger" data-delacc="${a.id}" title="Excluir conta">${icon('trash')}</button>` : ''}</td></tr>
         ${a.members.map((m) => `<tr class="sub-row"><td colspan="5"><span class="muted">↳</span> ${esc(m.name)} <span class="muted small">${esc(m.email)} · ${ROLE[m.role] || esc(m.role)}${m.active ? '' : ' · desativado'}</span></td>
           <td>${d.me_principal ? `<button class="btn btn-sm btn-ghost btn-icon btn-danger" data-delmem="${m.id}" title="Excluir usuário">${icon('trash')}</button>` : ''}</td></tr>`).join('')}`).join('')}
@@ -128,6 +129,56 @@ export default {
       </form>`;
     };
 
+    // Aumentar os números do plano de um cliente: com cobrança proporcional (ele paga no painel) ou liberando na hora.
+    function numbersModal(a) {
+      const o = a.numbers_offer;
+      const p = modal({
+        title: `Números de WhatsApp · ${a.name}`,
+        body: `<p class="muted small">Plano ${esc(a.plan || '')} até ${date(a.plan_until)} · hoje com <b>${a.numbers}</b> ${a.numbers === 1 ? 'número' : 'números'}.</p>
+          ${o ? `<div class="notice">${icon('clock')}<span>Já existe uma cobrança esperando o cliente: ${o.total} números por <b>${esc(o.amount)}</b>. <button type="button" class="btn btn-sm btn-ghost" data-cancel-offer>Cancelar cobrança</button></span></div>` : ''}
+          <div class="num-pick"><div><b>Passar para</b><span class="muted small" id="nqHint">números no total</span></div>
+            <div class="stepper"><button type="button" data-step="-1">−</button><b id="nqVal">${o ? o.total : a.numbers + 1}</b><button type="button" data-step="1">+</button></div></div>
+          <div class="nq-box" id="nqBox"><span class="spinner sm"></span></div>
+          <label class="check-row"><input type="radio" name="mode" value="charge" checked /> <span><b>Cobrar do cliente</b>: ele vê um aviso no painel e paga por Pix ou cartão; os números são liberados na hora em que o pagamento for confirmado.</span></label>
+          <div class="field" id="nqAmountField" style="margin-left:28px"><label>Valor a cobrar (R$)</label><input class="input" name="amount" inputmode="decimal" placeholder="valor sugerido" /><span class="hint">Deixe vazio para usar o valor sugerido acima.</span></div>
+          <label class="check-row"><input type="radio" name="mode" value="free" /> <span><b>Liberar agora, sem cobrar</b> (já recebeu por fora, ou é cortesia)</span></label>`,
+        confirm: 'Aplicar',
+        onConfirm: async (f) => {
+          const total = Number(f.querySelector('#nqVal').textContent);
+          const r = await api(`/admin/accounts/${a.id}/numbers`, { method: 'POST', body: { total, mode: f.mode.value, amount: f.amount.value } });
+          toast(r.applied ? `Pronto: agora a conta tem ${r.total} números.` : `Cobrança de ${r.amount} criada. O cliente vai ver o aviso para pagar.`);
+          await load();
+        },
+      });
+      const f = document.querySelector('.modal-back:last-child form');
+      let total = Number(f.querySelector('#nqVal').textContent);
+      const quote = async () => {
+        f.querySelector('#nqVal').textContent = total;
+        const box = f.querySelector('#nqBox');
+        try {
+          const q = await api(`/admin/accounts/${a.id}/numbers?total=${total}`);
+          total = q.total;
+          f.querySelector('#nqVal').textContent = q.total;
+          box.innerHTML = q.add > 0
+            ? `${q.add} ${q.add === 1 ? 'número a mais' : 'números a mais'} × R$ ${money(q.unit_cents)}/mês × ${q.months} ${q.months === 1 ? 'mês restante' : 'meses restantes'} (${q.days_left} dias até o fim do plano) = <b>R$ ${money(q.amount_cents)}</b>`
+            : q.add < 0 ? `Vai diminuir ${-q.add} ${q.add === -1 ? 'número' : 'números'}. Isso é feito na hora, sem cobrança nem devolução.` : 'É a mesma quantidade que o cliente já tem.';
+          f.amount.placeholder = q.add > 0 ? money(q.amount_cents) : '';
+          f.querySelector('#nqAmountField').hidden = q.add <= 0;
+        } catch (er) {
+          box.textContent = er.message;
+        }
+      };
+      f.querySelectorAll('[data-step]').forEach((b) => (b.onclick = () => { total = Math.max(1, total + Number(b.dataset.step)); quote(); }));
+      f.querySelector('[data-cancel-offer]')?.addEventListener('click', async () => {
+        await api(`/admin/accounts/${a.id}/numbers`, { method: 'POST', body: { mode: 'cancel' } });
+        toast('Cobrança cancelada.');
+        f.querySelector('[data-cancel]').click();
+        await load();
+      });
+      quote();
+      return p;
+    }
+
     function planForm(p = {}) {
       return `<div class="grid-2">
         <div class="field"><label>Nome</label><input class="input" name="name" value="${esc(p.name || '')}" /></div>
@@ -189,6 +240,8 @@ export default {
             await load();
           } });
         }
+        const nb = e.target.closest('[data-nums]');
+        if (nb) return numbersModal(d.accounts.find((x) => x.id === Number(nb.dataset.nums)));
         const acc = e.target.closest('[data-acc]');
         if (acc) {
           const a = d.accounts.find((x) => x.id === Number(acc.dataset.acc));
