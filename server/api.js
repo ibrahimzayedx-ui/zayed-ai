@@ -6,7 +6,7 @@ import { db, MEDIA_DIR } from './db.js';
 import { requireAuth, roleGuard, getSettings } from './auth.js';
 import { subscribe, publish } from './events.js';
 import * as wa from './whatsapp.js';
-import { getContact, getTestContact, sendToContact, sendMediaToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact } from './chat.js';
+import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact } from './chat.js';
 import { resetRun, startFlow } from './flowEngine.js';
 import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
 import { recordTagSales } from './sales.js';
@@ -128,7 +128,7 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
   const rows = db
     .prepare('SELECT * FROM messages WHERE contact_id = ? AND id < ? ORDER BY id DESC LIMIT 100')
     .all(contact.id, before);
-  res.json({ contact, messages: decorate(rows.reverse()) });
+  res.json({ contact, messages: decorate(rows.reverse()), window: contact.is_test ? null : wa.cloudWindow(req.user.id, contact) });
   queueAvatars([contact]);
   wa.watchPresence(req.user.id, [contact], contact).catch(() => {});
 }));
@@ -138,6 +138,13 @@ const quotedParam = (b) => (Number(b?.quoted_id) > 0 ? Number(b.quoted_id) : nul
 api.post('/chats/:id/messages', wrap(async (req, res) => {
   if (!canSee(req, getContact(req.user.id, req.params.id))) throw fail(404, 'Conversa não encontrada.');
   res.status(201).json(await sendToContact(req.user.id, Number(req.params.id), req.body?.body, 'manual', { quotedId: quotedParam(req.body), sentBy: req.member.id }));
+}));
+
+// Modelo aprovado (números da API oficial), para chamar o cliente fora da janela de 24 horas.
+api.post('/chats/:id/template', wrap(async (req, res) => {
+  if (!canSee(req, getContact(req.user.id, req.params.id))) throw fail(404, 'Conversa não encontrada.');
+  const b = req.body || {};
+  res.status(201).json(await sendTemplateToContact(req.user.id, Number(req.params.id), { name: b.name, language: b.language, params: b.params, body: b.body, sentBy: req.member.id }));
 }));
 
 // Envia um arquivo (já enviado para /media) ou um áudio gravado.

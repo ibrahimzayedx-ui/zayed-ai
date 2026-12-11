@@ -1,6 +1,6 @@
 // Funções que dependem do plano da conta (Administração › Planos decide o que cada plano libera).
-import { auth } from './api.js?v=202612110925';
-import { icon } from './ui.js?v=202612110925';
+import { auth } from './api.js?v=202612111728';
+import { icon } from './ui.js?v=202612111728';
 
 export const FEATURE_LABEL = {
   flows: 'Fluxos de automação',

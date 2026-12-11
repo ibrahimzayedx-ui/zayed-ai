@@ -1,12 +1,12 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api, query } from '../api.js?v=202612110925';
+import { api, query } from '../api.js?v=202612111728';
 
 // Situação da entrega (Correios)
 const TRK = { posted: ['Postado', 'trk-posted'], in_transit: ['Em trânsito', 'trk-transit'], out_for_delivery: ['Saiu para entrega', 'trk-out'], pickup: ['Aguardando retirada', 'trk-pickup'], delivered: ['Entregue', 'trk-done'], issue: ['Problema na entrega', 'trk-issue'], returned: ['Devolvido', 'trk-issue'] };
 const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110925';
-import { periodPicker } from '../period.js?v=202612110925';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110925';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612111728';
+import { periodPicker } from '../period.js?v=202612111728';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612111728';
 
 export default {
   mount(root) {

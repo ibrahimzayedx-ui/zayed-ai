@@ -1,7 +1,7 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { api, url } from '../api.js?v=202612110925';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612110925';
-import { locale } from '../i18n.js?v=202612110925';
+import { api, url, apiUrl } from '../api.js?v=202612111728';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612111728';
+import { locale } from '../i18n.js?v=202612111728';
 
 export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
@@ -48,7 +48,13 @@ export default {
         body = `<div class="qr-placeholder"><div><div class="spinner"></div>${c.status === 'syncing' ? 'Sincronizando as conversas…' : esc(c.note || 'Abrindo o WhatsApp Web…')}</div></div>`;
       } else if (c.status !== 'connected') {
         body = `${c.error ? `<div class="alert">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
-          <button class="btn btn-primary btn-block" data-connect>${icon('qr')} Ler QR code</button>`;
+          ${c.kind === 'cloud'
+            ? `<button class="btn btn-primary btn-block" data-cloud>${icon('key')} ${c.cloud?.phone_id ? 'Revisar dados da API' : 'Informar dados da API'}</button>${c.cloud?.phone_id ? `<button class="btn btn-sm btn-block" data-connect style="margin-top:8px">${icon('refresh')} Tentar conectar de novo</button>` : ''}`
+            : `<button class="btn btn-primary btn-block" data-connect>${icon('qr')} Ler QR code</button>`}`;
+      } else if (c.kind === 'cloud') {
+        const Q = { GREEN: ['ok', 'Alta'], YELLOW: ['warn', 'Média'], RED: ['bad', 'Baixa'] }[c.cloud?.quality] || ['', 'sem dados'];
+        body = `<div class="cloud-mini"><span>Qualidade do número: <b class="q-${Q[0]}">${Q[1]}</b></span>${c.cloud?.verified_name ? `<span>Nome na Meta: <b>${esc(c.cloud.verified_name)}</b></span>` : ''}</div>
+          <button class="btn btn-sm btn-block" data-hook>${icon('link')} Dados do webhook</button>`;
       }
       return `<div class="conn-card2" data-id="${c.id}" style="--cc:${color}">
         <div class="cc-top">
@@ -57,7 +63,7 @@ export default {
         </div>
         <div class="cc-id">
           <div class="cc-logo">${icon('whatsapp')}</div>
-          <div><b>WhatsApp</b><div class="muted small">${c.status === 'connected' ? 'Conectado pelo WhatsApp Web' : 'Sem conexão no momento'}</div></div>
+          <div><b>WhatsApp</b>${c.kind === 'cloud' ? ' <span class="badge badge-blue">API oficial</span>' : ''}<div class="muted small">${c.status === 'connected' ? (c.kind === 'cloud' ? 'Conectado pela API oficial da Meta' : 'Conectado pelo WhatsApp Web') : 'Sem conexão no momento'}</div></div>
         </div>
         <h3 class="cc-name"><span class="cc-color"></span>${esc(c.name)}</h3>
         <div class="muted small cc-meta">${c.phone ? `Número ${esc(formatPhone(c.phone))}` : 'Nenhum número ligado ainda'}${c.status === 'connected' && c.connected_at ? `<br>desde ${dateBR(c.connected_at)}` : ''}</div>
@@ -155,15 +161,69 @@ export default {
       return modal({
         title: 'Conectar número',
         body: `<div class="field"><label>Nome do número</label><input class="input" name="name" maxlength="40" placeholder="ex.: Vendas, Suporte, Loja centro" /></div>
-          <p class="hint">Depois de criar, o QR Code aparece no cartão do número.</p>`,
+          <label class="field" style="margin-bottom:6px">Como conectar</label>
+          <div class="conn-ways">
+            <label class="conn-way"><input type="radio" name="way" value="qr" checked /><span><b>${icon('qr')} QR Code</b><em>Rápido e sem custo por mensagem. Usa o WhatsApp Web, que não é oficial: há risco de o número ser bloqueado, principalmente com disparos.</em></span></label>
+            <label class="conn-way"><input type="radio" name="way" value="cloud" /><span><b>${icon('check')} API oficial da Meta</b><em>Sem risco de bloqueio por automação. Precisa de conta na Meta; respostas são grátis e mensagens de modelo são cobradas pela Meta.</em></span></label>
+          </div>`,
         confirm: 'Continuar',
         onConfirm: async (f) => {
-          const c = await api('/connections', { method: 'POST', body: { name: f.name.value } });
+          const way = f.querySelector('[name=way]:checked').value;
+          const c = await api('/connections', { method: 'POST', body: { name: f.name.value, kind: way } });
           await load();
-          await api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
+          if (way === 'cloud') setTimeout(() => cloudModal(c), 50);
+          else await api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
         },
       });
     };
+
+    // Endereço que a Meta chama com as mensagens recebidas (passa pela ponte, se houver).
+    const hookUrl = () => location.origin + apiUrl('/api/public/wacloud/webhook');
+    const copyBtn = (v) => `<button type="button" class="btn btn-sm" data-copy="${esc(v)}">${icon('copy')} Copiar</button>`;
+    function hookInfo(c) {
+      return modal({
+        title: 'Webhook da API oficial',
+        wide: true,
+        body: `<p class="muted small" style="margin-top:0">No painel da Meta (developers.facebook.com › seu app › WhatsApp › Configuração), em <b>Webhook</b>, clique em <b>Editar</b> e cole:</p>
+          <div class="field"><label>URL de retorno de chamada</label><div class="copy-row"><input class="input mono" readonly value="${esc(hookUrl())}" />${copyBtn(hookUrl())}</div></div>
+          <div class="field"><label>Token de verificação</label><div class="copy-row"><input class="input mono" readonly value="${esc(c.cloud?.verify_token || '')}" />${copyBtn(c.cloud?.verify_token || '')}</div></div>
+          <p class="muted small">Depois, em <b>Campos do webhook</b>, assine o campo <b>messages</b>. Pronto: as mensagens dos clientes começam a chegar no chat do Zayed AI.</p>`,
+        confirm: 'Fechar',
+        onConfirm: () => {},
+      });
+    }
+    function cloudModal(c) {
+      const has = !!c.cloud?.phone_id;
+      return modal({
+        title: `API oficial · ${c.name}`,
+        wide: true,
+        body: `<ol class="cloud-steps muted small">
+            <li>Em <b>developers.facebook.com</b>, crie um app do tipo <b>Empresa</b> e adicione o produto <b>WhatsApp</b>.</li>
+            <li>Em <b>WhatsApp › Configuração da API</b>, adicione e verifique o número da empresa. Copie o <b>ID do número de telefone</b> e o <b>ID da conta do WhatsApp Business</b>.</li>
+            <li>No <b>Gerenciador de Negócios › Usuários do sistema</b>, crie um usuário administrador, dê acesso ao app e à conta do WhatsApp e gere um <b>token permanente</b> com as permissões <code>whatsapp_business_messaging</code> e <code>whatsapp_business_management</code>.</li>
+          </ol>
+          <div class="row-2">
+            <div class="field"><label>ID do número de telefone</label><input class="input mono" name="phone_id" inputmode="numeric" value="${esc(c.cloud?.phone_id || '')}" placeholder="ex.: 1234567890123" /></div>
+            <div class="field"><label>ID da conta do WhatsApp Business</label><input class="input mono" name="waba_id" inputmode="numeric" value="${esc(c.cloud?.waba_id || '')}" placeholder="ex.: 9876543210987" /></div>
+          </div>
+          <div class="field"><label>Token de acesso permanente</label><input class="input mono" type="password" name="token" autocomplete="off" placeholder="${has ? 'Deixe vazio para manter o atual' : 'EAA…'}" /></div>
+          <div class="field"><label>Chave secreta do app <span class="muted">(opcional, recomendado)</span></label><input class="input mono" type="password" name="app_secret" autocomplete="off" placeholder="${c.cloud?.has_secret ? 'Deixe vazio para manter a atual' : 'Configurações do app › Básico › Chave secreta'}" />
+            <span class="hint">Com ela, o sistema só aceita avisos assinados pela Meta.</span></div>`,
+        confirm: 'Salvar e conectar',
+        onConfirm: async (f) => {
+          const r = await api(`/connections/${c.id}/cloud`, { method: 'PUT', body: { phone_id: f.phone_id.value, waba_id: f.waba_id.value, token: f.token.value, app_secret: f.app_secret.value || undefined } });
+          await load();
+          if (r.status === 'error') throw new Error(r.error || 'Não foi possível conectar.');
+          toast('Número oficial conectado. Falta só colar o webhook no painel da Meta.', 'ok');
+          setTimeout(() => hookInfo(r), 50);
+        },
+      });
+    }
+    root.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-copy]');
+      if (!b) return;
+      navigator.clipboard?.writeText(b.dataset.copy).then(() => toast('Copiado.'), () => {});
+    });
 
     root.addEventListener('click', async (e) => {
       if (!e.target.closest('.conn-menu')) closeMenu();
@@ -185,8 +245,10 @@ export default {
         if (m === 'rename') rename(c);
         else if (m === 'color') pickColor(c);
         else if (m === 'qr') act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));
+        else if (m === 'cloud') cloudModal(c);
+        else if (m === 'hook') hookInfo(c);
         else if (m === 'disconnect') {
-          if (await confirmDialog(`Desconectar "${c.name}"?`, 'As mensagens deste número param de chegar até você ler o QR Code de novo.', 'Desconectar')) act(() => api(`/connections/${c.id}/disconnect`, { method: 'POST' }));
+          if (await confirmDialog(`Desconectar "${c.name}"?`, c.kind === 'cloud' ? 'O sistema para de enviar e receber por este número oficial até você conectar de novo.' : 'As mensagens deste número param de chegar até você ler o QR Code de novo.', 'Desconectar')) act(() => api(`/connections/${c.id}/disconnect`, { method: 'POST' }));
         } else if (m === 'remove') {
           if (await confirmDialog(`Remover "${c.name}"?`, 'O número é desconectado e sai da conta. As conversas continuam guardadas.', 'Remover')) act(() => api(`/connections/${c.id}`, { method: 'DELETE' }));
         }
@@ -200,11 +262,16 @@ export default {
         wrap.insertAdjacentHTML('beforeend', `<div class="conn-menu dropdown">
           <button class="dd-item" data-m="rename">${icon('edit')}<span>Renomear</span></button>
           <button class="dd-item" data-m="color">${icon('palette')}<span>Escolher cor</span></button>
-          ${c.status === 'connected' ? `<button class="dd-item" data-m="disconnect">${icon('logout')}<span>Desconectar</span></button>` : `<button class="dd-item" data-m="qr">${icon('qr')}<span>Ler QR code</span></button>`}
+          ${c.kind === 'cloud' ? `<button class="dd-item" data-m="cloud">${icon('key')}<span>Dados da API oficial</span></button><button class="dd-item" data-m="hook">${icon('link')}<span>Dados do webhook</span></button>` : ''}
+          ${c.status === 'connected' ? `<button class="dd-item" data-m="disconnect">${icon('logout')}<span>Desconectar</span></button>` : c.kind === 'cloud' ? '' : `<button class="dd-item" data-m="qr">${icon('qr')}<span>Ler QR code</span></button>`}
           <div class="dd-sep"></div>
           <button class="dd-item danger" data-m="remove">${icon('trash')}<span>Remover conexão</span></button>
         </div>`);
         openMenu = wrap.querySelector('.conn-menu');
+      } else if (e.target.closest('[data-cloud]')) {
+        cloudModal(c);
+      } else if (e.target.closest('[data-hook]')) {
+        hookInfo(c);
       } else if (e.target.closest('[data-connect]')) {
         e.target.closest('button').disabled = true;
         act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));

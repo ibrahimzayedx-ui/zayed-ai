@@ -116,6 +116,21 @@ export async function sendToContact(userId, contactId, body, source = 'manual', 
   return recordMessage(userId, contact, 'out', text, source, { waMsgId, quotedId: q.quotedId, ack: contact.is_test ? 1 : 0, sentBy });
 }
 
+/** Modelo aprovado da API oficial (chama o cliente mesmo fora da janela de 24 horas). */
+export async function sendTemplateToContact(userId, contactId, { name, language, params = [], body = '', sentBy = null }) {
+  const contact = getContact(userId, contactId);
+  if (!contact) throw err(404, 'Contato não encontrado.');
+  if (!name || !language) throw err(400, 'Escolha um modelo.');
+  const list = (Array.isArray(params) ? params : []).map((p) => String(p ?? '').trim().slice(0, 1000));
+  if (list.some((p) => !p)) throw err(400, 'Preencha todos os campos do modelo.');
+  let waMsgId = null;
+  if (!contact.is_test) waMsgId = await wa.sendTemplate(userId, chatIdOf(contact), String(name), String(language), list);
+  // No chat aparece o texto do modelo já preenchido.
+  let i = 0;
+  const text = String(body || name).replace(/\{\{\s*\w+\s*\}\}/g, () => list[i++] ?? '').slice(0, 4096);
+  return recordMessage(userId, contact, 'out', text, 'manual', { waMsgId, ack: contact.is_test ? 1 : 0, sentBy });
+}
+
 export const MEDIA_KINDS = { image: 'imagem', video: 'vídeo', audio: 'áudio', document: 'documento' };
 
 export function mediaKind(mime) {

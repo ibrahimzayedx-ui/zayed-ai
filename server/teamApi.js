@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
+import { saveCloud, listTemplates } from './waCloud.js';
 import { limitsOf, billingState, planGate } from './billing.js';
 
 const wrap = (fn) => async (req, res) => {
@@ -165,7 +166,7 @@ teamRouter.get('/connections', (req, res) => {
 });
 
 teamRouter.post('/connections', adminOnly, wrap(async (req, res) => {
-  const id = wa.createConnection(req.user.id, req.body?.name);
+  const id = wa.createConnection(req.user.id, req.body?.name, req.body?.kind);
   publish(req.user.id, 'wa', wa.getStatus(req.user.id));
   res.status(201).json(wa.listConnections(req.user.id).find((c) => c.id === id));
 }));
@@ -186,6 +187,23 @@ teamRouter.patch('/connections/:id', adminOnly, wrap(async (req, res) => {
   db.prepare('UPDATE connections SET name = ?, color = ?, paused = ? WHERE id = ?').run(name, color, paused, c.id);
   publish(req.user.id, 'wa', wa.getStatus(req.user.id));
   res.json(wa.listConnections(req.user.id).find((x) => x.id === c.id));
+}));
+
+// API oficial da Meta: salva os dados (testados na hora) e conecta.
+teamRouter.put('/connections/:id/cloud', adminOnly, wrap(async (req, res) => {
+  const c = ownConnection(req);
+  if (c.kind !== 'cloud' && c.phone && c.status === 'connected') throw fail(409, 'Este número está conectado por QR Code. Crie uma conexão nova para a API oficial.');
+  await saveCloud(c.id, req.body || {});
+  res.json(await wa.connect(c.id));
+}));
+// Modelos aprovados (para conversas da API oficial fora da janela de 24 horas). Qualquer atendente pode usar.
+teamRouter.get('/connections/:id/templates', wrap(async (req, res) => {
+  const c = ownConnection(req);
+  if (c.kind !== 'cloud') throw fail(400, 'Modelos só existem nos números ligados pela API oficial.');
+  if (process.env.WA_FAKE === '1' && !process.env.WACLOUD_API) {
+    return res.json({ templates: [{ name: 'retomar_conversa', language: 'pt_BR', category: 'UTILITY', body: 'Olá {{1}}! Vi que você falou com a gente. Posso ajudar em algo?', vars: 1 }] });
+  }
+  res.json({ templates: await listTemplates(c) });
 }));
 
 teamRouter.post('/connections/:id/connect', adminOnly, wrap(async (req, res) => res.json(await wa.connect(ownConnection(req).id))));

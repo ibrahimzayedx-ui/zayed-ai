@@ -6,6 +6,7 @@ import { db, DATA_DIR } from './db.js';
 import { publish } from './events.js';
 import { limitsOf } from './billing.js';
 import { upsertWaContact, receive, saveIncomingMedia, applyAck, applyRemoteChange } from './chat.js';
+import { cloudClient, cloudPublic, checkCloud, windowOf } from './waCloud.js';
 
 // WA_FAKE=1: modo de desenvolvimento sem WhatsApp de verdade. Os envios só são registrados e as
 // confirmações (entregue, lida) chegam sozinhas. Serve para testar o chat sem mandar nada a ninguém.
@@ -116,7 +117,7 @@ export function listConnections(userId) {
 }
 
 function connStatus(row) {
-  const extra = { color: row.color || null, paused: !!row.paused, default_flow_id: row.default_flow_id || null, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
+  const extra = { kind: row.kind || 'qr', cloud: cloudPublic(row), color: row.color || null, paused: !!row.paused, default_flow_id: row.default_flow_id || null, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
   if (FAKE) return { id: row.id, name: row.name, status: 'connected', qr: null, phone: row.phone || `55000000000${row.id}`, error: null, fake: true, ...extra };
   const s = state(row.id);
   return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, note: s.status === 'starting' ? s.note || null : null, ...extra };
@@ -127,7 +128,7 @@ export function maxConnections(userId) {
   return Math.min(MAX_CONNECTIONS, limitsOf(userId).connections);
 }
 
-export function createConnection(userId, name) {
+export function createConnection(userId, name, kind = 'qr') {
   const n = db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(userId).n;
   const max = maxConnections(userId);
   if (n >= max) {
@@ -135,8 +136,8 @@ export function createConnection(userId, name) {
   }
   const key = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO connections (user_id, name, session_key) VALUES (?, ?, ?)')
-    .run(userId, String(name || '').trim().slice(0, 40) || (n ? `Número ${n + 1}` : 'Principal'), key);
+    .prepare('INSERT INTO connections (user_id, name, session_key, kind) VALUES (?, ?, ?, ?)')
+    .run(userId, String(name || '').trim().slice(0, 40) || (n ? `Número ${n + 1}` : 'Principal'), key, kind === 'cloud' ? 'cloud' : 'qr');
   return Number(lastInsertRowid);
 }
 
@@ -181,6 +182,7 @@ export async function connect(cid) {
   const row = connRow(cid);
   if (!row) throw Object.assign(new Error('Número não encontrado.'), { status: 404 });
   if (FAKE) return connStatus(row);
+  if (row.kind === 'cloud') return connectCloud(row);
   const s = state(cid);
   if (s.client || ['starting', 'qr', 'syncing'].includes(s.status)) return connStatus(row);
   s.manualStop = false;
@@ -353,6 +355,40 @@ export async function connect(cid) {
   });
 
   return connStatus(row);
+}
+
+/** Número pela API oficial da Meta: confere o token e passa a enviar pela API (sem navegador). */
+async function connectCloud(row) {
+  const cid = row.id;
+  const s = state(cid);
+  s.manualStop = false;
+  setStatus(cid, 'starting', { qr: null, note: 'Conferindo os dados na Meta…' });
+  try {
+    const phone = await checkCloud(row);
+    s.client = cloudClient(connRow(cid));
+    setStatus(cid, 'connected', { qr: null, phone });
+  } catch (e) {
+    s.client = null;
+    setStatus(cid, 'error', { error: e.message });
+  }
+  return connStatus(connRow(cid));
+}
+
+/** Conversa num número da API oficial: se a janela de 24 horas está aberta. null = número comum (QR Code). */
+export function cloudWindow(userId, contact) {
+  const chatId = contact.wa_id || `${contact.phone}@c.us`;
+  const cid = contact.connection_id || db.prepare('SELECT id FROM connections WHERE user_id = ? ORDER BY id LIMIT 1').get(userId)?.id;
+  const row = cid && connRow(cid);
+  if (!row || row.kind !== 'cloud') return null;
+  return { connection_id: row.id, ...windowOf(userId, chatId) };
+}
+
+/** Envia um modelo aprovado (API oficial): o único jeito de chamar o cliente fora da janela de 24 horas. */
+export async function sendTemplate(userId, chatId, name, language, params) {
+  if (FAKE) return fakeSend(userId, chatId);
+  const client = clientFor(userId, chatId);
+  if (!client.cloud) throw Object.assign(new Error('Modelos só existem nos números ligados pela API oficial.'), { status: 400 });
+  return idOf((await client.sendTemplate(chatId, name, language, params))?.id);
 }
 
 /** O id das mensagens às vezes vem como texto e às vezes como objeto. */

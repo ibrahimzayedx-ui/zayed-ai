@@ -1602,4 +1602,24 @@ a.fp-defaults { text-decoration: none; }
 .tr-last .warn-t { color: var(--warn); }
 @keyframes trPulse { 50% { box-shadow: 0 0 0 7px transparent; } }
 @media (max-width: 640px) { .tr-head { flex-direction: column; } .tr-list { grid-template-columns: 1fr; } }
+/* Conexões: QR Code ou API oficial */
+.conn-ways { display: grid; gap: 10px; }
+.conn-way { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.conn-way:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.conn-way input { margin-top: 3px; }
+.conn-way b { display: flex; align-items: center; gap: 6px; }
+.conn-way em { display: block; font-style: normal; font-size: 12.5px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+.cloud-steps { margin: 0 0 14px; padding-left: 18px; display: grid; gap: 6px; line-height: 1.5; }
+.cloud-mini { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+.q-ok { color: #34d399; } .q-warn { color: var(--warn); } .q-bad { color: var(--danger); }
+.copy-row { display: flex; gap: 8px; }
+.copy-row .input { flex: 1; min-width: 0; font-size: 12.5px; }
+/* Chat: janela de 24 horas da API oficial */
+.win-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 0 12px 8px; border-radius: 10px; font-size: 13px; background: var(--warn-soft); color: var(--text); }
+.win-bar.open { background: var(--accent-soft); }
+.win-bar .btn { margin-left: auto; flex-shrink: 0; }
+.tpl-list { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; }
+.tpl-item { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.tpl-item:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.tpl-item p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); white-space: pre-wrap; }
 

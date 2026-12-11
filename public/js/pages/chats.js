@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612110925';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612110925';
-import { dispatchFlow } from '../dispatch.js?v=202612110925';
-import { openSendPicker } from '../sendPicker.js?v=202612110925';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612110925';
+import { api, auth, apiUrl, url } from '../api.js?v=202612111728';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612111728';
+import { dispatchFlow } from '../dispatch.js?v=202612111728';
+import { openSendPicker } from '../sendPicker.js?v=202612111728';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612111728';
 
 const TABS = [
   ['all', 'Todas'],
@@ -417,12 +417,59 @@ export default {
     // Busca as últimas mensagens da conversa aberta e mostra o que for novo ou mudou.
     // Garante que o que você envia aparece na hora, mesmo se os avisos em tempo real não chegarem.
     let syncing = null;
+    // Números da API oficial: a janela de 24 horas (fora dela, só modelo aprovado).
+    let win = null;
+    function drawWin() {
+      const box = $('#winBar');
+      if (!box) return;
+      if (!win) return void (box.innerHTML = '');
+      const until = win.closes_at ? new Date(win.closes_at) : null;
+      box.innerHTML = win.open
+        ? `<div class="win-bar open">${icon('clock')}<span>API oficial: pode responder livremente até <b>${until.toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</b> (24 h após a última mensagem do cliente).</span></div>`
+        : `<div class="win-bar">${icon('alert')}<span>${until ? 'A janela de 24 horas fechou.' : 'Este cliente ainda não mandou mensagem.'} Pela API oficial, só dá para chamar com um <b>modelo aprovado</b>.</span><button type="button" class="btn btn-sm btn-primary" data-tpl>${icon('send')} Enviar modelo</button></div>`;
+      const b = box.querySelector('[data-tpl]');
+      if (b) b.onclick = templateModal; // preso ao botão: vale só para a conversa aberta
+    }
+    async function templateModal() {
+      let list;
+      try {
+        ({ templates: list } = await api(`/connections/${win.connection_id}/templates`));
+      } catch (e) {
+        return toast(e.message, 'error');
+      }
+      if (!list.length) return toast('Nenhum modelo aprovado nesta conta. Crie um no Gerenciador do WhatsApp da Meta e espere a aprovação.', 'error');
+      const c = contact;
+      const fields = (t) => Array.from({ length: t.vars }, (_, i) => `<div class="field"><label>Campo {{${i + 1}}}</label><input class="input" name="p${i}" ${i === 0 && c.name ? `value="${esc(c.name.split(' ')[0])}"` : ''} /></div>`).join('');
+      modal({
+        title: 'Enviar modelo aprovado',
+        wide: true,
+        text: 'Modelos são mensagens aprovadas pela Meta. Quando o cliente responder, a janela de 24 horas abre de novo e você conversa normalmente.',
+        body: `<div class="tpl-list">${list.map((t, i) => `<label class="tpl-item"><input type="radio" name="tpl" value="${i}" ${i === 0 ? 'checked' : ''} /><div><b>${esc(t.name)}</b> <span class="muted small">${esc(t.language)} · ${esc(t.category === 'MARKETING' ? 'Marketing' : t.category === 'UTILITY' ? 'Utilidade' : t.category)}</span><p>${esc(t.body)}</p></div></label>`).join('')}</div>
+          <div id="tplFields" style="margin-top:12px">${fields(list[0])}</div>`,
+        confirm: 'Enviar',
+        onConfirm: async (f) => {
+          const t = list[Number(f.querySelector('[name=tpl]:checked').value)];
+          const params = Array.from({ length: t.vars }, (_, i) => f[`p${i}`]?.value || '');
+          await api(`/chats/${c.id}/template`, { method: 'POST', body: { name: t.name, language: t.language, params, body: t.body } });
+          toast('Modelo enviado.');
+          syncOpen();
+        },
+      });
+      const back = [...document.querySelectorAll('.modal-back')].pop();
+      back?.querySelector('.tpl-list')?.addEventListener('change', (e) => {
+        back.querySelector('#tplFields').innerHTML = fields(list[Number(e.target.value)]);
+      });
+    }
     function syncOpen() {
       if (!contact || syncing) return syncing;
       const id = contact.id;
       syncing = api(`/chats/${id}/messages`)
         .then((data) => {
           if (!contact || contact.id !== id) return;
+          if (JSON.stringify(win) !== JSON.stringify(data.window || null)) {
+            win = data.window || null;
+            drawWin();
+          }
           const pos = new Map(messages.map((m, i) => [m.id, i]));
           const lastId = messages.length ? messages[messages.length - 1].id : 0;
           let changed = false, newOut = false, newIn = false;
@@ -570,6 +617,7 @@ export default {
         <div id="stageBar">${stageBar()}</div>
         <div class="messages" id="msgs">${messagesHtml()}</div>
         <div class="composer-wrap">
+          <div id="winBar"></div>
           <div class="qr-pop" id="qrPop" hidden></div>
           <div class="composer-bar" id="cBar" hidden></div>
           <div class="attach-menu" id="attachMenu" hidden>
@@ -1044,8 +1092,10 @@ export default {
         if (openId !== id) return;
         contact = data.contact;
         messages = data.messages;
+        win = data.window || null;
         hasOlder = messages.length >= 100;
         renderOpen();
+        drawWin();
         markRead();
       } catch (e) {
         toast(e.message, 'error');

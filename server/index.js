@@ -23,6 +23,7 @@ const { adminRouter } = await import('./adminApi.js');
 const { metaRouter, metaPublic } = await import('./metaAds.js');
 const { inHookRouter } = await import('./inHooks.js');
 const { startTracking } = await import('./tracking.js');
+const { cloudPublicRouter } = await import('./waCloud.js');
 
 const app = express();
 app.disable('x-powered-by');
@@ -33,7 +34,8 @@ if (BASE_PATH) app.use((req, res, next) => {
   if (req.url === BASE_PATH || req.url.startsWith(BASE_PATH + '/') || req.url.startsWith(BASE_PATH + '?')) req.url = req.url.slice(BASE_PATH.length) || '/';
   next();
 });
-app.use(express.json({ limit: '2mb' }));
+// Avisos da API oficial do WhatsApp: guarda o corpo original para conferir a assinatura da Meta.
+app.use(express.json({ limit: '5mb', verify: (req, res, buf) => { if (req.url.includes('wacloud')) req.rawBody = buf; } }));
 
 app.use((req, res, next) => {
   res.set({
@@ -47,6 +49,7 @@ app.use((req, res, next) => {
 app.use('/api/auth', authRouter);
 app.use('/api/public/billing', billingPublic); // aviso de pagamento do Mercado Pago
 app.use('/api/public', metaPublic); // volta do login com Facebook (Meta Ads)
+app.use('/api/public', cloudPublicRouter); // API oficial do WhatsApp (webhook da Meta)
 app.use('/api/public', publicRouter);
 app.use('/api/hooks', hookRouter); // avisos dos checkouts (sem login; o endereço tem um código secreto)
 app.use('/api', teamRouter);
