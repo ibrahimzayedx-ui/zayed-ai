@@ -1,8 +1,8 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612102342';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102342';
-import { dispatchFlow } from '../dispatch.js?v=202612102342';
-import { openSendPicker } from '../sendPicker.js?v=202612102342';
+import { api, auth, apiUrl, url } from '../api.js?v=202612102350';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102350';
+import { dispatchFlow } from '../dispatch.js?v=202612102350';
+import { openSendPicker } from '../sendPicker.js?v=202612102350';
 
 const TABS = [
   ['all', 'Todas'],
@@ -39,6 +39,8 @@ const STAGE_BADGE = {
   bot: '',
 };
 
+// Foto de perfil do WhatsApp por cima das iniciais (se a foto falhar, ficam as iniciais).
+const avatarImg = (c) => (c?.avatar ? `<img class="av-img" src="${apiUrl(`/api/contacts/${c.id}/avatar?v=${encodeURIComponent(c.avatar_at || '')}&token=${encodeURIComponent(auth.token || '')}`)}" alt="" loading="lazy" onerror="this.remove()" />` : '');
 const mediaUrl = (id) => apiUrl(`/api/media/${id}/file?token=${encodeURIComponent(auth.token || '')}`);
 
 function fieldsOf(c) {
@@ -264,7 +266,7 @@ export default {
           (c.tags ? `<div class="tags mini-tags">${tagChips(c.tags, tags)}</div>` : '');
         return `
         <div class="chat-item ${c.id === openId ? 'active' : ''}" data-id="${c.id}">
-          <div class="avatar">${esc(initials(contactName(c)))}</div>
+          <div class="avatar">${esc(initials(contactName(c)))}${avatarImg(c)}</div>
           <div class="meta">
             <div class="row"><span class="name">${esc(contactName(c))}</span><span class="time">${timeLabel(c.last_message_at)}</span></div>
             <div class="row"><span class="last">${esc(c.last_message || '')}</span>${c.unread ? `<span class="unread">${c.unread}</span>` : ''}</div>
@@ -317,7 +319,13 @@ export default {
       const url = mediaUrl(md.id);
       if (md.mime.startsWith('image/')) return `<a href="${url}" target="_blank" rel="noopener"><img class="msg-img" src="${url}" alt="${esc(md.original_name)}" loading="lazy" /></a>`;
       if (md.mime.startsWith('video/')) return `<video class="msg-video" src="${url}" controls preload="metadata"></video>`;
-      if (md.mime.startsWith('audio/')) return `<audio class="msg-audio" src="${url}" controls preload="metadata"></audio>`;
+      if (md.mime.startsWith('audio/')) {
+        // Áudio recebido: a foto de quem mandou ao lado do player, com o microfone.
+        const who = m.direction === 'in' && contact
+          ? `<span class="avatar audio-av">${esc(initials(contactName(contact)))}${avatarImg(contact)}<span class="audio-mic">${icon('mic')}</span></span>`
+          : '';
+        return `<div class="msg-voice">${who}<audio class="msg-audio" src="${url}" controls preload="metadata"></audio></div>`;
+      }
       return `<a class="msg-file" href="${url}" target="_blank" rel="noopener">${icon('file')}<span>${esc(md.original_name)}</span><small>${Math.max(1, Math.round(md.size / 1024))} KB</small></a>`;
     }
 
@@ -511,7 +519,7 @@ export default {
       $('#mainPane').innerHTML = `
         <div class="chat-head">
           <button class="btn btn-ghost btn-icon" id="back" aria-label="Voltar">${icon('arrowLeft')}</button>
-          <div class="avatar chat-avatar">${esc(initials(contactName(contact)))}${numberName(contact.connection_id) ? '<span class="online-dot"></span>' : ''}</div>
+          <div class="avatar chat-avatar" id="headAvatar">${esc(initials(contactName(contact)))}${avatarImg(contact)}${numberName(contact.connection_id) ? '<span class="online-dot"></span>' : ''}</div>
           <div class="meta">
             <div class="name">${esc(contactName(contact))}</div>
             <div class="small muted" id="headSub">${headSub()}</div>
@@ -891,7 +899,7 @@ export default {
       info.hidden = !infoOpen;
       info.innerHTML = `
         <button class="btn btn-ghost btn-icon info-close" id="infoClose" title="Fechar detalhes" aria-label="Fechar detalhes">${icon('x')}</button>
-        <div class="avatar">${esc(initials(contactName(contact)))}</div>
+        <div class="avatar">${esc(initials(contactName(contact)))}${avatarImg(contact)}</div>
         <h3>${esc(contactName(contact))}</h3>
         <div class="phone">${esc(formatPhone(contact.phone))}</div>
         <div class="info-row">
@@ -944,7 +952,15 @@ export default {
       else if (c.last_message_at && !c.is_test) chats.unshift(c);
       if (contact && contact.id === c.id) {
         const before = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to]);
+        const oldAvatar = `${contact.avatar}|${contact.avatar_at}`;
         contact = { ...contact, ...c };
+        if (oldAvatar !== `${contact.avatar}|${contact.avatar_at}`) {
+          // A foto de perfil chegou ou mudou: atualiza o topo, o painel e os áudios.
+          const ha = $('#headAvatar');
+          if (ha) { ha.querySelector('.av-img')?.remove(); ha.insertAdjacentHTML('beforeend', avatarImg(contact)); }
+          if (!$('#info').hidden && !$('#info').contains(document.activeElement)) renderInfo();
+          if (messages.some((m) => m.direction === 'in' && m.media?.mime?.startsWith('audio/'))) rerenderMessages(true);
+        }
         const after = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to]);
         const head = $('.chat-head .name');
         if (head) head.textContent = contactName(contact);

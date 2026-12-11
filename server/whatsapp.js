@@ -456,6 +456,26 @@ export async function editMessage(userId, chatId, waMsgId, text) {
   await clientFor(userId, chatId).editMessage(waMsgId, text);
 }
 
+/**
+ * Endereço da foto de perfil do contato no WhatsApp.
+ * null = o contato não tem foto (ou esconde); undefined = número desconectado, tentar depois.
+ */
+export async function profilePicUrl(userId, chatId) {
+  if (FAKE) return null;
+  let client;
+  try {
+    client = clientFor(userId, chatId);
+  } catch {
+    return undefined;
+  }
+  const r = await Promise.race([
+    client.getProfilePicFromServer(chatId).catch(() => null),
+    new Promise((res) => setTimeout(() => res(undefined), 10000)),
+  ]);
+  if (r === undefined) return undefined;
+  return r?.imgFull || r?.eurl || r?.img || null;
+}
+
 /** Avisa o cliente que a conversa foi lida (os tracinhos azuis). Não falha se estiver desconectado. */
 export async function sendSeen(userId, chatId) {
   if (FAKE) return;

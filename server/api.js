@@ -10,6 +10,7 @@ import { getContact, getTestContact, sendToContact, sendMediaToContact, receive,
 import { resetRun, startFlow } from './flowEngine.js';
 import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
 import { recordTagSales } from './sales.js';
+import { queueAvatars, AVATAR_DIR } from './avatars.js';
 
 /** Rotas sem login: só a leitura de fluxos compartilhados por link. */
 export const publicRouter = Router();
@@ -105,7 +106,17 @@ api.get('/chats', (req, res) => {
         ORDER BY c.last_message_at DESC LIMIT 300`
     )
     .all(req.user.id);
-  res.json(rows.filter((c) => canSee(req, c)));
+  const mine = rows.filter((c) => canSee(req, c));
+  res.json(mine);
+  queueAvatars(mine.slice(0, 60)); // fotos de perfil: as conversas mais recentes primeiro
+});
+
+/** Foto de perfil do contato (buscada no WhatsApp). */
+api.get('/contacts/:id/avatar', (req, res) => {
+  const c = getContact(req.user.id, req.params.id);
+  if (!c?.avatar || !/^c\d+\.(jpg|svg)$/.test(c.avatar)) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.sendFile(path.join(AVATAR_DIR, c.avatar), (e) => e && !res.headersSent && res.status(404).end());
 });
 
 api.get('/chats/:id/messages', wrap(async (req, res) => {
@@ -116,6 +127,7 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
     .prepare('SELECT * FROM messages WHERE contact_id = ? AND id < ? ORDER BY id DESC LIMIT 100')
     .all(contact.id, before);
   res.json({ contact, messages: decorate(rows.reverse()) });
+  queueAvatars([contact]);
 }));
 
 const quotedParam = (b) => (Number(b?.quoted_id) > 0 ? Number(b.quoted_id) : null);

@@ -190,6 +190,8 @@ function addColumn(table, def) {
 addColumn('contacts', "fields TEXT NOT NULL DEFAULT '{}'"); // variáveis guardadas pelos fluxos
 addColumn('contacts', 'in_service INTEGER NOT NULL DEFAULT 0'); // em atendimento por um humano
 addColumn('contacts', 'is_lead INTEGER NOT NULL DEFAULT 0');
+addColumn('contacts', 'avatar TEXT'); // arquivo da foto de perfil ('' = sem foto)
+addColumn('contacts', 'avatar_at TEXT'); // quando a foto foi conferida
 addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
 // Perfis das respostas prontas (um por produto, por exemplo). "Geral" é o padrão de cada conta.
 db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (
