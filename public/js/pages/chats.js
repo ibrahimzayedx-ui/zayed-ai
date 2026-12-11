@@ -1,8 +1,8 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612102339';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102339';
-import { dispatchFlow } from '../dispatch.js?v=202612102339';
-import { openSendPicker } from '../sendPicker.js?v=202612102339';
+import { api, auth, apiUrl, url } from '../api.js?v=202612102342';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102342';
+import { dispatchFlow } from '../dispatch.js?v=202612102342';
+import { openSendPicker } from '../sendPicker.js?v=202612102342';
 
 const TABS = [
   ['all', 'Todas'],
@@ -379,6 +379,52 @@ export default {
       if (!keepScroll || atBottom) scrollDown();
     }
 
+    // Busca as últimas mensagens da conversa aberta e mostra o que for novo ou mudou.
+    // Garante que o que você envia aparece na hora, mesmo se os avisos em tempo real não chegarem.
+    let syncing = null;
+    function syncOpen() {
+      if (!contact || syncing) return syncing;
+      const id = contact.id;
+      syncing = api(`/chats/${id}/messages`)
+        .then((data) => {
+          if (!contact || contact.id !== id) return;
+          const pos = new Map(messages.map((m, i) => [m.id, i]));
+          const lastId = messages.length ? messages[messages.length - 1].id : 0;
+          let changed = false, newOut = false, newIn = false;
+          for (const m of data.messages) {
+            const i = pos.get(m.id);
+            if (i === undefined) {
+              if (m.id > lastId) { messages.push(m); changed = true; m.direction === 'out' ? (newOut = true) : (newIn = true); }
+            } else if (JSON.stringify(messages[i]) !== JSON.stringify(m)) {
+              messages[i] = m;
+              changed = true;
+            }
+          }
+          if (changed) {
+            messages.sort((a, b) => a.id - b.id);
+            rerenderMessages(!newOut);
+          }
+          applyContact(data.contact);
+          if (newIn) markRead();
+        })
+        .catch(() => {})
+        .finally(() => { syncing = null; });
+      return syncing;
+    }
+
+    // Lista de conversas: pega mensagens novas de outros contatos (e toca o aviso, se ligado).
+    async function syncList() {
+      const rows = await api('/chats').catch(() => null);
+      if (!rows) return;
+      const before = new Map(chats.map((c) => [c.id, c]));
+      for (const c of rows) {
+        const known = before.get(c.id);
+        if (c.unread > (known?.unread || 0) && c.last_message_at !== known?.last_message_at) notify(c, known);
+      }
+      chats = rows;
+      renderList();
+    }
+
     function scrollDown() {
       const box = $('#msgs');
       if (box) box.scrollTop = box.scrollHeight;
@@ -594,6 +640,7 @@ export default {
           } else {
             await api(`/chats/${contact.id}/messages`, { method: 'POST', body: { body, quoted_id: sending.replyTo?.id } });
           }
+          syncOpen();
         } catch (err) {
           ta.value = body;
           ({ replyTo, editing, attach } = sending);
@@ -695,6 +742,7 @@ export default {
           await api(`/chats/${c.id}/media`, { method: 'POST', body: { media_id, as_voice: true } });
           if ($('#text')) $('#text').value = '';
           toast('Áudio enviado.');
+          syncOpen();
         },
       });
     }
@@ -714,6 +762,7 @@ export default {
           const full = digits.length <= 11 ? `55${digits}` : digits;
           await api(`/chats/${c.id}/messages`, { method: 'POST', body: { body: `📇 *${f.name.value.trim()}*\n${formatPhone(full)}\nhttps://wa.me/${full}` } });
           toast('Contato enviado.');
+          syncOpen();
         },
       });
     }
@@ -755,7 +804,7 @@ export default {
     // Janela "Enviar" (botão ⚡ ou Ctrl+Enter).
     function openPicker() {
       closeQuickReplies();
-      openSendPicker({ contact, fill: (t) => fillVars(t, contact), onInsert: applyQuickReply });
+      openSendPicker({ contact, fill: (t) => fillVars(t, contact), onInsert: applyQuickReply, onSent: syncOpen });
     }
 
     function applyQuickReply(q) {
@@ -816,6 +865,7 @@ export default {
         try {
           const m = await uploadBlob(blob, `audio-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`);
           await api(`/chats/${target.id}/media`, { method: 'POST', body: { media_id: m.id, as_voice: true, quoted_id: quoted?.id } });
+          syncOpen();
         } catch (err) {
           toast(err.message, 'error');
         }
@@ -1156,8 +1206,21 @@ export default {
       })
       .catch((e) => ($('#items').innerHTML = `<div class="alert" style="margin:16px">${esc(e.message)}</div>`));
 
+    // Conferência periódica (conversa aberta a cada 4 s, lista a cada 12 s), só com a aba visível.
+    let tick = 0;
+    const poll = setInterval(() => {
+      if (document.hidden) return;
+      tick++;
+      if (contact) syncOpen();
+      if (tick % 3 === 0) syncList();
+    }, 4000);
+    const onVisible = () => { if (!document.hidden) { syncOpen(); syncList(); } };
+    document.addEventListener('visibilitychange', onVisible);
+
     return {
       destroy() {
+        clearInterval(poll);
+        document.removeEventListener('visibilitychange', onVisible);
         document.removeEventListener('click', closeMenus);
         if (rec) stopRecording(false);
       },

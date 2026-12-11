@@ -1,7 +1,7 @@
 // Etiquetas: criar, renomear, trocar a cor e excluir.
-import { api } from '../api.js?v=202612102339';
-import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612102339';
-import { locale } from '../i18n.js?v=202612102339';
+import { api } from '../api.js?v=202612102342';
+import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612102342';
+import { locale } from '../i18n.js?v=202612102342';
 
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 const COLORS = ['#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];

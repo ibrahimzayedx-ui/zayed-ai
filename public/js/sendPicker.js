@@ -1,6 +1,6 @@
 // Janela "Enviar" do chat: escolhe um fluxo, texto, áudio, imagem, vídeo ou documento e manda para o contato.
-import { api, url } from './api.js?v=202612102339';
-import { icon, esc, toast, modal, contactName } from './ui.js?v=202612102339';
+import { api, url } from './api.js?v=202612102342';
+import { icon, esc, toast, modal, contactName } from './ui.js?v=202612102342';
 
 const CATS = [
   ['flow', 'Fluxos', 'flow'],
@@ -27,7 +27,7 @@ const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-
  * Abre a janela. `fill(text)` troca as variáveis pelo dado do contato;
  * `onInsert(reply)` coloca a resposta no campo de mensagem sem enviar.
  */
-export async function openSendPicker({ contact, fill = (t) => t, onInsert }) {
+export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSent }) {
   if (document.querySelector('.sp-back')) return;
   const st = {
     field: localStorage.getItem('zayed_sp_field') === '1',
@@ -137,6 +137,7 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert }) {
         if (!(await confirmIt(`Disparar o fluxo "${it.title}" para ${who}?`))) return $('#spSearch').focus();
         await api(`/flows/${it.id}/run`, { method: 'POST', body: { contact_id: contact.id } });
         toast('Fluxo disparado.');
+        setTimeout(() => onSent?.(), 1500);
         return close();
       }
       const q = it.reply;
@@ -152,6 +153,7 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert }) {
       }
       toast('Enviado.');
       close();
+      onSent?.();
     } catch (e) {
       toast(e.message, 'error');
     }
