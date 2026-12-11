@@ -1,21 +1,21 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612110846';
-import { icon, initials, esc } from './ui.js?v=202612110846';
-import { canUse, lockedFeature } from './plan.js?v=202612110846';
-import overview from './pages/overview.js?v=202612110846';
-import chats from './pages/chats.js?v=202612110846';
-import contacts from './pages/contacts.js?v=202612110846';
-import flows from './pages/flows.js?v=202612110846';
-import editor from './pages/editor.js?v=202612110846';
-import flowDefaults from './pages/flowDefaults.js?v=202612110846';
-import metrics from './pages/metrics.js?v=202612110846';
-import orders from './pages/orders.js?v=202612110846';
-import config from './pages/config.js?v=202612110846';
-import referral from './pages/referral.js?v=202612110846';
-import news from './pages/news.js?v=202612110846';
-import help from './pages/help.js?v=202612110846';
-import admin from './pages/admin.js?v=202612110846';
-import { checkout, lockedPage } from './pages/billing.js?v=202612110846';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612110856';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612110856';
+import { canUse, lockedFeature } from './plan.js?v=202612110856';
+import overview from './pages/overview.js?v=202612110856';
+import chats from './pages/chats.js?v=202612110856';
+import contacts from './pages/contacts.js?v=202612110856';
+import flows from './pages/flows.js?v=202612110856';
+import editor from './pages/editor.js?v=202612110856';
+import flowDefaults from './pages/flowDefaults.js?v=202612110856';
+import metrics from './pages/metrics.js?v=202612110856';
+import orders from './pages/orders.js?v=202612110856';
+import config from './pages/config.js?v=202612110856';
+import referral from './pages/referral.js?v=202612110856';
+import news from './pages/news.js?v=202612110856';
+import help from './pages/help.js?v=202612110856';
+import admin from './pages/admin.js?v=202612110856';
+import { checkout, lockedPage } from './pages/billing.js?v=202612110856';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -118,6 +118,9 @@ function applyMini(route) {
 const DISMISS_KEY = 'zayed_alerts_closed';
 const closedAlerts = () => JSON.parse(sessionStorage.getItem(DISMISS_KEY) || '[]');
 let alertTimer;
+let alertList = [];
+// Os avisos se atualizam sozinhos (ex.: um pedido de parceria novo chega para o administrador).
+setInterval(() => document.visibilityState === 'visible' && auth.token && refreshAlerts(), 60000);
 function refreshAlerts() {
   clearTimeout(alertTimer);
   alertTimer = setTimeout(async () => {
@@ -126,10 +129,12 @@ function refreshAlerts() {
       list = await api('/alerts');
     } catch {}
     const closed = closedAlerts();
+    alertList = list;
     document.getElementById('alerts').innerHTML = list.filter((a) => !closed.includes(a.id)).map((a) => `
       <div class="alert-bar ${a.level}" data-id="${esc(a.id)}">
-        ${icon('alert')}<span>${esc(a.text)}</span>
-        ${a.action ? `<a class="btn btn-sm" href="${esc(a.href)}" data-link>${esc(a.action)}</a>` : ''}
+        ${icon(a.icon || 'alert')}<span>${esc(a.text)}</span>
+        ${(a.quick || []).map((q, i) => `<button class="btn btn-sm ${q.primary ? 'btn-primary' : ''}" data-quick="${i}">${esc(q.label)}</button>`).join('')}
+        ${a.action ? `<a class="btn btn-sm ${a.quick ? 'btn-ghost' : ''}" href="${esc(a.href)}" data-link>${esc(a.action)}</a>` : ''}
         <button class="btn btn-sm btn-ghost btn-icon" data-close title="Fechar aviso">${icon('x')}</button>
       </div>`).join('');
   }, 300);
@@ -241,6 +246,27 @@ function boot() {
   });
   document.getElementById('alerts').addEventListener('click', (e) => {
     const bar = e.target.closest('.alert-bar');
+    const qb = e.target.closest('[data-quick]');
+    if (bar && qb) {
+      // Ação rápida do aviso (ex.: aprovar ou recusar um pedido de parceria)
+      const q = alertList.find((a) => a.id === bar.dataset.id)?.quick?.[Number(qb.dataset.quick)];
+      if (!q) return;
+      (async () => {
+        if (q.confirm && !(await confirmDialog(q.confirm, '', q.label))) return;
+        qb.disabled = true;
+        try {
+          await api(q.path, { method: 'POST', body: q.body });
+          toast(q.done || 'Feito.');
+          bar.remove();
+          refreshAlerts();
+          if (location.href.includes('aba=parceiros')) render();
+        } catch (er) {
+          toast(er.message, 'error');
+          qb.disabled = false;
+        }
+      })();
+      return;
+    }
     if (!bar || !e.target.closest('[data-close]')) return;
     sessionStorage.setItem(DISMISS_KEY, JSON.stringify([...closedAlerts(), bar.dataset.id]));
     bar.remove();

@@ -304,6 +304,7 @@ addColumn('users', 'referred_by INTEGER');
   addColumn('users', "aff_status TEXT NOT NULL DEFAULT ''"); // '' | pending | approved | rejected
   addColumn('users', "aff_pix TEXT NOT NULL DEFAULT ''");
   addColumn('users', 'aff_requested_at TEXT');
+  addColumn('users', 'aff_decided_at TEXT'); // quando o administrador aprovou ou recusou
   // Quem já tinha link de indicação antes do programa continua com ele valendo.
   if (!had) db.exec("UPDATE users SET aff_status = 'approved' WHERE ref_code IS NOT NULL AND ref_code != ''");
 }

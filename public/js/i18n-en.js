@@ -2032,4 +2032,6 @@ export const EN = {
   "Cancelada": "Canceled",
   "Nenhuma comissão ainda.": "No commissions yet.",
   "Indique outros negócios com o seu link e receba comissão quando eles assinarem pela primeira vez.": "Refer other businesses with your link and earn a commission when they subscribe for the first time.",
+  "Ver pedido": "See request",
+  "Ver meu link": "See my link",
 };

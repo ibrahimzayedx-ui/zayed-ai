@@ -110,7 +110,27 @@ configRouter.get('/alerts', (req, res) => {
       text: `Robô desligado em ${paused.map((c) => c.name).join(', ')}. Só a equipe responde por ${paused.length === 1 ? 'esse número' : 'esses números'}.`,
     });
   }
-  if (bill.super && req.role !== 'agent' && req.member?.id === req.user.id) alerts.push(...voiceBalanceAlerts()); // saldo da ElevenLabs e da MiniMax
+  if (bill.super && req.role !== 'agent' && req.member?.id === req.user.id) {
+    // Pedidos para ser parceiro: o administrador aprova ou recusa direto no aviso.
+    const reqs = db.prepare("SELECT id, name, email FROM users WHERE account_id IS NULL AND aff_status = 'pending' ORDER BY aff_requested_at").all();
+    if (reqs.length === 1) {
+      const u = reqs[0];
+      alerts.unshift({ id: `aff-req-${u.id}`, level: 'warn', icon: 'gift', action: 'Ver pedido', href: '/app/admin?aba=parceiros',
+        text: `${u.name} (${u.email}) pediu para participar do Indique e Ganhe e receber comissão pelas indicações.`,
+        quick: [{ label: 'Aprovar', primary: true, path: `/admin/affiliates/${u.id}`, body: { action: 'approve' }, done: `Pedido de ${u.name} aprovado. O link de indicação já foi liberado.` },
+          { label: 'Recusar', path: `/admin/affiliates/${u.id}`, body: { action: 'reject' }, confirm: `Recusar o pedido de ${u.name}?`, done: 'Pedido recusado.' }] });
+    } else if (reqs.length > 1) {
+      alerts.unshift({ id: `aff-req-${reqs.map((u) => u.id).join('-')}`, level: 'warn', icon: 'gift', action: 'Ver pedidos', href: '/app/admin?aba=parceiros',
+        text: `${reqs.length} clientes pediram para participar do Indique e Ganhe: ${reqs.slice(0, 3).map((u) => u.name).join(', ')}${reqs.length > 3 ? '…' : ''}.` });
+    }
+    alerts.push(...voiceBalanceAlerts()); // saldo da ElevenLabs e da MiniMax
+  }
+  if (req.role !== 'agent') {
+    // Resposta do pedido de parceria (aparece por 7 dias).
+    const me = db.prepare("SELECT aff_status, aff_decided_at FROM users WHERE id = ? AND aff_decided_at > datetime('now', '-7 days')").get(req.user.id);
+    if (me?.aff_status === 'approved') alerts.push({ id: `aff-ok-${me.aff_decided_at}`, level: 'info', icon: 'gift', action: 'Ver meu link', href: '/app/indique',
+      text: 'Seu pedido de parceria foi aprovado! Seu link de indicação já está liberado em Indique e Ganhe.' });
+  }
   if (!bill.active) alerts.splice(0, alerts.length, ...alerts.filter((a) => a.id === 'noplan')); // travada: só o aviso do plano
   res.json(req.role === 'agent' ? alerts.filter((a) => a.level !== 'info').map((a) => ({ ...a, action: null })) : alerts);
 });

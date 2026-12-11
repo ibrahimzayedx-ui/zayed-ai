@@ -882,9 +882,9 @@ billingRouter.post('/admin/affiliates/:id', superOnly, wrap(async (req, res) => 
       do code = crypto.randomBytes(4).toString('hex').toUpperCase();
       while (db.prepare('SELECT 1 FROM users WHERE ref_code = ?').get(code));
     }
-    db.prepare("UPDATE users SET aff_status = 'approved', ref_code = ? WHERE id = ?").run(code, u.id);
+    db.prepare("UPDATE users SET aff_status = 'approved', ref_code = ?, aff_decided_at = datetime('now') WHERE id = ?").run(code, u.id);
   } else if (action === 'reject') {
-    db.prepare("UPDATE users SET aff_status = 'rejected' WHERE id = ?").run(u.id);
+    db.prepare("UPDATE users SET aff_status = 'rejected', aff_decided_at = datetime('now') WHERE id = ?").run(u.id);
   } else throw fail(400, 'Ação inválida.');
   res.json({ ok: true });
 }));
