@@ -3,7 +3,7 @@ import { db } from './db.js';
 import { publish } from './events.js';
 import { recordTagSales } from './sales.js';
 
-export const TAG_COLORS = ['#10b981', '#3b82f6', '#a855f7', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];
+export const TAG_COLORS = ['#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];
 
 export function parseTags(str) {
   return [...new Set(String(str || '').split(',').map((t) => t.trim()).filter(Boolean))];

@@ -82,7 +82,7 @@ db.exec(`
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name       TEXT NOT NULL COLLATE NOCASE,
-    color      TEXT NOT NULL DEFAULT '#10b981',
+    color      TEXT NOT NULL DEFAULT '#3b82f6',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE (user_id, name)
   );

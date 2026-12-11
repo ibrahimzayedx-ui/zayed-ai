@@ -1478,4 +1478,5 @@ export const EN = {
   "Editar {0}": "Edit {0}",
   "Novo {0}": "New {0}",
   "Renomear {0}": "Rename {0}",
+  "cobrado {0}/ano": "billed {0}/year",
 };

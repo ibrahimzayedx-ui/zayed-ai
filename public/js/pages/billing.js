@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102153';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102153';
-import { locale } from '../i18n.js?v=202612102153';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102214';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102214';
+import { locale } from '../i18n.js?v=202612102214';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1000 ? `${num(Math.round(n / 100) / 10)}k`.replace(',0k', 'k') : num(n));
@@ -84,8 +84,8 @@ export const subscription = {
             ${p.featured ? '<span class="plan-flag">mais escolhido</span>' : ''}
             <h3>${esc(p.name)}</h3>
             <p class="muted small">${esc(p.description)}</p>
-            ${yr ? `<div class="plan-price"><b>${p.annual_price}</b><span class="muted">/ano</span></div>
-              <div class="plan-annual-note">equivale a ${p.annual_monthly}/mês${p.annual_save ? ` · <b>economize ${p.annual_save}%</b>` : ''}</div>`
+            ${yr ? `<div class="plan-price"><b>${p.annual_monthly}</b><span class="muted">/mês</span></div>
+              <div class="plan-billed">cobrado ${p.annual_price}/ano${p.annual_save ? ` <span class="plan-save">-${p.annual_save}%</span>` : ''}</div>`
               : `<div class="plan-price"><b>${p.price}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
               ${annual ? '<div class="plan-annual-note muted">Este plano é só mensal</div>' : ''}`}
             <ul class="plan-feats">

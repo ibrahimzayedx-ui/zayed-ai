@@ -1,9 +1,9 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { api, url } from '../api.js?v=202612102153';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102153';
-import { locale } from '../i18n.js?v=202612102153';
+import { api, url } from '../api.js?v=202612102214';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102214';
+import { locale } from '../i18n.js?v=202612102214';
 
-export const CONN_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
+export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
   connected: ['on', 'Conectado'],
   qr: ['wait', 'Aguardando leitura do QR'],
