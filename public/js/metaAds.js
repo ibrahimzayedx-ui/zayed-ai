@@ -1,6 +1,6 @@
 // Janela "Meta Ads": colar um token ou entrar com Facebook pelo seu app da Meta, e escolher as contas.
-import { api, apiUrl } from './api.js?v=202612110014';
-import { icon, esc, toast, confirmDialog } from './ui.js?v=202612110014';
+import { api, apiUrl } from './api.js?v=202612110018';
+import { icon, esc, toast, confirmDialog } from './ui.js?v=202612110018';
 
 const META_LOGO = '<svg class="meta-logo" viewBox="0 0 36 24" aria-hidden="true"><path d="M8.2 2C4 2 1 7.3 1 12.4 1 16.9 3.3 21 7.2 21c2.8 0 4.7-2.1 7.1-6.2l1.5-2.6c.4-.7.8-1.3 1.1-1.9.4.7.8 1.4 1.2 2.1l1.6 2.7C22.5 19.4 24.6 21 27.6 21c4.2 0 7.4-4 7.4-9 0-5.3-2.9-10-7.2-10-2.8 0-5 2.2-7.3 5.8L19 9.7l-1.1-1.8C15.4 3.9 12.9 2 8.2 2Zm-.3 4c2.1 0 3.7 1.6 5.9 5.2l.5.8-1.6 2.6C10.6 18 9.2 17 8 17c-1.9 0-3-2-3-4.8C5 8.9 6.4 6 7.9 6Zm19.9 0C29.7 6 31 9 31 12.3c0 2.8-1.2 4.7-3.2 4.7-1.4 0-2.6-.9-4.4-4l-1.8-3c1.9-2.9 3.9-4 6.2-4Z" fill="currentColor"/></svg>';
 
@@ -45,18 +45,19 @@ export async function openMetaAds(onChange) {
           ${st.accounts.length ? st.accounts.map((x) => `<label class="meta-acc"><input type="checkbox" value="${esc(x.id)}" ${x.selected ? 'checked' : ''} /> <span>${esc(x.name)}</span><small>${esc(x.id.replace('act_', ''))} · ${esc(x.currency)}</small></label>`).join('')
             : '<p class="small muted">Esse acesso não enxerga nenhuma conta de anúncio.</p>'}
           <p class="small muted">O gasto de cada campanha aparece na <b>Visão geral</b>, junto das vendas que chegaram com a UTM da campanha.</p>
-        </div>` : '<p class="muted meta-intro">Conecte sua conta de anúncios para ver, na Visão geral, quanto cada campanha gastou e quanto vendeu.</p>'}
+        </div>` : `<div class="meta-login">
+          <span class="meta-dot"></span>
+          <button type="button" class="btn btn-fb" data-login ${a.app_id && a.has_secret ? '' : 'disabled title="Cadastre o app da Meta abaixo para liberar o login."'}>${icon('facebook')} Entrar com o Facebook</button>
+          <p class="muted small">${a.app_id && a.has_secret ? 'Entre com a conta do Facebook que administra seus anúncios.' : 'Cadastre o app abaixo para liberar o login. Sem app, use a opção de colar o token.'}</p>
+        </div>`}
 
       <details class="meta-sec" ${st.connected ? '' : 'open'}>
         <summary>Colar um token, sem login</summary>
-        <ol class="meta-steps">
-          <li>No Gerenciador de Negócios da Meta, abra <b>Configurações › Usuários do sistema</b> e crie (ou escolha) um usuário.</li>
-          <li>Dê a ele acesso às contas de anúncio e clique em <b>Gerar token</b>, marcando a permissão <b>ads_read</b>.</li>
-          <li>Cole o token aqui. Token de usuário do sistema não vence.</li>
-        </ol>
+        <p class="muted small meta-p">Para quem ainda não tem app aprovado: gere um token de usuário do sistema no Gerenciador de Negócios (<b>Configurações › Usuários do sistema › Gerar token</b>), com a permissão <b>ads_read</b>, e cole aqui. Esse token não vence.</p>
         <form data-form="token">
-          <div class="field"><label>Token de acesso</label><textarea class="textarea" name="token" rows="3" placeholder="EAAG…" autocomplete="off" spellcheck="false"></textarea></div>
-          <button class="btn btn-primary" type="submit">${st.connected ? 'Trocar token' : 'Conectar'}</button>
+          <div class="field"><label>Token</label><input class="input" name="token" placeholder="EAA..." autocomplete="off" spellcheck="false" /></div>
+          <div class="field"><label>ID da conta de anúncios (opcional)</label><input class="input" name="account" placeholder="act_123456789" autocomplete="off" /></div>
+          <button class="btn btn-primary" type="submit">Conferir e salvar</button>
         </form>
       </details>
 
@@ -74,7 +75,7 @@ export async function openMetaAds(onChange) {
           <div class="field"><label>Config ID do login (opcional)</label><input class="input" name="config_id" value="${esc(a.config_id)}" placeholder="opcional" autocomplete="off" /></div>
           <div class="meta-actions">
             <button class="btn btn-primary" type="submit">Salvar app</button>
-            ${a.app_id && a.has_secret ? `<button class="btn btn-fb" type="button" data-login>${META_LOGO} Entrar com Facebook</button>` : ''}
+
           </div>
         </form>
       </details>`;
@@ -87,12 +88,12 @@ export async function openMetaAds(onChange) {
     btn.disabled = true;
     try {
       if (f.dataset.form === 'token') {
-        changed(await api('/meta-ads/token', { method: 'POST', body: { token: f.token.value.trim() } }));
+        changed(await api('/meta-ads/token', { method: 'POST', body: { token: f.token.value.trim(), account_id: f.account.value.trim() } }));
         toast('Meta Ads conectado.');
       } else {
         changed(await api('/meta-ads/app', { method: 'PUT', body: { app_id: f.app_id.value, app_secret: f.app_secret.value, config_id: f.config_id.value } }));
-        toast('App da Meta salvo. Agora clique em Entrar com Facebook.');
-        back.querySelectorAll('details')[1].open = true;
+        toast('App da Meta salvo. Agora clique em Entrar com o Facebook.');
+        $('#metaBody').scrollTop = 0;
       }
     } catch (err) {
       toast(err.message, 'error');

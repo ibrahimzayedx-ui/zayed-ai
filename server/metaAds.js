@@ -98,14 +98,26 @@ async function longLived(row, token) {
 }
 
 /** Confere o token, busca o nome e as contas de anúncio, e guarda. */
-async function saveToken(uid, token, expires = null) {
+async function saveToken(uid, token, expires = null, accountId = '') {
   const row = rowOf(uid);
   const lived = expires ? { token, expires } : await longLived(row, token);
   const me = await graph(lived.token, '/me', { fields: 'id,name' });
   const acc = await graph(lived.token, '/me/adaccounts', { fields: 'id,name,currency,account_status', limit: '200' });
   const accounts = (acc.data || []).map((a) => ({ id: a.id, name: a.name || a.id, currency: a.currency || 'BRL' }));
-  const keep = json(row.selected, []).filter((id) => accounts.some((a) => a.id === id));
-  const selected = keep.length ? keep : accounts.slice(0, 1).map((a) => a.id);
+  let selected;
+  if (accountId) {
+    // Conta escolhida pelo ID: confere se o token enxerga e usa só ela nas métricas.
+    const id = `act_${String(accountId).replace(/^act_/i, '').replace(/\D/g, '')}`;
+    if (!accounts.some((a) => a.id === id)) {
+      const one = await graph(lived.token, `/${id}`, { fields: 'id,name,currency' }).catch(() => null);
+      if (!one?.id) throw fail(400, `Esse token não tem acesso à conta de anúncios ${id}.`);
+      accounts.unshift({ id: one.id, name: one.name || one.id, currency: one.currency || 'BRL' });
+    }
+    selected = [id];
+  } else {
+    const keep = json(row.selected, []).filter((id) => accounts.some((a) => a.id === id));
+    selected = keep.length ? keep : accounts.slice(0, 1).map((a) => a.id);
+  }
   db.prepare(
     "UPDATE meta_ads SET token = ?, expires_at = ?, fb_name = ?, accounts = ?, selected = ?, updated_at = datetime('now') WHERE user_id = ?"
   ).run(lived.token, lived.expires, me.name || '', JSON.stringify(accounts), JSON.stringify(selected), uid);
@@ -182,7 +194,9 @@ metaRouter.get('/meta-ads', adminOnly, (req, res) => res.json(status(req.user.id
 metaRouter.post('/meta-ads/token', adminOnly, wrap(async (req, res) => {
   const token = String(req.body?.token || '').trim();
   if (token.length < 20) throw fail(400, 'Cole o token de acesso da Meta.');
-  await saveToken(req.user.id, token);
+  const account = String(req.body?.account_id || '').trim();
+  if (account && !/^(act_)?\d{3,25}$/i.test(account)) throw fail(400, 'O ID da conta de anúncios é "act_" seguido de números (ou só os números).');
+  await saveToken(req.user.id, token, null, account);
   res.json(status(req.user.id));
 }));
 

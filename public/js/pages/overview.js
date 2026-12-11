@@ -1,8 +1,8 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { api, auth } from '../api.js?v=202612110014';
-import { icon, esc, timeLabel } from '../ui.js?v=202612110014';
-import { periodPicker, periodLabel } from '../period.js?v=202612110014';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612110014';
+import { api, auth } from '../api.js?v=202612110018';
+import { icon, esc, timeLabel } from '../ui.js?v=202612110018';
+import { periodPicker, periodLabel } from '../period.js?v=202612110018';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612110018';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
