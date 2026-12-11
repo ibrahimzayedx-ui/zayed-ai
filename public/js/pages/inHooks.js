@@ -1,10 +1,10 @@
 // Configurações › Webhook: recebe dados de outros sistemas (formulário, CRM, checkout...) e dispara ações.
 // Lista com busca → editor com endereço, campos do JSON, "Ligar ao lead", etiquetas e fluxo.
 // A aba "Enviar avisos" mostra o webhook de saída (outHooks.js).
-import { api, apiUrl, query } from '../api.js?v=202612110126';
-import { icon, esc, toast, modal, confirmDialog, timeLabel } from '../ui.js?v=202612110126';
-import outHooks from './outHooks.js?v=202612110126';
-import { CATALOG } from './webhooks.js?v=202612110126';
+import { api, apiUrl, query } from '../api.js?v=202612110134';
+import { icon, esc, toast, modal, confirmDialog, timeLabel } from '../ui.js?v=202612110134';
+import outHooks from './outHooks.js?v=202612110134';
+import { CATALOG } from './webhooks.js?v=202612110134';
 
 const KIND = { automation: 'Automação', orders: 'Pedidos' };
 const PLATS = CATALOG.filter((c) => c.group === 'pedidos' && !c.generic);
