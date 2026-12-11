@@ -118,7 +118,29 @@ const OLD_PACKS = '10000:1990,25000:4490,50000:8490,100000:15990,150000:22990,20
 }
 
 // ---------- configurações da plataforma ----------
-const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000, minimax_key: '', clone_provider: 'eleven' };
+const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000, minimax_key: '', clone_provider: 'eleven',
+  // Custos reais da voz (em R$) e margem: com o preço automático, pacotes e clonagem são calculados a partir deles.
+  cost_eleven_1k: 0, cost_minimax_1k: 0, cost_minimax_clone: 0, margin_pct: 40, auto_price: 0,
+  // Saldo da MiniMax informado na última recarga (o sistema desconta o uso a partir daí) e limites dos avisos.
+  minimax_balance: 0, minimax_balance_at: '', minimax_low: 20, eleven_low_pct: 10 };
+
+/** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
+export function tokenPrice(p = platform()) {
+  const cost = Math.max(p.cost_eleven_1k, p.cost_minimax_1k) / 1000;
+  return Math.round(cost * (1 + p.margin_pct / 100) * 1e8) / 1e8;
+}
+/** Recalcula os pacotes de tokens e o custo da clonagem com a margem. Devolve o que mudou. */
+export function applyAutoPrice() {
+  const p = platform();
+  const tp = tokenPrice(p);
+  if (!tp) return null;
+  const packs = db.prepare('SELECT id, tokens FROM token_packs').all();
+  const up = db.prepare('UPDATE token_packs SET price_cents = ? WHERE id = ?');
+  for (const k of packs) up.run(Math.max(100, Math.ceil(Math.round(k.tokens * tp * 1e6) / 1e4)), k.id);
+  const clone = p.cost_minimax_clone > 0 ? Math.ceil(Math.round(((p.cost_minimax_clone * (1 + p.margin_pct / 100)) / tp) * 1e4) / 1e4) : p.clone_cost;
+  setPlatform('clone_cost', clone);
+  return { token_price: tp, packs: packs.length, clone_cost: clone };
+}
 export function platform() {
   const out = { ...PLATFORM_DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM platform').all()) {
@@ -781,7 +803,24 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.eleven_key !== undefined) setPlatform('eleven_key', String(b.eleven_key).trim().slice(0, 200));
   if (b.minimax_key !== undefined) setPlatform('minimax_key', String(b.minimax_key).trim().slice(0, 600));
   if (b.clone_provider !== undefined) setPlatform('clone_provider', b.clone_provider === 'minimax' ? 'minimax' : 'eleven');
-  res.json({ ok: true });
+  const dec = (v, max) => Math.min(max, Math.max(0, Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));
+  if (b.cost_eleven_1k !== undefined) setPlatform('cost_eleven_1k', dec(b.cost_eleven_1k, 1000));
+  if (b.cost_minimax_1k !== undefined) setPlatform('cost_minimax_1k', dec(b.cost_minimax_1k, 1000));
+  if (b.cost_minimax_clone !== undefined) setPlatform('cost_minimax_clone', dec(b.cost_minimax_clone, 10000));
+  if (b.margin_pct !== undefined) setPlatform('margin_pct', int(b.margin_pct, 0, 1000));
+  if (b.minimax_low !== undefined) setPlatform('minimax_low', dec(b.minimax_low, 1e6));
+  if (b.eleven_low_pct !== undefined) setPlatform('eleven_low_pct', int(b.eleven_low_pct, 0, 90));
+  if (b.minimax_balance !== undefined) {
+    setPlatform('minimax_balance', dec(b.minimax_balance, 1e7));
+    setPlatform('minimax_balance_at', new Date().toISOString().slice(0, 19).replace('T', ' '));
+  }
+  if (b.auto_price && !tokenPrice()) throw fail(400, 'Informe quanto você paga por 1.000 caracteres para o preço automático funcionar.');
+  if (b.auto_price !== undefined) setPlatform('auto_price', b.auto_price ? 1 : 0);
+  let priced = null;
+  if (platform().auto_price) {
+    priced = applyAutoPrice();
+  }
+  res.json({ ok: true, priced });
 }));
 
 // ---------- Mercado Pago colado no painel (só o administrador principal) ----------

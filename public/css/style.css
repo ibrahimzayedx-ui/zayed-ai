@@ -1510,4 +1510,13 @@ a.fp-defaults { text-decoration: none; }
 .vg-lock { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 10px 12px; margin-bottom: 10px; border-radius: 10px; background: var(--surface-2); border: 1px dashed var(--border-strong); font-size: 13px; }
 .vg-lock svg { width: 15px; height: 15px; flex-shrink: 0; }
 #clone h2 { display: flex; align-items: center; gap: 8px; }
+/* Administração › Lucro da voz */
+.vz-wrap { display: grid; gap: 16px; }
+.vz-preview { display: grid; gap: 4px; padding: 12px 14px; margin: 4px 0 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; }
+.vz-bal { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.vz-bar { height: 6px; border-radius: 99px; background: var(--surface-2); margin-top: 10px; overflow: hidden; }
+.vz-bar span { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.vz-bar span.low, .vz-low { color: var(--danger, #f87171); }
+.vz-bar span.low { background: var(--danger, #f87171); }
+.vz-ok { color: var(--success, #34d399); }
 

@@ -7,6 +7,7 @@ import { adminOnly } from './auth.js';
 import { onPublish } from './events.js';
 import * as wa from './whatsapp.js';
 import { billingState } from './billing.js';
+import { voiceBalanceAlerts } from './voice.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -109,6 +110,7 @@ configRouter.get('/alerts', (req, res) => {
       text: `Robô desligado em ${paused.map((c) => c.name).join(', ')}. Só a equipe responde por ${paused.length === 1 ? 'esse número' : 'esses números'}.`,
     });
   }
+  if (bill.super && req.role !== 'agent' && req.member?.id === req.user.id) alerts.push(...voiceBalanceAlerts()); // saldo da ElevenLabs e da MiniMax
   if (!bill.active) alerts.splice(0, alerts.length, ...alerts.filter((a) => a.id === 'noplan')); // travada: só o aviso do plano
   res.json(req.role === 'agent' ? alerts.filter((a) => a.level !== 'info').map((a) => ({ ...a, action: null })) : alerts);
 });

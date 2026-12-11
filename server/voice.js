@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { db, MEDIA_DIR } from './db.js';
 import { adminOnly } from './auth.js';
-import { platform, isSuper, canSpend, spendTokens, limitsOf, requireFeature } from './billing.js';
+import { platform, isSuper, canSpend, spendTokens, limitsOf, requireFeature, billingState, tokenPrice } from './billing.js';
 
 const API = 'https://api.elevenlabs.io/v1';
 const MODEL = process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
@@ -38,6 +38,27 @@ db.exec(`
 if (!db.prepare('PRAGMA table_info(voices)').all().some((c) => c.name === 'provider')) db.exec("ALTER TABLE voices ADD COLUMN provider TEXT NOT NULL DEFAULT 'eleven'");
 // ai = voz pronta da galeria da ElevenLabs; clone = voz clonada (conta no limite de vozes do plano).
 if (!db.prepare('PRAGMA table_info(voices)').all().some((c) => c.name === 'kind')) db.exec("ALTER TABLE voices ADD COLUMN kind TEXT NOT NULL DEFAULT 'clone'");
+// Custo real de cada uso (para o relatório de lucro e o saldo estimado da MiniMax).
+db.exec(`CREATE TABLE IF NOT EXISTS voice_usage (
+  id         INTEGER PRIMARY KEY,
+  user_id    INTEGER NOT NULL,
+  provider   TEXT NOT NULL,
+  kind       TEXT NOT NULL,
+  units      INTEGER NOT NULL DEFAULT 0,
+  tokens     INTEGER NOT NULL DEFAULT 0,
+  cost       REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+/** Guarda o custo real (R$) de um uso e os tokens cobrados do cliente. */
+function logUsage(userId, provider, kind, units, tokens) {
+  const p = platform();
+  const cost = kind === 'clone'
+    ? (provider === 'minimax' ? p.cost_minimax_clone : 0)
+    : (units / 1000) * (provider === 'minimax' ? p.cost_minimax_1k : p.cost_eleven_1k);
+  const charged = billingState(userId)?.unlimited ? 0 : tokens;
+  db.prepare('INSERT INTO voice_usage (user_id, provider, kind, units, tokens, cost) VALUES (?, ?, ?, ?, ?, ?)').run(userId, provider, kind, units, charged, cost);
+  setTimeout(() => refreshBalance().catch(() => {}), 0);
+}
 const MM_API = 'https://api.minimax.io/v1';
 const MM_MODEL = process.env.MINIMAX_MODEL || 'speech-2.8-hd';
 const PROVIDER_NAME = { eleven: 'ElevenLabs', minimax: 'MiniMax' };
@@ -207,10 +228,88 @@ export async function synthesize(userId, voiceRowId, text) {
     .run(userId, file, `voz-${v.name}.mp3`.replace(/[\\/:*?"<>|]+/g, '_'), 'audio/mpeg', buf.length);
   db.prepare('INSERT OR REPLACE INTO voice_cache (hash, user_id, media_id) VALUES (?, ?, ?)').run(hash, userId, Number(lastInsertRowid));
   spendTokens(userId, clean.length, 'tts', `Áudio com a voz ${v.name} (${clean.length} caracteres)`);
+  logUsage(userId, mm ? 'minimax' : 'eleven', 'tts', clean.length, clean.length);
   return Number(lastInsertRowid);
 }
 
+// ---------- saldo nos serviços e avisos para o administrador ----------
+let balance = { at: 0, eleven: null, minimax: null };
+/** Saldo da MiniMax = valor informado na última recarga menos o custo registrado desde então. */
+function minimaxBalance(p = platform()) {
+  if (!p.minimax_balance_at) return null;
+  const used = db.prepare("SELECT COALESCE(SUM(cost), 0) AS c FROM voice_usage WHERE provider = 'minimax' AND created_at >= ?").get(p.minimax_balance_at).c;
+  return { informed: p.minimax_balance, informed_at: p.minimax_balance_at, used, left: Math.round((p.minimax_balance - used) * 100) / 100 };
+}
+/** Caracteres que ainda restam no plano da ElevenLabs (a própria ElevenLabs informa). */
+async function refreshBalance(force = false) {
+  if (!force && Date.now() - balance.at < 10 * 60000) return balance;
+  let el = null;
+  if (FAKE()) el = { used: 12000, limit: 100000, reset_at: null, fake: true };
+  else if (keyOf()) {
+    try {
+      const r = await eleven(0, '/user/subscription');
+      const j = await r.json();
+      el = { used: j.character_count || 0, limit: j.character_limit || 0, reset_at: j.next_character_count_reset_unix ? new Date(j.next_character_count_reset_unix * 1000).toISOString() : null, tier: j.tier || '' };
+    } catch (e) {
+      el = { error: e.message };
+    }
+  }
+  balance = { at: Date.now(), eleven: el, minimax: minimaxBalance() };
+  return balance;
+}
+/** Avisos de saldo baixo (aparecem só para o administrador da plataforma). */
+export function voiceBalanceAlerts() {
+  refreshBalance().catch(() => {});
+  const p = platform();
+  const out = [];
+  const el = balance.eleven;
+  if (el?.limit && !el.fake) {
+    const left = el.limit - el.used;
+    if (left <= (el.limit * p.eleven_low_pct) / 100) out.push({ id: `eleven-low-${Math.floor(left / 1000)}`, level: 'warn', action: 'Ver saldo', href: '/app/admin?aba=voz',
+      text: `Restam ${left.toLocaleString('pt-BR')} caracteres no seu plano da ElevenLabs. Quando acabar, as vozes com IA dos clientes param. Aumente o plano lá ou espere a renovação.` });
+  }
+  const mm = minimaxBalance(p);
+  if (mm && (mmKeyOf() || MM_FAKE()) && mm.left <= p.minimax_low) out.push({ id: `minimax-low-${Math.floor(mm.left)}`, level: 'warn', action: 'Ver saldo', href: '/app/admin?aba=voz',
+    text: `O saldo estimado da MiniMax está em R$ ${mm.left.toFixed(2).replace('.', ',')}. Recarregue lá para as vozes clonadas não pararem.` });
+  return out;
+}
+
 export const voiceRouter = Router();
+const superOnly = (req, res, next) =>
+  isSuper(req.user) && req.member.id === req.user.id ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' });
+
+// Relatório de custo e lucro da voz, por mês (só o administrador da plataforma).
+voiceRouter.get('/admin/voice-report', superOnly, wrap(async (req, res) => {
+  const p = platform();
+  const months = db.prepare(`SELECT strftime('%Y-%m', created_at) AS month, provider, kind, COUNT(*) AS uses, SUM(units) AS units, SUM(tokens) AS tokens, SUM(cost) AS cost
+    FROM voice_usage WHERE created_at >= date('now', 'start of month', '-5 months') GROUP BY month, provider, kind ORDER BY month DESC`).all();
+  const packs = db.prepare(`SELECT strftime('%Y-%m', paid_at) AS month, SUM(amount_cents) AS cents, COUNT(*) AS n FROM payments
+    WHERE status = 'paid' AND kind = 'pack' AND paid_at >= date('now', 'start of month', '-5 months') GROUP BY month`).all();
+  const tp = tokenPrice(p);
+  const byMonth = {};
+  for (const r of months) {
+    const m = (byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 });
+    if (r.kind === 'clone') m.clones += r.uses;
+    else m[r.provider === 'minimax' ? 'minimax_chars' : 'eleven_chars'] += r.units;
+    m.tokens += r.tokens;
+    m.cost += r.cost;
+  }
+  for (const r of packs) Object.assign((byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 }), { packs_cents: r.cents, packs: r.n });
+  const rows = Object.values(byMonth).sort((a, b) => b.month.localeCompare(a.month)).map((m) => {
+    const charged = m.tokens * tp; // valor dos tokens gastos, pelo preço com margem
+    return { ...m, cost: Math.round(m.cost * 100) / 100, charged: Math.round(charged * 100) / 100, profit: Math.round((charged - m.cost) * 100) / 100 };
+  });
+  const b = await refreshBalance(req.query.refresh === '1');
+  res.json({
+    token_price: tp,
+    costs_set: !!tp,
+    months: rows,
+    eleven: b.eleven,
+    eleven_on: !!keyOf() || FAKE(),
+    minimax: minimaxBalance(p),
+    minimax_on: !!mmKeyOf(),
+  });
+}));
 
 const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at, provider: v.provider || 'eleven', provider_name: PROVIDER_NAME[v.provider] || 'ElevenLabs', kind: v.kind || 'clone', ref: v.kind === 'ai' ? v.voice_id : undefined });
 
@@ -256,8 +355,6 @@ voiceRouter.get('/voices', (req, res) => {
   });
 });
 
-const superOnly = (req, res, next) =>
-  isSuper(req.user) && req.member.id === req.user.id ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' });
 
 voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
   const key = String(req.body?.api_key || '').trim();
@@ -312,6 +409,7 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
     ({ voice_id } = await r.json());
   }
   spendTokens(req.user.id, cost, 'clone', `Voz clonada: ${name} (${PROVIDER_NAME[provider]})`);
+  logUsage(req.user.id, provider, 'clone', 1, cost);
   const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples, provider) VALUES (?, ?, ?, ?, ?)').run(req.user.id, name, voice_id, provider === 'minimax' ? 1 : files.length, provider);
   // As gravações não são mais necessárias aqui.
   for (const m of files) {

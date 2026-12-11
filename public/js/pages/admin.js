@@ -1,14 +1,16 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110732';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110732';
-import { locale } from '../i18n.js?v=202612110732';
+import { api, url, query, apiUrl } from '../api.js?v=202612110742';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110742';
+import { locale } from '../i18n.js?v=202612110742';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '—');
 const cents = (v) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
 const money = (c) => (c / 100).toFixed(2).replace('.', ',');
-const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['ajustes', 'Ajustes']];
+const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['voz', 'Lucro da voz'], ['ajustes', 'Ajustes']];
+const rs = (v) => Number(v || 0).toLocaleString(locale(), { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: v && Math.abs(v) < 0.01 ? 5 : 2 });
+const dec = (v) => String(v ?? 0).replace('.', ',');
 
 export default {
   mount(root) {
@@ -35,7 +37,8 @@ export default {
         ['Recebido em 30 dias', brl(d.revenue_30d), 'pagamentos confirmados'],
       ].map(([l, v, s]) => `<div class="card card-pad kpi"><div class="muted small">${l}</div><div class="kpi-v">${v}</div><div class="muted small">${s}</div></div>`).join('');
       $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('');
-      $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes }[tab]();
+      $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes, voz }[tab]();
+      if (tab === 'voz') loadVoz();
     }
 
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
@@ -103,6 +106,81 @@ export default {
         <td><span class="badge ${STATUS[p.status]?.[0] || ''}">${STATUS[p.status]?.[1] || p.status}</span></td>
         <td>${['pending', 'expired'].includes(p.status) ? `<button class="btn btn-sm" data-settle="${p.id}" title="Use quando receber o valor por fora">Confirmar recebido</button>` : ''}</td></tr>`).join('')}
       </tbody></table>` : '<div class="card-pad muted">Nenhum pagamento ainda.</div>'}</div>`;
+
+    // ---------- Lucro da voz: custos reais, margem, saldo nos serviços e relatório ----------
+    let vr = null;
+    const voz = () => {
+      const s = d.settings;
+      return `<div class="vz-wrap">
+        <form class="card card-pad" id="costForm">
+          <h2>Custos e margem</h2>
+          <p class="muted small">Informe quanto <b>você paga</b> à ElevenLabs e à MiniMax (em reais, já convertido do dólar). Com o preço automático ligado, o sistema calcula o preço dos pacotes de tokens e o custo da clonagem com a sua margem.</p>
+          <div class="grid-2">
+            <div class="field"><label>ElevenLabs: custo de 1.000 caracteres (R$)</label><input class="input" inputmode="decimal" name="cost_eleven_1k" value="${dec(s.cost_eleven_1k)}" /></div>
+            <div class="field"><label>MiniMax: custo de 1.000 caracteres (R$)</label><input class="input" inputmode="decimal" name="cost_minimax_1k" value="${dec(s.cost_minimax_1k)}" /></div>
+            <div class="field"><label>MiniMax: custo de cada clonagem (R$)</label><input class="input" inputmode="decimal" name="cost_minimax_clone" value="${dec(s.cost_minimax_clone)}" /></div>
+            <div class="field"><label>Sua margem (%)</label><input class="input" type="number" min="0" max="1000" name="margin_pct" value="${s.margin_pct}" /><span class="hint">40 = você cobra 40% acima do custo.</span></div>
+          </div>
+          <div class="vz-preview" id="vzPrev"></div>
+          <label class="check-row"><input type="checkbox" name="auto_price" ${s.auto_price ? 'checked' : ''} /> <span><b>Preço automático:</b> recalcular os pacotes de tokens e o custo da clonagem sempre que salvar</span></label>
+          <div class="grid-2" style="margin-top:12px">
+            <div class="field"><label>Avisar quando o saldo da MiniMax ficar abaixo de (R$)</label><input class="input" inputmode="decimal" name="minimax_low" value="${dec(s.minimax_low)}" /></div>
+            <div class="field"><label>Avisar quando restar no plano da ElevenLabs (%)</label><input class="input" type="number" min="0" max="90" name="eleven_low_pct" value="${s.eleven_low_pct}" /></div>
+          </div>
+          <button class="btn btn-primary" type="submit">Salvar</button>
+        </form>
+        <div id="vzReport"><div class="card card-pad muted">Carregando…</div></div>
+      </div>`;
+    };
+    function costPreview() {
+      const f = $('#costForm');
+      if (!f) return;
+      const n = (x) => Number(String(x.value).replace(/\./g, '').replace(',', '.')) || 0;
+      const m = 1 + n(f.margin_pct) / 100;
+      const tp = (Math.max(n(f.cost_eleven_1k), n(f.cost_minimax_1k)) / 1000) * m;
+      const clone = tp && n(f.cost_minimax_clone) ? Math.ceil(Math.round(((n(f.cost_minimax_clone) * m) / tp) * 1e4) / 1e4) : null;
+      $('#vzPrev').innerHTML = tp
+        ? `<div>Cada token sai por <b>${rs(tp)}</b> para o cliente · 1.000 caracteres = <b>${rs(tp * 1000)}</b></div>
+           <div>Pacote de 100.000 tokens: <b>${rs(tp * 100000)}</b> (custo seu até ${rs(tp * 100000 / m)})</div>
+           ${clone ? `<div>Clonagem: <b>${num(clone)} tokens</b> (= ${rs(clone * tp)}; custo seu ${rs(n(f.cost_minimax_clone))})</div>` : ''}`
+        : '<span class="muted">Preencha os custos para ver os preços calculados.</span>';
+    }
+    async function loadVoz() {
+      costPreview();
+      $('#costForm').oninput = costPreview;
+      try {
+        vr = await api('/admin/voice-report');
+      } catch (er) {
+        $('#vzReport').innerHTML = `<div class="card card-pad">${esc(er.message)}</div>`;
+        return;
+      }
+      const el = vr.eleven;
+      const elLeft = el?.limit ? el.limit - el.used : null;
+      const elPct = el?.limit ? Math.max(0, Math.min(100, (elLeft / el.limit) * 100)) : 0;
+      const mm = vr.minimax;
+      const month = (m) => { const [y, mo] = m.split('-'); return new Date(Number(y), Number(mo) - 1, 1).toLocaleDateString(locale(), { month: 'long', year: 'numeric' }); };
+      $('#vzReport').innerHTML = `<div class="vz-bal">
+          <div class="card card-pad"><div class="muted small">ElevenLabs · vozes com IA</div>
+            ${!vr.eleven_on ? '<div class="kpi-v">—</div><div class="muted small">Chave não ligada.</div>'
+              : el?.error ? `<div class="muted small">${esc(el.error)}</div>`
+              : el?.limit ? `<div class="kpi-v">${num(elLeft)}</div><div class="muted small">caracteres restantes de ${num(el.limit)}${el.reset_at ? ` · renova em ${date(el.reset_at)}` : ''}${el.fake ? ' (teste)' : ''}</div>
+                <div class="vz-bar"><span style="width:${elPct}%" class="${elPct <= d.settings.eleven_low_pct ? 'low' : ''}"></span></div>` : '<div class="muted small">Sem dados.</div>'}
+          </div>
+          <div class="card card-pad"><div class="muted small">MiniMax · clonagem (saldo estimado)</div>
+            ${mm ? `<div class="kpi-v ${mm.left <= d.settings.minimax_low ? 'vz-low' : ''}">${rs(mm.left)}</div><div class="muted small">${rs(mm.informed)} informados em ${date(mm.informed_at)} − ${rs(mm.used)} gastos desde então</div>`
+              : '<div class="kpi-v">—</div><div class="muted small">Informe o saldo que aparece no painel da MiniMax para o sistema acompanhar.</div>'}
+            <button class="btn btn-sm" data-mmbal style="margin-top:8px">${icon('plus')} Informar saldo / recarga</button>
+          </div>
+        </div>
+        <div class="card"><div class="card-pad"><h2>Resultado por mês</h2>
+          <p class="muted small">Cobrado = tokens gastos pelos clientes × preço do token. Custo real = o que a ElevenLabs e a MiniMax cobram de você pelo mesmo uso. Áudios repetidos são reaproveitados e não geram custo. O uso da sua própria conta (ilimitada) entra só como custo.</p>
+          ${vr.costs_set ? '' : `<div class="notice">${icon('alert')}<span>Preencha os custos acima para o relatório calcular o lucro.</span></div>`}</div>
+          ${vr.months.length ? `<table class="table"><thead><tr><th>Mês</th><th>Caracteres ElevenLabs</th><th>Caracteres MiniMax</th><th>Clonagens</th><th>Pacotes vendidos</th><th>Cobrado</th><th>Custo real</th><th>Lucro</th></tr></thead><tbody>
+            ${vr.months.map((m) => `<tr><td>${month(m.month)}</td><td>${num(m.eleven_chars)}</td><td>${num(m.minimax_chars)}</td><td>${num(m.clones)}</td>
+              <td>${m.packs ? `${num(m.packs)} · ${brl(m.packs_cents)}` : '—'}</td><td>${rs(m.charged)}</td><td>${rs(m.cost)}</td><td class="${m.profit < 0 ? 'vz-low' : 'vz-ok'}"><b>${rs(m.profit)}</b></td></tr>`).join('')}
+          </tbody></table>` : '<div class="card-pad muted">Nenhum uso de voz ainda.</div>'}
+        </div>`;
+    }
 
     const ajustes = () => {
       const s = d.settings;
@@ -228,6 +306,19 @@ export default {
         return draw();
       }
       try {
+        if (e.target.closest('[data-mmbal]')) {
+          return modal({
+            title: 'Saldo da MiniMax',
+            body: `<div class="field"><label>Saldo que aparece agora no painel da MiniMax (R$)</label><input class="input" inputmode="decimal" name="bal" placeholder="Ex.: 150,00" /></div>
+              <p class="hint">Faça isso sempre que recarregar. A partir daqui o sistema desconta o custo de cada uso e avisa quando estiver acabando.</p>`,
+            confirm: 'Salvar',
+            onConfirm: async (f) => {
+              await api('/admin/settings', { method: 'PUT', body: { minimax_balance: f.bal.value } });
+              toast('Saldo registrado.');
+              await load();
+            },
+          });
+        }
         if (e.target.closest('[data-newplan]') || e.target.closest('[data-plan]')) {
           const p = d.plans.find((x) => x.id === Number(e.target.closest('[data-plan]')?.dataset.plan));
           return modal({ title: p ? `Editar ${p.name}` : 'Novo plano', body: planForm(p), confirm: 'Salvar', wide: true, onConfirm: async (f) => {
@@ -328,6 +419,21 @@ export default {
         } catch (er) {
           toast(er.message, 'error');
           btn.disabled = false;
+        }
+        return;
+      }
+      if (e.target.id === 'costForm') {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          const r = await api('/admin/settings', { method: 'PUT', body: {
+            cost_eleven_1k: f.cost_eleven_1k.value, cost_minimax_1k: f.cost_minimax_1k.value, cost_minimax_clone: f.cost_minimax_clone.value,
+            margin_pct: f.margin_pct.value, auto_price: f.auto_price.checked, minimax_low: f.minimax_low.value, eleven_low_pct: f.eleven_low_pct.value,
+          } });
+          toast(r.priced ? `Salvo. ${r.priced.packs} pacotes recalculados e clonagem em ${num(r.priced.clone_cost)} tokens.` : 'Salvo.');
+          await load();
+        } catch (er) {
+          toast(er.message, 'error');
         }
         return;
       }
