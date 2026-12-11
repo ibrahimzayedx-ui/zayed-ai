@@ -1110,3 +1110,17 @@ td.nowrap { white-space: nowrap; }
 /* Tema azul: brilho suave no fundo e na marca */
 body { background: radial-gradient(1200px 600px at 75% -10%, rgba(59,130,246,.10), transparent 60%), radial-gradient(900px 500px at -10% 110%, rgba(56,189,248,.06), transparent 60%), var(--bg); background-attachment: fixed; }
 .nav a.active, .cfg-nav a.active { box-shadow: inset 3px 0 0 var(--accent), 0 0 18px -8px rgba(59,130,246,.7); }
+/* Respostas rápidas: perfis e abas por tipo */
+.qr-profiles { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.qr-profile { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.qr-profile button { border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 8px 14px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.qr-profile button span { font-size: 12px; padding: 0 7px; border-radius: 99px; background: var(--border); color: var(--muted); }
+.qr-profile.on { border-color: rgba(96,165,250,.7); background: rgba(59,130,246,.14); box-shadow: 0 0 16px -8px rgba(59,130,246,.8); }
+.qr-profile .qr-p-act { padding: 8px 10px; border-left: 1px solid var(--border); color: var(--muted); }
+.qr-profile .qr-p-act:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.qr-new-profile { border: 1px dashed var(--border-strong); background: transparent; color: var(--muted); font: inherit; padding: 8px 14px; border-radius: 12px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.qr-new-profile:hover { color: var(--text); border-color: var(--accent); }
+.qr-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.copy-row { display: flex; gap: 8px; }
+.copy-row .input { flex: 1; }
+

@@ -191,6 +191,17 @@ addColumn('contacts', "fields TEXT NOT NULL DEFAULT '{}'"); // variáveis guarda
 addColumn('contacts', 'in_service INTEGER NOT NULL DEFAULT 0'); // em atendimento por um humano
 addColumn('contacts', 'is_lead INTEGER NOT NULL DEFAULT 0');
 addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
+// Perfis das respostas prontas (um por produto, por exemplo). "Geral" é o padrão de cada conta.
+db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  is_default  INTEGER NOT NULL DEFAULT 0,
+  share_token TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_qr_profiles_share ON qr_profiles (share_token) WHERE share_token IS NOT NULL');
+addColumn('quick_replies', 'profile_id INTEGER');
 addColumn('messages', 'media_id INTEGER');
 addColumn('flows', "folder TEXT NOT NULL DEFAULT ''");
 addColumn('flows', 'archived INTEGER NOT NULL DEFAULT 0');

@@ -105,7 +105,7 @@ export function requireAuth(req, res, next) {
 
 // O que um atendente pode fazer: conversas, contatos e respostas prontas (o resto é de administrador).
 const AGENT_ALLOWED = [
-  ['GET', /^\/(events|stats|alerts|whatsapp|connections|chats|chats\/\d+\/messages|contacts|quick-replies|tags|media|media\/\d+\/file|flows|team|me|devices|referral)$/],
+  ['GET', /^\/(events|stats|alerts|whatsapp|connections|chats|chats\/\d+\/messages|contacts|quick-replies|qr-profiles|tags|media|media\/\d+\/file|flows|team|me|devices|referral)$/],
   ['POST', /^\/(chats\/\d+\/(messages|media|read|unread|archive|service|assign)|media|contacts|flows\/\d+\/run|devices\/logout-others)$/],
   ['DELETE', /^\/devices\/\d+$/],
   ['PATCH', /^\/(contacts\/\d+|messages\/\d+|me)$/],

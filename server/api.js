@@ -20,6 +20,13 @@ publicRouter.get('/flows/:token', (req, res) => {
   res.json({ zayed_flow: 1, name: f.name, graph: JSON.parse(f.graph) });
 });
 
+publicRouter.get('/quick-replies/:token', (req, res) => {
+  const p = /^[\w-]{8,64}$/.test(req.params.token) && db.prepare('SELECT * FROM qr_profiles WHERE share_token = ?').get(req.params.token);
+  if (!p) return res.status(404).json({ error: 'Este perfil não está mais compartilhado.' });
+  res.set('Access-Control-Allow-Origin', '*');
+  res.json({ zayed_quick_replies: 1, name: p.name, items: db.prepare('SELECT shortcut, body FROM quick_replies WHERE profile_id = ? AND body != \'\' ORDER BY shortcut').all(p.id) });
+});
+
 export const api = Router();
 api.use(requireAuth, roleGuard);
 
@@ -181,12 +188,114 @@ api.patch('/messages/:id', wrap(async (req, res) => res.json(await editMessage(r
 api.delete('/messages/:id', wrap(async (req, res) => res.json(await deleteMessage(req.user.id, Number(req.params.id)))));
 
 // ---------- respostas prontas (atalhos com "/") ----------
+/** Perfil "Geral" da conta (criado na primeira vez) e respostas antigas sem perfil passam para ele. */
+function defaultProfile(userId) {
+  let p = db.prepare('SELECT * FROM qr_profiles WHERE user_id = ? AND is_default = 1').get(userId);
+  if (!p) {
+    const { lastInsertRowid } = db.prepare("INSERT INTO qr_profiles (user_id, name, is_default) VALUES (?, 'Geral', 1)").run(userId);
+    p = db.prepare('SELECT * FROM qr_profiles WHERE id = ?').get(lastInsertRowid);
+  }
+  db.prepare('UPDATE quick_replies SET profile_id = ? WHERE user_id = ? AND (profile_id IS NULL OR profile_id NOT IN (SELECT id FROM qr_profiles WHERE user_id = ?))').run(p.id, userId, userId);
+  return p;
+}
+function ownProfile(userId, id) {
+  const p = db.prepare('SELECT * FROM qr_profiles WHERE id = ? AND user_id = ?').get(Number(id), userId);
+  if (!p) throw fail(404, 'Perfil não encontrado.');
+  return p;
+}
+const profileName = (v) => {
+  const name = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!name) throw fail(400, 'Dê um nome ao perfil.');
+  return name;
+};
+const shareUrl = (req, token) => `${req.protocol}://${req.get('host')}/api/public/quick-replies/${token}`;
+
+api.get('/qr-profiles', (req, res) => {
+  defaultProfile(req.user.id);
+  res.json(db.prepare(`SELECT p.id, p.name, p.is_default, p.share_token IS NOT NULL AS shared,
+      (SELECT COUNT(*) FROM quick_replies q WHERE q.profile_id = p.id) AS count
+      FROM qr_profiles p WHERE p.user_id = ? ORDER BY p.is_default DESC, p.name COLLATE NOCASE`).all(req.user.id)
+    .map((p) => ({ ...p, is_default: !!p.is_default, shared: !!p.shared })));
+});
+api.post('/qr-profiles', wrap(async (req, res) => {
+  const name = profileName(req.body?.name);
+  if (db.prepare('SELECT COUNT(*) n FROM qr_profiles WHERE user_id = ?').get(req.user.id).n >= 50) throw fail(400, 'O limite é de 50 perfis.');
+  const { lastInsertRowid } = db.prepare('INSERT INTO qr_profiles (user_id, name) VALUES (?, ?)').run(req.user.id, name);
+  res.status(201).json({ id: Number(lastInsertRowid), name, is_default: false, shared: false, count: 0 });
+}));
+api.patch('/qr-profiles/:id', wrap(async (req, res) => {
+  const p = ownProfile(req.user.id, req.params.id);
+  db.prepare('UPDATE qr_profiles SET name = ? WHERE id = ?').run(profileName(req.body?.name), p.id);
+  res.json({ ok: true });
+}));
+api.delete('/qr-profiles/:id', wrap(async (req, res) => {
+  const p = ownProfile(req.user.id, req.params.id);
+  if (p.is_default) throw fail(400, 'O perfil Geral não pode ser excluído.');
+  const def = defaultProfile(req.user.id);
+  db.prepare('UPDATE quick_replies SET profile_id = ? WHERE profile_id = ?').run(def.id, p.id); // as respostas vão para o Geral
+  db.prepare('DELETE FROM qr_profiles WHERE id = ?').run(p.id);
+  res.json({ ok: true });
+}));
+api.post('/qr-profiles/:id/share', wrap(async (req, res) => {
+  const p = ownProfile(req.user.id, req.params.id);
+  let token = p.share_token;
+  if (!token) {
+    token = crypto.randomBytes(12).toString('base64url');
+    db.prepare('UPDATE qr_profiles SET share_token = ? WHERE id = ?').run(token, p.id);
+  }
+  res.json({ token, url: shareUrl(req, token) });
+}));
+api.delete('/qr-profiles/:id/share', wrap(async (req, res) => {
+  const p = ownProfile(req.user.id, req.params.id);
+  db.prepare('UPDATE qr_profiles SET share_token = NULL WHERE id = ?').run(p.id);
+  res.json({ ok: true });
+}));
+/** Importa um perfil compartilhado (deste ou de outro servidor do Zayed AI) como um perfil novo. */
+api.post('/qr-profiles/import', wrap(async (req, res) => {
+  const link = String(req.body?.link || '').trim();
+  if (!link) throw fail(400, 'Cole o link do perfil.');
+  const token = link.match(/\/api\/public\/quick-replies\/([\w-]{8,64})/)?.[1] || (/^[\w-]{8,64}$/.test(link) ? link : null);
+  let data = null;
+  const local = token && db.prepare('SELECT * FROM qr_profiles WHERE share_token = ?').get(token);
+  if (local) {
+    data = { name: local.name, items: db.prepare("SELECT shortcut, body FROM quick_replies WHERE profile_id = ? AND body != ''").all(local.id) };
+  } else if (/^https?:\/\//i.test(link)) {
+    try {
+      const r = await fetch(link, { signal: AbortSignal.timeout(10_000), redirect: 'follow' });
+      if (!r.ok) throw new Error();
+      data = JSON.parse((await r.text()).slice(0, 2_000_000));
+    } catch {
+      throw fail(400, 'Não foi possível abrir esse link. Confira se ele está certo e ainda compartilhado.');
+    }
+  } else {
+    throw fail(404, 'Link não encontrado. Ele pode ter deixado de ser compartilhado.');
+  }
+  const items = (Array.isArray(data?.items) ? data.items : []).slice(0, 500)
+    .map((x) => ({ shortcut: String(x?.shortcut || '').trim().replace(/^\/+/, '').toLowerCase().slice(0, 30), body: String(x?.body || '').slice(0, 4000) }))
+    .filter((x) => /^[a-z0-9à-ú_-]{1,30}$/i.test(x.shortcut) && x.body.trim());
+  if (!items.length) throw fail(400, 'Esse link não tem respostas para importar.');
+  let name = String(data.name || 'Perfil importado').slice(0, 40);
+  for (let i = 2; db.prepare('SELECT 1 FROM qr_profiles WHERE user_id = ? AND name = ?').get(req.user.id, name); i++) name = `${String(data.name || 'Perfil importado').slice(0, 34)} (${i})`;
+  const { lastInsertRowid: pid } = db.prepare('INSERT INTO qr_profiles (user_id, name) VALUES (?, ?)').run(req.user.id, name);
+  const ins = db.prepare('INSERT INTO quick_replies (user_id, shortcut, body, profile_id) VALUES (?, ?, ?, ?)');
+  const taken = (s) => db.prepare('SELECT 1 FROM quick_replies WHERE user_id = ? AND shortcut = ?').get(req.user.id, s);
+  let renamed = 0;
+  for (const it of items) {
+    let s = it.shortcut;
+    for (let i = 2; taken(s); i++) s = `${it.shortcut.slice(0, 26)}-${i}`; // atalho que já existe ganha um número
+    if (s !== it.shortcut) renamed++;
+    ins.run(req.user.id, s, it.body, pid);
+  }
+  res.status(201).json({ id: Number(pid), name, imported: items.length, renamed });
+}));
+
 function quickReplyInput(b, current = {}) {
   const shortcut = String(b?.shortcut ?? current.shortcut ?? '').trim().replace(/^\/+/, '').toLowerCase();
   if (!/^[a-z0-9à-ú_-]{1,30}$/i.test(shortcut)) throw fail(400, 'Atalho inválido: use até 30 letras, números, - ou _ (sem espaços).');
   const body = String(b?.body ?? current.body ?? '').slice(0, 4000);
   let mediaId = b?.media_id !== undefined ? Number(b.media_id) || null : current.media_id ?? null;
-  return { shortcut, body, mediaId };
+  const profileId = b?.profile_id !== undefined ? Number(b.profile_id) || null : current.profile_id ?? null;
+  return { shortcut, body, mediaId, profileId };
 }
 
 api.get('/quick-replies', (req, res) => {
@@ -195,13 +304,14 @@ api.get('/quick-replies', (req, res) => {
       `SELECT q.*, m.original_name AS media_name, m.mime AS media_mime
          FROM quick_replies q LEFT JOIN media m ON m.id = q.media_id
         WHERE q.user_id = ? ORDER BY q.shortcut`
-    ).all(req.user.id)
+    ).all((defaultProfile(req.user.id), req.user.id))
   );
 });
 
-function checkQuickReply(req, { shortcut, body, mediaId }, id = 0) {
+function checkQuickReply(req, { shortcut, body, mediaId, profileId }, id = 0) {
   if (!body.trim() && !mediaId) throw fail(400, 'Escreva o texto ou escolha um arquivo.');
   if (mediaId && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(mediaId, req.user.id)) throw fail(400, 'Arquivo não encontrado.');
+  if (profileId) ownProfile(req.user.id, profileId);
   if (db.prepare('SELECT 1 FROM quick_replies WHERE user_id = ? AND shortcut = ? AND id != ?').get(req.user.id, shortcut, id)) {
     throw fail(409, `Já existe o atalho /${shortcut}.`);
   }
@@ -211,8 +321,8 @@ api.post('/quick-replies', wrap(async (req, res) => {
   const q = quickReplyInput(req.body);
   checkQuickReply(req, q);
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id) VALUES (?, ?, ?, ?)')
-    .run(req.user.id, q.shortcut, q.body, q.mediaId);
+    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id, profile_id) VALUES (?, ?, ?, ?, ?)')
+    .run(req.user.id, q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id);
   res.status(201).json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(lastInsertRowid));
 }));
 
@@ -221,7 +331,7 @@ api.patch('/quick-replies/:id', wrap(async (req, res) => {
   if (!cur) throw fail(404, 'Resposta pronta não encontrada.');
   const q = quickReplyInput(req.body, cur);
   checkQuickReply(req, q, cur.id);
-  db.prepare('UPDATE quick_replies SET shortcut = ?, body = ?, media_id = ? WHERE id = ?').run(q.shortcut, q.body, q.mediaId, cur.id);
+  db.prepare('UPDATE quick_replies SET shortcut = ?, body = ?, media_id = ?, profile_id = ? WHERE id = ?').run(q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id, cur.id);
   res.json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(cur.id));
 }));
 
