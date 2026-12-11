@@ -1,5 +1,5 @@
 // Acesso à API do Zayed AI.
-import './i18n.js?v=202612102335';
+import './i18n.js?v=202612102339';
 const TOKEN_KEY = 'zayed_token';
 const USER_KEY = 'zayed_user';
 
@@ -33,7 +33,14 @@ export const HASH = !!window.ZHASH;
 // Para outra ponte, defina window.__ZAYED_BASE__ antes dos scripts.
 const API_PREFIX = window.__ZAYED_BASE__ != null ? window.__ZAYED_BASE__ : HASH && BASE === '/zayed-app' ? '/zayed/index.php?p=' : BASE;
 /** Endereço de um pedido ao servidor: apiUrl('/api/chats'). */
-export const apiUrl = (p) => API_PREFIX + p;
+// Pela ponte (…index.php?p=), a parte depois do "?" vai codificada: senão o PHP desfaz os %20 e acentos
+// e o endereço chega quebrado (ex.: enviar "WhatsApp Image 2026.jpg" dava erro 502).
+const BRIDGE = /[?&][^=]+=$/.test(API_PREFIX);
+export const apiUrl = (p) => {
+  const i = p.indexOf('?');
+  if (!BRIDGE || i < 0) return API_PREFIX + p;
+  return API_PREFIX + p.slice(0, i + 1) + encodeURIComponent(p.slice(i + 1));
+};
 /** Endereço de uma tela do sistema: url('/app/conversas'). */
 export const url = (p) => (window.zgo ? window.zgo(p) : BASE + p);
 function where() {
