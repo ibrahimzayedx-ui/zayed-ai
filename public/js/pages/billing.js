@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110612';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110612';
-import { locale } from '../i18n.js?v=202612110612';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110615';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110615';
+import { locale } from '../i18n.js?v=202612110615';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
@@ -151,10 +151,9 @@ export const subscription = {
               : `<div class="plan-price"><b>${money(monthTotal)}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
               ${annual ? '<div class="plan-annual-note muted">Este plano é só mensal</div>' : ''}`}
             ${xc && !b.unlimited ? `<div class="num-pick">
-              <div><b>Números de WhatsApp</b><span class="muted small">${p.max_connections} ${p.max_connections === 1 ? 'incluso' : 'inclusos'} · +${money(xc)}/mês cada extra</span></div>
+              <div><b>Números de WhatsApp</b></div>
               <div class="stepper"><button type="button" data-num="-1" data-p="${p.id}" ${n <= p.max_connections ? 'disabled' : ''} aria-label="Menos um número">−</button><b>${n}</b><button type="button" data-num="1" data-p="${p.id}" ${extra >= 50 ? 'disabled' : ''} aria-label="Mais um número">+</button></div>
-            </div>
-            ${extra ? `<div class="num-extra small">${yr ? p.annual_price : p.price} + ${extra} × ${money(xc)} ${extra === 1 ? 'número extra' : 'números extras'}${yr ? ' (×12 no anual)' : ''}</div>` : ''}` : ''}
+            </div>` : ''}
             <ul class="plan-feats">
               ${feat(true, `${n} ${n === 1 ? 'número' : 'números'} de WhatsApp${extra ? ` (${extra} ${extra === 1 ? 'extra' : 'extras'})` : ''}`)}
               ${feat(true, `${p.max_members} ${p.max_members === 1 ? 'pessoa' : 'pessoas'} na equipe`)}

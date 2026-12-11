@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth } from '../api.js?v=202612110612';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612110612';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612110612';
+import { api, auth } from '../api.js?v=202612110615';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612110615';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612110615';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [

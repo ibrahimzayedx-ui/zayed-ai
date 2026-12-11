@@ -1,8 +1,8 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api } from '../api.js?v=202612110612';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110612';
-import { periodPicker } from '../period.js?v=202612110612';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110612';
+import { api } from '../api.js?v=202612110615';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110615';
+import { periodPicker } from '../period.js?v=202612110615';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110615';
 
 export default {
   mount(root) {
