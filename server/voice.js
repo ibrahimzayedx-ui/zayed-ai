@@ -1,5 +1,7 @@
-// Agentes de voz: clonar vozes e gerar áudios com a ElevenLabs ou a MiniMax (serviços pagos, com a chave da plataforma).
-// Cada voz fica no serviço onde foi clonada: voz clonada na MiniMax só gera áudio na MiniMax, e o mesmo vale para a ElevenLabs.
+// Agentes de voz, com a chave da plataforma em cada serviço (os clientes pagam em tokens):
+// - ElevenLabs: vozes prontas com IA (o cliente escolhe uma voz da galeria e gera áudios com ela);
+// - MiniMax: clonagem de voz (a voz clonada gera áudio na própria MiniMax).
+// Vozes clonadas antes na ElevenLabs continuam funcionando lá.
 // As chaves vêm de Administração › Ajustes (ou do .env: ELEVENLABS_API_KEY, MINIMAX_API_KEY).
 import { Router } from 'express';
 import fs from 'node:fs';
@@ -8,7 +10,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { db, MEDIA_DIR } from './db.js';
 import { adminOnly } from './auth.js';
-import { platform, isSuper, canSpend, spendTokens, limitsOf } from './billing.js';
+import { platform, isSuper, canSpend, spendTokens, limitsOf, requireFeature } from './billing.js';
 
 const API = 'https://api.elevenlabs.io/v1';
 const MODEL = process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
@@ -34,6 +36,8 @@ db.exec(`
 `);
 // Em qual serviço a voz foi clonada (vozes antigas são da ElevenLabs).
 if (!db.prepare('PRAGMA table_info(voices)').all().some((c) => c.name === 'provider')) db.exec("ALTER TABLE voices ADD COLUMN provider TEXT NOT NULL DEFAULT 'eleven'");
+// ai = voz pronta da galeria da ElevenLabs; clone = voz clonada (conta no limite de vozes do plano).
+if (!db.prepare('PRAGMA table_info(voices)').all().some((c) => c.name === 'kind')) db.exec("ALTER TABLE voices ADD COLUMN kind TEXT NOT NULL DEFAULT 'clone'");
 const MM_API = 'https://api.minimax.io/v1';
 const MM_MODEL = process.env.MINIMAX_MODEL || 'speech-2.8-hd';
 const PROVIDER_NAME = { eleven: 'ElevenLabs', minimax: 'MiniMax' };
@@ -54,7 +58,7 @@ const mmKeyOf = () => platform().minimax_key || process.env.MINIMAX_API_KEY || '
 const FAKE = () => !keyOf() && process.env.WA_FAKE === '1';
 const MM_FAKE = () => !mmKeyOf() && process.env.WA_FAKE === '1';
 /** Serviço usado para clonar as vozes novas (Administração › Ajustes). */
-const cloneProvider = () => (platform().clone_provider === 'minimax' ? 'minimax' : 'eleven');
+const cloneProvider = () => 'minimax'; // clonagem sempre pela MiniMax
 const providerReady = (p) => (p === 'minimax' ? !!mmKeyOf() || MM_FAKE() : !!keyOf() || FAKE());
 
 // ---------- MiniMax ----------
@@ -180,6 +184,7 @@ export async function synthesize(userId, voiceRowId, text) {
   if (!v) throw fail(404, 'Essa voz não existe mais. Escolha outra no bloco.');
   const clean = String(text || '').trim().slice(0, 5000);
   if (!clean) throw fail(400, 'Escreva o texto do áudio.');
+  requireFeature(userId, v.kind === 'ai' ? 'ai_voice' : 'voice_clone');
   const mm = v.provider === 'minimax';
   const hash = crypto.createHash('sha256').update(`${v.voice_id}|${mm ? MM_MODEL : MODEL}|${clean}`).digest('hex');
   const hit = db.prepare('SELECT c.media_id FROM voice_cache c JOIN media m ON m.id = c.media_id WHERE c.hash = ? AND c.user_id = ?').get(hash, userId);
@@ -207,14 +212,35 @@ export async function synthesize(userId, voiceRowId, text) {
 
 export const voiceRouter = Router();
 
-const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at, provider: v.provider || 'eleven', provider_name: PROVIDER_NAME[v.provider] || 'ElevenLabs' });
+const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at, provider: v.provider || 'eleven', provider_name: PROVIDER_NAME[v.provider] || 'ElevenLabs', kind: v.kind || 'clone', ref: v.kind === 'ai' ? v.voice_id : undefined });
+
+// ---------- galeria de vozes prontas (ElevenLabs) ----------
+let library = { at: 0, list: [] };
+const FAKE_LIBRARY = [
+  { voice_id: 'fake-ana', name: 'Ana', labels: { gender: 'female', accent: 'brazilian', age: 'young', use_case: 'conversational' } },
+  { voice_id: 'fake-bruno', name: 'Bruno', labels: { gender: 'male', accent: 'brazilian', age: 'middle aged', use_case: 'narration' } },
+  { voice_id: 'fake-clara', name: 'Clara', labels: { gender: 'female', accent: 'american', age: 'middle aged', use_case: 'social media' } },
+];
+async function voiceLibrary() {
+  if (FAKE()) return FAKE_LIBRARY.map((v) => ({ id: v.voice_id, name: v.name, labels: v.labels, preview_url: null }));
+  if (Date.now() - library.at < 3600000 && library.list.length) return library.list;
+  const r = await eleven(0, '/voices');
+  const j = await r.json();
+  library = {
+    at: Date.now(),
+    list: (j.voices || []).filter((v) => v.category !== 'cloned').map((v) => ({ id: v.voice_id, name: v.name, labels: v.labels || {}, preview_url: v.preview_url || null })),
+  };
+  return library.list;
+}
 
 voiceRouter.get('/voices', (req, res) => {
   const key = keyOf();
   const sup = isSuper(req.user) && req.member.id === req.user.id;
   const cp = cloneProvider();
   res.json({
-    configured: providerReady(cp),
+    configured: providerReady(cp) || providerReady('eleven'),
+    ai_ready: providerReady('eleven'),
+    clone_ready: providerReady('minimax'),
     clone_provider: cp,
     clone_provider_name: PROVIDER_NAME[cp],
     eleven_on: !!key,
@@ -241,7 +267,6 @@ voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
       if (/chave/.test(e.message)) throw e; // só barra se a chave for recusada
     });
     db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('minimax_key', ?)").run(key);
-    if (req.body?.use_for_clone !== false) db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('clone_provider', 'minimax')").run();
     return res.json({ ok: true });
   }
   if (key.length < 20) throw fail(400, 'Cole a chave da API da ElevenLabs (começa com sk_).');
@@ -269,8 +294,9 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
   if (files.some((m) => !m.mime.startsWith('audio/') && !m.mime.startsWith('video/'))) throw fail(400, 'Só gravações de áudio (ou vídeo com fala).');
   if (files.some((m) => m.size > 11 * 1024 * 1024)) throw fail(400, 'Cada gravação pode ter no máximo 11 MB.');
   if (files.reduce((a, m) => a + m.size, 0) > 55 * 1024 * 1024) throw fail(400, 'As gravações somam mais de 55 MB.');
+  requireFeature(req.user.id, 'voice_clone');
   const maxVoices = limitsOf(req.user.id).voices;
-  const have = db.prepare('SELECT COUNT(*) AS n FROM voices WHERE user_id = ?').get(req.user.id).n;
+  const have = db.prepare("SELECT COUNT(*) AS n FROM voices WHERE user_id = ? AND kind = 'clone'").get(req.user.id).n;
   if (have >= maxVoices) throw fail(402, maxVoices ? `Seu plano permite ${maxVoices} ${maxVoices === 1 ? 'voz' : 'vozes'}. Apague uma ou mude de plano.` : 'Seu plano não inclui voz com IA. Mude de plano em Configurações › Assinatura.');
   const cost = platform().clone_cost;
   canSpend(req.user.id, cost, 'a clonagem de voz');
@@ -295,6 +321,24 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
   res.status(201).json(voiceOut(db.prepare('SELECT * FROM voices WHERE id = ?').get(lastInsertRowid)));
 }));
 
+// Vozes prontas: a galeria da ElevenLabs e adicionar uma delas à conta (não gasta tokens; só o áudio gerado gasta).
+voiceRouter.get('/voices/library', wrap(async (req, res) => {
+  if (!providerReady('eleven')) throw fail(409, 'As vozes com IA ainda não foram ativadas nesta plataforma. Fale com o suporte.');
+  res.json(await voiceLibrary());
+}));
+voiceRouter.post('/voices/library', adminOnly, wrap(async (req, res) => {
+  requireFeature(req.user.id, 'ai_voice');
+  if (!limitsOf(req.user.id).voice) throw fail(402, 'Seu plano não inclui voz com IA. Mude de plano em Configurações › Assinatura.');
+  const ref = String(req.body?.voice_id || '');
+  const v = (await voiceLibrary()).find((x) => x.id === ref);
+  if (!v) throw fail(404, 'Essa voz não está mais na galeria.');
+  const had = db.prepare("SELECT * FROM voices WHERE user_id = ? AND kind = 'ai' AND voice_id = ?").get(req.user.id, ref);
+  if (had) return res.json(voiceOut(had));
+  const name = String(req.body?.name || v.name).trim().slice(0, 60) || v.name;
+  const { lastInsertRowid } = db.prepare("INSERT INTO voices (user_id, name, voice_id, samples, provider, kind) VALUES (?, ?, ?, 0, 'eleven', 'ai')").run(req.user.id, name, ref);
+  res.status(201).json(voiceOut(db.prepare('SELECT * FROM voices WHERE id = ?').get(lastInsertRowid)));
+}));
+
 voiceRouter.patch('/voices/:id', adminOnly, wrap(async (req, res) => {
   const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!v) throw fail(404, 'Voz não encontrada.');
@@ -307,7 +351,9 @@ voiceRouter.patch('/voices/:id', adminOnly, wrap(async (req, res) => {
 voiceRouter.delete('/voices/:id', adminOnly, wrap(async (req, res) => {
   const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!v) throw fail(404, 'Voz não encontrada.');
-  if (v.provider === 'minimax') {
+  if (v.kind === 'ai') {
+    // Voz pronta: só sai da lista da conta (a voz continua na galeria da ElevenLabs).
+  } else if (v.provider === 'minimax') {
     if (!MM_FAKE()) await minimax('/delete_voice', { voice_type: 'voice_cloning', voice_id: v.voice_id }).catch((e) => console.warn('[voz] MiniMax: não apaguei a voz lá:', e.message));
   } else {
     await eleven(req.user.id, `/voices/${encodeURIComponent(v.voice_id)}`, { method: 'DELETE' }).catch((e) => {

@@ -165,6 +165,8 @@ export const PLAN_FEATURES = {
   audio: 'Envio de áudios',
   image: 'Envio de imagens e vídeos',
   file: 'Envio de arquivos',
+  ai_voice: 'Vozes com IA',
+  voice_clone: 'Clonagem de voz',
 };
 const ALL_FEATURES = Object.fromEntries(Object.keys(PLAN_FEATURES).map((k) => [k, true]));
 const planFeatureMap = (p) => {
@@ -250,7 +252,7 @@ export function planAllows(accountId, key) {
 /** Barra a ação quando o plano não inclui a função. 403 passa pela ponte PHP com a mensagem. */
 export function requireFeature(accountId, key) {
   if (planAllows(accountId, key)) return;
-  const e = new Error(`Seu plano não inclui ${PLAN_FEATURES[key].toLowerCase()}. Para liberar, mude de plano em Configurações › Assinatura.`);
+  const e = new Error(`Seu plano não inclui ${PLAN_FEATURES[key].charAt(0).toLowerCase() + PLAN_FEATURES[key].slice(1)}. Para liberar, mude de plano em Configurações › Assinatura.`);
   e.status = 403;
   e.feature = key;
   throw e;

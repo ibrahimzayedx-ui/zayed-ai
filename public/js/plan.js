@@ -1,6 +1,6 @@
 // Funções que dependem do plano da conta (Administração › Planos decide o que cada plano libera).
-import { auth } from './api.js?v=202612110725';
-import { icon } from './ui.js?v=202612110725';
+import { auth } from './api.js?v=202612110732';
+import { icon } from './ui.js?v=202612110732';
 
 export const FEATURE_LABEL = {
   flows: 'Fluxos de automação',
@@ -8,6 +8,8 @@ export const FEATURE_LABEL = {
   audio: 'Envio de áudios',
   image: 'Envio de imagens e vídeos',
   file: 'Envio de arquivos',
+  ai_voice: 'Vozes com IA',
+  voice_clone: 'Clonagem de voz',
 };
 
 /** A conta pode usar esta função? */

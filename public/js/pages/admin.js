@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110725';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110725';
-import { locale } from '../i18n.js?v=202612110725';
+import { api, url, query, apiUrl } from '../api.js?v=202612110732';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110732';
+import { locale } from '../i18n.js?v=202612110732';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -118,16 +118,12 @@ export default {
         <div class="field" style="max-width:320px"><label>Preço de cada número extra, por mês (R$)</label><input class="input" inputmode="decimal" name="extra_number_price" value="${(s.extra_number_cents / 100).toFixed(2).replace('.', ',')}" />
           <span class="hint">Na Assinatura, o cliente escolhe quantos números quer em cada plano. Cada número além dos inclusos soma este valor por mês (×12 no plano anual). 0 = sem números extras.</span></div>
         <h2>Voz com IA</h2>
-        <p class="muted small">Uma chave só, da sua conta em cada serviço. Os clientes não colocam chave: eles gastam tokens comprados de você. Cada voz gera áudio no mesmo serviço onde foi clonada.</p>
+        <p class="muted small">ElevenLabs = vozes prontas com IA. MiniMax = clonagem de voz. Uma chave só, da sua conta em cada serviço: os clientes não colocam chave, eles gastam tokens comprados de você. Libere cada uma por plano em Planos › Funções liberadas.</p>
         <div class="grid-2">
-          <div class="field"><label>Chave da ElevenLabs ${s.eleven_key_hint ? `(atual: ${esc(s.eleven_key_hint)})` : s.eleven_env ? '(usando a do .env)' : '(não configurada)'}</label>
+          <div class="field"><label>Chave da ElevenLabs (vozes com IA) ${s.eleven_key_hint ? `(atual: ${esc(s.eleven_key_hint)})` : s.eleven_env ? '(usando a do .env)' : '(não configurada)'}</label>
             <input class="input" type="password" autocomplete="off" name="eleven_key" placeholder="${s.eleven_key_hint ? 'Deixe vazio para manter' : 'sk_…'}" /></div>
-          <div class="field"><label>Chave da MiniMax ${s.minimax_key_hint ? `(atual: ${esc(s.minimax_key_hint)})` : s.minimax_env ? '(usando a do .env)' : '(não configurada)'}</label>
+          <div class="field"><label>Chave da MiniMax (clonagem) ${s.minimax_key_hint ? `(atual: ${esc(s.minimax_key_hint)})` : s.minimax_env ? '(usando a do .env)' : '(não configurada)'}</label>
             <input class="input" type="password" autocomplete="off" name="minimax_key" placeholder="${s.minimax_key_hint ? 'Deixe vazio para manter' : 'chave da API da MiniMax'}" /></div>
-          <div class="field"><label>Clonar as vozes novas com</label><select class="select" name="clone_provider">
-            <option value="eleven" ${s.clone_provider !== 'minimax' ? 'selected' : ''}>ElevenLabs</option>
-            <option value="minimax" ${s.clone_provider === 'minimax' ? 'selected' : ''}>MiniMax</option></select>
-            <span class="hint">As vozes já clonadas continuam no serviço onde foram criadas.</span></div>
         </div>
         <h2>Pagamento</h2>
         <div class="notice">${icon(d.payment.mercadopago ? 'check' : 'alert')}<span>${d.payment.mercadopago
@@ -204,7 +200,7 @@ export default {
       <div class="field"><label>Funções (uma por linha)</label><textarea class="input" name="features" rows="7" placeholder="Uma função por linha">${esc(p.custom_features ? (p.features || []).join('\n') : '')}</textarea>
         <span class="hint">Aparecem no card do plano com um ✓. Deixe vazio para usar a lista padrão${p.features?.length && !p.custom_features ? ': ' + esc(p.features.join(' · ')) : ''}.</span></div>
       <div class="field"><label>Funções liberadas neste plano</label>
-        <div class="feat-checks">${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos']]
+        <div class="feat-checks">${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA (ElevenLabs)'], ['voice_clone', 'Clonagem de voz (MiniMax)']]
           .map(([k, l]) => `<label class="check-row"><input type="checkbox" name="allow_${k}" ${p.allows?.[k] === false ? '' : 'checked'} /> <span>${l}</span></label>`).join('')}</div>
         <span class="hint">Desmarque o que este plano não inclui. Quem tiver o plano vê a função travada, com o convite para mudar de plano.</span></div>
       <label class="check-row"><input type="checkbox" name="voice" ${p.voice ? 'checked' : ''} /> <span>Inclui voz com IA</span></label>
@@ -215,7 +211,7 @@ export default {
       name: f.name.value, description: f.description.value, price_cents: cents(f.price.value), days: f.days.value, position: f.position.value,
       max_connections: f.max_connections.value, max_members: f.max_members.value, max_voices: f.max_voices.value, monthly_tokens: f.monthly_tokens.value,
       voice: f.voice.checked, featured: f.featured.checked, active: f.active.checked, features: f.features.value, annual_price_cents: cents(f.annual_price.value),
-      allows: Object.fromEntries(['flows', 'tags', 'audio', 'image', 'file'].map((k) => [k, f[`allow_${k}`].checked])),
+      allows: Object.fromEntries(['flows', 'tags', 'audio', 'image', 'file', 'ai_voice', 'voice_clone'].map((k) => [k, f[`allow_${k}`].checked])),
     });
     const packForm = (p = {}) => `<div class="grid-2">
         <div class="field"><label>Tokens</label><input class="input" type="number" name="tokens" value="${p.tokens || ''}" placeholder="10000" /></div>
@@ -343,7 +339,6 @@ export default {
           trial_hours: f.trial_hours.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value, extra_number_price: f.extra_number_price.value,
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
           ...(f.minimax_key.value.trim() ? { minimax_key: f.minimax_key.value.trim() } : {}),
-          clone_provider: f.clone_provider.value,
         } });
         toast('Ajustes salvos.');
         await load();
