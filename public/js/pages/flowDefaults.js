@@ -1,7 +1,7 @@
 // Automações › Fluxos padrão: qual fluxo atende cada número de WhatsApp (o mesmo fluxo pode atender vários).
-import { api } from '../api.js?v=202612110742';
-import { icon, esc, toast, formatPhone } from '../ui.js?v=202612110742';
-import { mountPanel } from './flowsPanel.js?v=202612110742';
+import { api } from '../api.js?v=202612110801';
+import { icon, esc, toast, formatPhone } from '../ui.js?v=202612110801';
+import { mountPanel } from './flowsPanel.js?v=202612110801';
 
 const STATUS = { connected: ['ok', 'Conectado'], qr: ['warn', 'Esperando QR Code'], starting: ['warn', 'Conectando…'], disconnected: ['danger', 'Desconectado'], error: ['danger', 'Com erro'] };
 

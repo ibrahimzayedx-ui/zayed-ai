@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110742';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110742';
-import { locale } from '../i18n.js?v=202612110742';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110801';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110801';
+import { locale } from '../i18n.js?v=202612110801';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());

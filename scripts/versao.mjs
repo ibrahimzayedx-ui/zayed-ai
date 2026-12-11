@@ -27,7 +27,9 @@ for (const file of files) {
   if (file.endsWith('.html')) {
     s = s
       .replace(/(href=")(css\/[^"?]+\.css)(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`)
-      .replace(/(src=")(js\/[^"?]+\.js)(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`);
+      .replace(/(src=")(js\/[^"?]+\.js)(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`)
+      // ícone da aba: endereço novo a cada versão, senão o navegador continua mostrando o ícone antigo
+      .replace(/((?:href|src)=")(img\/[^"?]+\.(?:svg|png|ico))(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`);
   }
   if (s !== before) {
     fs.writeFileSync(file, s);
