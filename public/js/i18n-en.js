@@ -1890,4 +1890,8 @@ export const EN = {
   "o limite de tentativas foi atingido. Tente outro cartão ou o Pix.": "the attempt limit was reached. Try another card or Pix.",
   "o pagamento foi recusado. Tente outro cartão ou o Pix.": "the payment was declined. Try another card or Pix.",
   "o banco não aprovou. Tente outro cartão ou o Pix.": "the bank didn't approve it. Try another card or Pix.",
+  "Ambiente seguro": "Secure environment",
+  "Finalizar assinatura": "Complete subscription",
+  "Finalizar compra": "Complete purchase",
+  "Voltar ao painel": "Back to panel",
 };

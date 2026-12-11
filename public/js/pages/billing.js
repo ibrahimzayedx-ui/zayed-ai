@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110112';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110112';
-import { locale } from '../i18n.js?v=202612110112';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110114';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110114';
+import { locale } from '../i18n.js?v=202612110114';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1e6 ? `${num(Math.round(n / 1e5) / 10)}M` : n >= 1000 ? `${num(Math.round(n / 100) / 10)}k` : num(n)).replace(/[,.]0([kM])$/, '$1');
@@ -245,10 +245,13 @@ export const checkout = {
       const title = kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : `${num(item.tokens)} tokens`;
       const u = auth.user || {};
       page.innerHTML = `
-        <div class="co-top"><a href="${back}" data-link class="btn btn-ghost btn-sm">${icon('arrowLeft')} Voltar</a><span class="muted small">${icon('shield', 'mini')} Pagamento protegido</span></div>
+        <div class="co-top">
+          <a href="${back}" data-link class="co-brand" title="Voltar ao painel"><img src="img/logo-mark.svg" alt="" /> <span>Zayed <b>AI</b></span></a>
+          <span class="muted small">${icon('lock', 'mini')} Ambiente seguro</span>
+        </div>
         <div class="co-grid">
           <form class="card card-pad co-form" id="coForm" novalidate>
-            <h1>${kind === 'plan' ? 'Assinar plano' : 'Comprar tokens'}</h1>
+            <h1>${kind === 'plan' ? 'Finalizar assinatura' : 'Finalizar compra'}</h1>
             <div class="co-sec">Seus dados</div>
             <div class="grid-2">
               <div class="field"><label>Nome completo</label><input class="input" name="name" autocomplete="name" value="${esc(u.name || '')}" /></div>
@@ -282,7 +285,8 @@ export const checkout = {
                 ? `<li>${icon('check', 'mini')} Vale por ${days} dias a partir do pagamento</li><li>${icon('check', 'mini')} Sem renovação automática</li>${tokens ? `<li>${icon('check', 'mini')} ${num(tokens)} tokens de voz inclusos</li>` : ''}`
                 : `<li>${icon('check', 'mini')} Pagamento único</li><li>${icon('check', 'mini')} Tokens que não vencem</li><li>${icon('check', 'mini')} Saldo liberado após a confirmação</li>`}
             </ul>
-            <a href="${back}" data-link class="small">Escolher outro ${kind === 'plan' ? 'plano' : 'pacote'}</a>
+            <a href="${back}" data-link class="small co-other">Escolher outro ${kind === 'plan' ? 'plano' : 'pacote'}</a>
+            <a href="${back}" data-link class="small muted co-other">${icon('arrowLeft', 'mini')} Voltar ao painel</a>
           </aside>
         </div>`;
       const f = page.querySelector('#coForm');

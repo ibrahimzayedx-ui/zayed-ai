@@ -1448,4 +1448,14 @@ body { background: radial-gradient(1200px 600px at 75% -10%, rgba(59,130,246,.10
 .fake-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: 12px; }
 .fake-card .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 #cardArea { margin-top: 4px; }
+/* Checkout em tela cheia (sem menu lateral, barra do celular e avisos) */
+.shell.bare, .shell.bare.mini { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: 1fr !important; }
+.shell.bare .sidebar, .shell.bare .mobile-bar, .shell.bare .alerts { display: none !important; }
+.shell.bare .view { background: radial-gradient(1200px 500px at 50% -10%, var(--accent-soft), transparent 70%); }
+.shell.bare .checkout { padding-top: 28px; padding-bottom: 40px; }
+.shell.bare .co-top { margin-bottom: 36px; }
+.co-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 700; color: var(--text); text-decoration: none; }
+.co-brand img { width: 34px; height: 34px; }
+.co-brand b { color: var(--accent); }
+.co-other { display: block; text-align: center; margin-top: 10px; }
 
