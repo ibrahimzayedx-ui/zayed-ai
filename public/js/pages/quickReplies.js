@@ -1,15 +1,23 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612102231';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102231';
+import { api, auth, apiUrl } from '../api.js?v=202612102237';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102237';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
-  { id: 'text', label: 'Textos', ico: 'message', accept: '' },
-  { id: 'audio', label: 'Áudios', ico: 'mic', accept: 'audio/*' },
-  { id: 'visual', label: 'Fotos e vídeos', ico: 'file', accept: 'image/*,video/*' },
-  { id: 'doc', label: 'Documentos', ico: 'paperclip', accept: '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip' },
+  { id: 'text', label: 'Textos', ico: 'message', exts: [] },
+  { id: 'audio', label: 'Áudios', ico: 'mic', pick: 'um áudio', exts: ['.mp3', '.ogg', '.opus', '.m4a', '.wav', '.aac'] },
+  { id: 'visual', label: 'Fotos e vídeos', ico: 'file', pick: 'uma foto ou vídeo', exts: ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.mov', '.3gp'] },
+  { id: 'doc', label: 'Documentos', ico: 'file', pick: 'um documento', exts: ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.txt', '.csv', '.zip'] },
 ];
+// O navegador às vezes não informa o tipo (comum com .opus e .m4a no Windows): deduz pela extensão.
+const EXT_MIME = { mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 'audio/mp4', wav: 'audio/wav', aac: 'audio/aac',
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', mov: 'video/quicktime', '3gp': 'video/3gpp',
+  pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip' };
+const mimeOf = (file) => EXT_MIME[file.name.split('.').pop().toLowerCase()] || file.type || 'application/octet-stream';
+const slug = (v) => String(v).trim().replace(/^\/+/, '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9à-ú_-]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
 const typeOf = (r) => {
   if (!r.media_id) return 'text';
   const m = r.media_mime || '';
@@ -111,25 +119,30 @@ export default {
     const form = (r = {}, t = type) => {
       const needsFile = t !== 'text';
       const tp = TYPES.find((x) => x.id === t);
-      const files = media.filter((m) => !needsFile || typeOf({ media_id: 1, media_mime: m.mime }) === t);
       return `
       <div class="field"><label>Título</label>
-        <div class="prefix-input"><span>/</span><input class="input" name="shortcut" value="${esc(r.shortcut || '')}" maxlength="30" placeholder="Digite o nome aqui..." autocomplete="off" /></div>
-        <span class="hint">Sem espaços. No chat você digita /${esc(r.shortcut || 'nome')}.</span></div>
-      ${needsFile ? `<div class="field"><label>Arquivo</label>
-        <select class="select" name="media_id"><option value="">Escolha um arquivo</option>${files.map((m) => `<option value="${m.id}" ${m.id === r.media_id ? 'selected' : ''}>${esc(m.original_name)}</option>`).join('')}</select>
-        <label class="upload-btn btn btn-sm" style="margin-top:8px">${icon('upload')} Enviar do computador<input type="file" hidden data-up accept="${tp.accept}" /></label>
-      </div>` : ''}
-      <div class="field"><label>${needsFile ? 'Legenda (opcional)' : 'Conteúdo'}</label>
-        <textarea class="textarea" name="body" rows="${needsFile ? 3 : 6}" placeholder="Digite a mensagem aqui...">${esc(r.body || '')}</textarea>
+        <input class="input" name="shortcut" value="${esc(r.shortcut || '')}" maxlength="40" placeholder="Digite o nome aqui..." autocomplete="off" />
+        <span class="hint" data-slug>No chat você digita <b>/${esc(r.shortcut || 'nome')}</b>.</span></div>
+      ${needsFile ? `
+      <input type="hidden" name="media_id" value="${r.media_id || ''}" />
+      <label class="qr-drop ${r.media_id ? 'has-file' : ''}" data-drop>
+        <input type="file" hidden data-up accept="${tp.exts.join(',')}" />
+        <span class="qr-drop-ico">${icon(t === 'audio' ? 'mic' : 'file')}</span>
+        <b data-drop-title>${r.media_id ? esc(r.media_name || 'Arquivo escolhido') : `Clique aqui para escolher ${tp.pick}.`}</b>
+        <span class="small" data-drop-sub>${r.media_id ? 'Clique para trocar o arquivo.' : `Formatos aceitos: <span class="qr-exts">${tp.exts.join(', ')}</span>`}</span>
+      </label>` : `
+      <div class="field"><label>Conteúdo</label>
+        <textarea class="textarea" name="body" rows="6" placeholder="Digite a mensagem aqui...">${esc(r.body || '')}</textarea>
         <div class="var-chips">${VARS.map((v) => `<button type="button" class="chip" data-var="${v}">{{${v}}}</button>`).join('')}</div>
-        <span class="hint">As variáveis são trocadas pelos dados do contato.</span></div>
+        <span class="hint">As variáveis são trocadas pelos dados do contato.</span></div>`}
       <div class="field"><label>Perfil</label>
         <select class="select" name="profile_id">${profiles.map((p) => `<option value="${p.id}" ${p.id === (r.profile_id || current()?.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
     };
 
-    function bindForm() {
+    function bindForm(t) {
       const f = document.querySelector('.modal');
+      const tp = TYPES.find((x) => x.id === t);
+      f.shortcut.oninput = () => (f.querySelector('[data-slug] b').textContent = `/${slug(f.shortcut.value) || 'nome'}`);
       f.addEventListener('click', (e) => {
         const b = e.target.closest('[data-var]');
         if (!b) return;
@@ -140,28 +153,40 @@ export default {
         ta.focus();
         ta.setSelectionRange(pos + ins.length, pos + ins.length);
       });
-      const up = f.querySelector('[data-up]');
-      if (up) up.onchange = async (e) => {
-        const file = e.target.files[0];
+      const drop = f.querySelector('[data-drop]');
+      if (!drop) return;
+      const upload = async (file) => {
         if (!file) return;
+        const ext = `.${file.name.split('.').pop().toLowerCase()}`;
+        if (!tp.exts.includes(ext)) return toast(`Formato não aceito aqui. Use: ${tp.exts.join(', ')}`, 'error');
         if (file.size > 16 * 1024 * 1024) return toast('Arquivo grande demais (máximo 16 MB).', 'error');
-        toast('Enviando arquivo…');
+        drop.classList.add('busy');
+        f.querySelector('[data-drop-title]').textContent = 'Enviando…';
         try {
           const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(file.name)}`), {
             method: 'POST',
-            headers: { 'Content-Type': file.type || 'application/octet-stream', Authorization: `Bearer ${auth.token}` },
+            headers: { 'Content-Type': mimeOf(file), Authorization: `Bearer ${auth.token}` },
             body: file,
           });
           const m = await res.json();
           if (!res.ok) throw new Error(m.error || 'Não foi possível enviar.');
           media.unshift(m);
-          f.media_id.insertAdjacentHTML('beforeend', `<option value="${m.id}">${esc(m.original_name)}</option>`);
           f.media_id.value = String(m.id);
-          toast('Arquivo enviado.');
+          drop.classList.add('has-file');
+          f.querySelector('[data-drop-title]').textContent = m.original_name;
+          f.querySelector('[data-drop-sub]').textContent = 'Clique para trocar o arquivo.';
+          if (!f.shortcut.value.trim()) { f.shortcut.value = m.original_name.replace(/\.[^.]+$/, '').slice(0, 40); f.shortcut.oninput(); }
         } catch (err) {
+          f.querySelector('[data-drop-title]').textContent = f.media_id.value ? 'Arquivo escolhido' : `Clique aqui para escolher ${tp.pick}.`;
           toast(err.message, 'error');
+        } finally {
+          drop.classList.remove('busy');
         }
       };
+      f.querySelector('[data-up]').onchange = (e) => upload(e.target.files[0]);
+      drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+      drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+      drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files[0]); });
     }
 
     function openForm(r) {
@@ -171,15 +196,15 @@ export default {
         body: form(r, t),
         confirm: r ? 'Salvar' : 'Adicionar',
         onConfirm: async (f) => {
-          if (t !== 'text' && !f.media_id.value) throw new Error('Escolha ou envie um arquivo.');
-          const body = { shortcut: f.shortcut.value, body: f.body.value, media_id: f.media_id?.value ? Number(f.media_id.value) : null, profile_id: Number(f.profile_id.value) };
+          if (t !== 'text' && !f.media_id.value) throw new Error('Escolha um arquivo.');
+          const body = { shortcut: f.shortcut.value, body: t === 'text' ? f.body.value : (r?.body || ''), media_id: f.media_id?.value ? Number(f.media_id.value) : null, profile_id: Number(f.profile_id.value) };
           await api(r ? `/quick-replies/${r.id}` : '/quick-replies', { method: r ? 'PATCH' : 'POST', body });
           profileId = body.profile_id;
           toast(r ? 'Atalho salvo.' : 'Atalho criado.');
           await load();
         },
       });
-      bindForm();
+      bindForm(t);
       return pending;
     }
 

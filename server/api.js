@@ -289,9 +289,13 @@ api.post('/qr-profiles/import', wrap(async (req, res) => {
   res.status(201).json({ id: Number(pid), name, imported: items.length, renamed });
 }));
 
+export const shortcutOf = (v) => String(v).trim().replace(/^\/+/, '').toLowerCase()
+  .replace(/\s+/g, '-').replace(/[^a-z0-9à-ú_-]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+
 function quickReplyInput(b, current = {}) {
-  const shortcut = String(b?.shortcut ?? current.shortcut ?? '').trim().replace(/^\/+/, '').toLowerCase();
-  if (!/^[a-z0-9à-ú_-]{1,30}$/i.test(shortcut)) throw fail(400, 'Atalho inválido: use até 30 letras, números, - ou _ (sem espaços).');
+  // O título pode ter espaços ("audio boas-vindas"): vira o atalho "audio-boas-vindas".
+  const shortcut = shortcutOf(b?.shortcut ?? current.shortcut ?? '');
+  if (!shortcut) throw fail(400, 'Dê um título ao atalho (letras ou números).');
   const body = String(b?.body ?? current.body ?? '').slice(0, 4000);
   let mediaId = b?.media_id !== undefined ? Number(b.media_id) || null : current.media_id ?? null;
   const profileId = b?.profile_id !== undefined ? Number(b.profile_id) || null : current.profile_id ?? null;
