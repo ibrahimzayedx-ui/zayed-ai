@@ -156,6 +156,7 @@ teamRouter.get('/connections', (req, res) => {
   res.json({
     max,
     plan: st.active && st.plan ? st.plan.name : null,
+    trial: st.trial,
     unlimited: st.unlimited,
     plan_active: st.active,
     can_upgrade: !st.unlimited && max < wa.MAX_CONNECTIONS, // um plano maior libera mais números

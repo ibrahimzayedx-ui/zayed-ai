@@ -1,7 +1,7 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { api, url } from '../api.js?v=202612102246';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102246';
-import { locale } from '../i18n.js?v=202612102246';
+import { api, url } from '../api.js?v=202612102254';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102254';
+import { locale } from '../i18n.js?v=202612102254';
 
 export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
@@ -25,7 +25,7 @@ export default {
             <h2>Números registrados <span class="conn-count" id="usage"></span></h2>
             <a class="conn-upsell" id="upsell" href="/app/configuracoes/assinatura" data-link hidden>${icon('plus')} Quer mais números? Veja os planos</a>
           </div>
-          <button class="btn btn-primary" id="add">${icon('plus')} Conectar número</button>
+          <span id="addWrap" class="add-wrap"><button class="btn btn-primary" id="add">${icon('plus')} Conectar número</button></span>
         </div>
         <div class="conn-grid" id="list"><div class="loading">Carregando…</div></div>
         <div class="card card-pad stability" id="stab"></div>
@@ -91,13 +91,16 @@ export default {
       const list = data.connections || [];
       const pad = (n) => String(n).padStart(2, '0');
       const full = list.length >= data.max;
-      $('#usage').textContent = `(${pad(list.length)}/${pad(data.max)})`;
+      $('#usage').textContent = data.unlimited ? `(${pad(list.length)})` : `${list.length} de ${data.max} ${data.max === 1 ? 'número' : 'números'} ${data.trial ? 'no teste grátis' : 'do seu plano'}`;
       $('#usage').classList.toggle('full', full);
       $('#usage').title = data.unlimited ? 'Acesso total' : data.plan ? `Limite do plano ${data.plan}` : 'Conta sem plano ativo';
       $('#upsell').hidden = !data.can_upgrade;
-      // No limite do plano, o botão leva aos planos (no limite do servidor, fica desligado).
-      $('#add').disabled = full && !data.can_upgrade;
-      $('#add').innerHTML = full && data.can_upgrade ? `${icon('sparkle')} Liberar mais números` : `${icon('plus')} Conectar número`;
+      // No limite do plano (ou do teste grátis) o botão fica inativo; o link ao lado leva aos planos.
+      $('#add').disabled = full;
+      $('#add').title = !full ? ''
+        : data.trial ? 'O teste grátis permite 1 número. Assine um plano com mais números para conectar outro.'
+        : `Seu plano permite ${data.max} ${data.max === 1 ? 'número' : 'números'}. Veja os planos para conectar mais.`;
+      $('#addWrap').title = $('#add').title;
       $('#list').innerHTML = list.length
         ? list.map(card).join('')
         : `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('whatsapp')}</div><h3>Nenhum número ainda</h3><div class="small">Conecte o número que vai atender seus clientes.</div></div></div></div>`;

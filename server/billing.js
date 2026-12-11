@@ -167,7 +167,11 @@ export function billingState(accountId) {
   const limits = free
     ? { connections: BIG, members: BIG, voice: true, voices: BIG }
     : active
-      ? { connections: plan.max_connections, members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices }
+      ? {
+        // No teste grátis só 1 número de WhatsApp: mais números só depois de assinar um plano que ofereça.
+        connections: a.on_trial ? Math.min(1, plan.max_connections) : plan.max_connections,
+        members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices,
+      }
       : NO_PLAN_LIMITS;
   return {
     super: sup,

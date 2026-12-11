@@ -1587,4 +1587,9 @@ export const EN = {
   "Compras": "Purchases",
   "Nenhum pagamento ainda": "No payments yet",
   "Quando você assinar um plano ou comprar tokens, aparece aqui.": "When you subscribe to a plan or buy tokens, it shows up here.",
+  "{0} de {1} número no teste grátis": "{0} of {1} number on the free trial",
+  "{0} de {1} números no teste grátis": "{0} of {1} numbers on the free trial",
+  "{0} de {1} número do seu plano": "{0} of {1} number on your plan",
+  "{0} de {1} números do seu plano": "{0} of {1} numbers on your plan",
+  "O teste grátis permite 1 número. Assine um plano com mais números para conectar outro.": "The free trial allows 1 number. Subscribe to a plan with more numbers to connect another.",
 };
