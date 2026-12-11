@@ -9,7 +9,7 @@ import { STATUSES, upsertOrder, getOrder, findOrCreateContact, normalizePhone, p
 import { publish } from './events.js';
 import { processCustom } from './inHooks.js';
 import { isSuper } from './billing.js';
-import { validCode, checkOrder, eventsOf, markSeen, trackingReady, correiosInfo, setCredentials, testCredentials, TRACK_LABEL } from './tracking.js';
+import { validCode, checkOrder, eventsOf, markSeen, trackingReady, correiosInfo, setCredentials, testCredentials, setTrack17, forgetCode, TRACK_LABEL } from './tracking.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -298,6 +298,7 @@ salesRouter.put('/orders/:id/tracking', wrap(async (req, res) => {
   if (!validCode(code)) throw fail(400, 'Código de rastreio inválido. O dos Correios tem 13 caracteres, como AB123456789BR.');
   if (!trackingReady()) throw fail(409, 'O rastreio dos Correios ainda não foi ativado nesta plataforma. Fale com o suporte.');
   if (code !== o.tracking_code) {
+    forgetCode(o.tracking_code);
     db.prepare('DELETE FROM tracking_events WHERE order_id = ?').run(o.id);
     db.prepare("UPDATE orders SET tracking_code = ?, tracking_status = '', tracking_last = '', tracking_error = NULL, tracking_checked_at = NULL, tracking_added_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").run(code, o.id);
   }
@@ -320,6 +321,7 @@ salesRouter.post('/orders/:id/tracking/refresh', wrap(async (req, res) => {
 salesRouter.delete('/orders/:id/tracking', wrap(async (req, res) => {
   const o = getOrder(req.user.id, req.params.id);
   if (!o) throw fail(404, 'Pedido não encontrado.');
+  forgetCode(o.tracking_code);
   db.prepare('DELETE FROM tracking_events WHERE order_id = ?').run(o.id);
   db.prepare("UPDATE orders SET tracking_code = '', tracking_status = '', tracking_last = '', tracking_error = NULL, tracking_checked_at = NULL WHERE id = ?").run(o.id);
   const order = db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id);
@@ -332,11 +334,15 @@ salesRouter.post('/tracking/seen', (req, res) => {
 });
 // Credenciais dos Correios da plataforma (só o administrador da plataforma)
 const superOnly = (req, res, next) => (req.role !== 'agent' && req.member.id === req.user.id && isSuper(req.user) ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' }));
-salesRouter.get('/admin/correios', superOnly, (req, res) => res.json(correiosInfo()));
+salesRouter.get('/admin/correios', superOnly, wrap(async (req, res) => res.json(await correiosInfo())));
+salesRouter.put('/admin/track17', superOnly, wrap(async (req, res) => {
+  await setTrack17(req.body || {});
+  res.json(await correiosInfo());
+}));
 salesRouter.put('/admin/correios', superOnly, wrap(async (req, res) => {
   setCredentials(req.body || {});
   if (!req.body?.remove) await testCredentials();
-  res.json(correiosInfo());
+  res.json(await correiosInfo());
 }));
 
 salesRouter.delete('/orders/:id', wrap(async (req, res) => {

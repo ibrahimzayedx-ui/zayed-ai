@@ -2053,4 +2053,8 @@ export const EN = {
   "Cartão de postagem": "Posting card",
   "O Zayed AI confere sozinho e avisa você a cada movimentação da encomenda.": "Zayed AI checks automatically and notifies you on every package movement.",
   "Sem novidades nos Correios.": "No news from Correios.",
+  "Rastreio de encomendas": "Package tracking",
+  "Chave da API do 17TRACK": "17TRACK API key",
+  "Tenho contrato com os Correios (opcional)": "I have a Correios contract (optional)",
+  "recomendado": "recommended",
 };

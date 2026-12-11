@@ -1,5 +1,7 @@
-// Rastreio de encomendas dos Correios nos pedidos: consulta a API oficial (SRO Rastro), guarda cada movimentação,
-// atualiza a situação da entrega sozinho e avisa o lojista a cada novidade.
+// Rastreio de encomendas dos Correios nos pedidos: guarda cada movimentação, atualiza a situação da entrega sozinho
+// e avisa o lojista a cada novidade.
+// Serviço principal: 17TRACK (rastreia qualquer código, sem contrato com os Correios; 1 crédito por código novo).
+// Opcional: API oficial dos Correios, que hoje só rastreia objetos postados pelo próprio contrato.
 import { db } from './db.js';
 import { publish } from './events.js';
 
@@ -44,11 +46,70 @@ const cred = () => ({
   key: get('correios_key') || process.env.CORREIOS_KEY || '',
   card: get('correios_card') || process.env.CORREIOS_CARD || '',
 });
-const FAKE = () => !cred().key && process.env.WA_FAKE === '1';
-export const trackingReady = () => !!cred().key || FAKE();
-export function correiosInfo() {
+const t17Key = () => get('track17_key') || process.env.TRACK17_KEY || '';
+const provider = () => (t17Key() ? '17track' : cred().key ? 'correios' : '');
+const FAKE = () => !provider() && process.env.WA_FAKE === '1';
+export const trackingReady = () => !!provider() || FAKE();
+export async function correiosInfo() {
   const c = cred();
-  return { ready: !!c.key, fake: FAKE(), user: c.user, card: c.card ? `••••${c.card.slice(-4)}` : '', from_env: !get('correios_key') && !!process.env.CORREIOS_KEY };
+  const k = t17Key();
+  let quota = null;
+  if (k) quota = await t17('/getquota', []).then((j) => j.data || null).catch((e) => ({ error: e.message }));
+  return {
+    ready: !!provider(), provider: provider(), fake: FAKE(),
+    track17: !!k, track17_hint: k ? `••••${k.slice(-4)}` : '', track17_env: !get('track17_key') && !!process.env.TRACK17_KEY, quota,
+    correios: !!c.key, user: c.user, card: c.card ? `••••${c.card.slice(-4)}` : '', from_env: !get('correios_key') && !!process.env.CORREIOS_KEY,
+  };
+}
+
+// ---------- 17TRACK ----------
+const T17 = process.env.TRACK17_API || 'https://api.17track.net/track/v2.4';
+const T17_ERR = { '-18019908': 'acabaram os créditos de rastreio da plataforma no 17TRACK', '-18019907': 'o limite diário de rastreios do 17TRACK foi atingido',
+  '-18019903': 'o 17TRACK não reconheceu de qual transportadora é esse código', '-18010012': 'o formato do código não foi aceito' };
+async function t17(path, body, key = t17Key()) {
+  let r;
+  try {
+    r = await fetch(T17 + path, { method: 'POST', headers: { '17token': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+  } catch {
+    throw fail(422, 'Não consegui falar com o serviço de rastreio agora. Tente de novo em instantes.');
+  }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 || j.code === -18010001 || j.code === -18010002) throw fail(400, 'A chave do 17TRACK não foi aceita. Confira em Administração › Ajustes.');
+  if (r.status === 429) throw fail(422, 'O serviço de rastreio está ocupado. Tento de novo na próxima conferência.');
+  if (!r.ok || (j.code && j.code !== 0)) throw fail(422, `O 17TRACK recusou: ${j.data?.errors?.[0]?.message || j.message || `erro ${r.status}`}`);
+  return j;
+}
+// Situação da 17TRACK → situação da entrega no Zayed AI
+const T17_STATUS = { InfoReceived: 'posted', InTransit: 'in_transit', OutForDelivery: 'out_for_delivery', AvailableForPickup: 'pickup', Delivered: 'delivered', DeliveryFailure: 'issue', Exception: 'issue', Expired: 'issue' };
+function t17StatusOf(sub, fallbackText) {
+  if (/^Exception_Return/.test(sub || '')) return 'returned';
+  const main = String(sub || '').split('_')[0];
+  return T17_STATUS[main] || statusOf({ descricao: fallbackText });
+}
+async function t17Events(code) {
+  // Cadastra o código (só o primeiro cadastro gasta crédito; repetir não cobra de novo).
+  const reg = await t17('/register', [{ number: code }]);
+  const rej = reg.data?.rejected?.[0]?.error;
+  if (rej && rej.code !== -18019901) throw fail(422, `Rastreio: ${T17_ERR[String(rej.code)] || rej.message}.`);
+  const j = await t17('/gettrackinfo', [{ number: code }]);
+  const item = j.data?.accepted?.[0];
+  const info = item?.track_info;
+  if (!info) {
+    const e = j.data?.rejected?.[0]?.error;
+    if (!e || e.code === -18019909) return { events: [], waiting: true }; // ainda sem informação: tenta de novo depois
+    throw fail(422, `Rastreio: ${T17_ERR[String(e.code)] || e.message}.`);
+  }
+  const list = (info.tracking?.providers || []).flatMap((p) => p.events || []);
+  return {
+    status: info.latest_status?.status === 'NotFound' ? null : t17StatusOf(info.latest_status?.sub_status || info.latest_status?.status, info.latest_event?.description),
+    events: list.map((e) => ({
+      descricao: e.description || e.description_translation?.description || '',
+      detalhe: '',
+      place: e.location || [e.address?.city, e.address?.state].filter(Boolean).join('/') || '',
+      at: String(e.time_iso || e.time_utc || '').replace('T', ' ').slice(0, 19),
+      status: t17StatusOf(e.sub_status, e.description),
+    })).filter((e) => e.at && e.descricao),
+  };
 }
 
 // ---------- API dos Correios ----------
@@ -102,6 +163,7 @@ const FAKE_STEPS = [
   ['Objeto entregue ao destinatário', '', 'Salvador/BA'],
 ];
 async function fetchEvents(code, order) {
+  if (provider() === '17track') return (await t17Events(code)).events;
   if (FAKE()) {
     if (code.startsWith('XX')) throw fail(404, 'Os Correios não encontraram esse código. Confira se foi digitado certo.');
     const have = db.prepare('SELECT COUNT(*) AS n FROM tracking_events WHERE order_id = ?').get(order.id).n;
@@ -156,7 +218,7 @@ export async function checkOrder(order, { quiet = false } = {}) {
   const first = !db.prepare('SELECT 1 FROM tracking_events WHERE order_id = ?').get(order.id);
   const sorted = [...events].sort((a, b) => a.at.localeCompare(b.at));
   sorted.forEach((e, i) => {
-    const st = statusOf(e);
+    const st = e.status || statusOf(e);
     const seen = quiet || (first && i < sorted.length - 1) ? 1 : 0;
     const r = ins.run(order.id, order.user_id, code, st, e.descricao, e.detalhe || '', e.place || '', e.at, seen);
     if (r.changes) fresh.push({ id: Number(r.lastInsertRowid), status: st, description: e.descricao, detail: e.detalhe, place: e.place, happened_at: e.at, seen });
@@ -164,7 +226,7 @@ export async function checkOrder(order, { quiet = false } = {}) {
   const last = sorted[sorted.length - 1];
   db.prepare(`UPDATE orders SET tracking_checked_at = datetime('now'), tracking_error = NULL,
       tracking_status = COALESCE(?, tracking_status), tracking_last = COALESCE(?, tracking_last), updated_at = CASE WHEN ? > 0 THEN datetime('now') ELSE updated_at END WHERE id = ?`)
-    .run(last ? statusOf(last) : null, last ? [last.descricao, last.place].filter(Boolean).join(' · ') : null, fresh.length, order.id);
+    .run(last ? last.status || statusOf(last) : null, last ? [last.descricao, last.place].filter(Boolean).join(' · ') : null, fresh.length, order.id);
   if (fresh.length) {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id);
     const latest = fresh[fresh.length - 1];
@@ -196,6 +258,19 @@ export function trackingAlerts(userId) {
 }
 export function markSeen(userId, orderId) {
   db.prepare('UPDATE tracking_events SET seen = 1 WHERE user_id = ? AND order_id = ? AND seen = 0').run(userId, orderId);
+}
+
+/** Liga ou desliga o 17TRACK (a chave é testada consultando o saldo de créditos). */
+export async function setTrack17(b) {
+  if (b.remove) return db.prepare("DELETE FROM platform WHERE key = 'track17_key'").run();
+  const key = String(b.key || '').trim().slice(0, 200);
+  if (key.length < 10) throw fail(400, 'Cole a chave da API do 17TRACK (no painel deles, em Settings).');
+  await t17('/getquota', [], key);
+  set('track17_key', key);
+}
+/** O código saiu do pedido: para de acompanhar no 17TRACK (não devolve o crédito). */
+export function forgetCode(code) {
+  if (provider() === '17track' && code) t17('/stoptrack', [{ number: code }]).catch(() => {});
 }
 
 export function setCredentials(b) {

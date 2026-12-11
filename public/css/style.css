@@ -1568,4 +1568,8 @@ a.fp-defaults { text-decoration: none; }
 .trk-line li.now.trk-done::before { background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2); }
 .trk-line li.now.trk-issue::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 .trk-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.t17-h { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 14px 0 4px; }
+.t17-more { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 12px; }
+.t17-more summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--muted); }
+.t17-more[open] summary { margin-bottom: 8px; }
 

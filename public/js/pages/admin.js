@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110907';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110907';
-import { locale } from '../i18n.js?v=202612110907';
+import { api, url, query, apiUrl } from '../api.js?v=202612110917';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110917';
+import { locale } from '../i18n.js?v=202612110917';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -250,27 +250,40 @@ export default {
           : d.payment.fake ? 'Modo de teste: os Pix são de mentira e podem ser simulados.' : 'Pagamento não configurado. Cole o Access Token do Mercado Pago na aba Pagamentos.'}</span></div>
         <button class="btn btn-primary" type="submit">Salvar ajustes</button>
       </form>
-      <form class="card card-pad" id="correiosForm" style="max-width:720px;margin-top:16px">
-        <h2>Rastreio dos Correios</h2>
-        <p class="muted small">Acesso à API oficial dos Correios (precisa de contrato). Com ele, os clientes colocam o código de rastreio nos pedidos e o sistema acompanha a entrega sozinho, avisando a cada movimentação.</p>
+      <div class="card card-pad" style="max-width:720px;margin-top:16px">
+        <h2>Rastreio de encomendas</h2>
+        <p class="muted small">Com isso ligado, seus clientes colocam o código de rastreio nos pedidos e o sistema acompanha a entrega sozinho, avisando a cada movimentação.</p>
         <div id="correiosState" class="muted small">Carregando…</div>
-        <div class="grid-2">
-          <div class="field"><label>Usuário do Meu Correios</label><input class="input" name="user" autocomplete="off" placeholder="CPF/CNPJ ou usuário" /></div>
-          <div class="field"><label>Código de acesso à API</label><input class="input" type="password" name="key" autocomplete="off" placeholder="Gerado no CWS dos Correios" /></div>
-          <div class="field"><label>Cartão de postagem</label><input class="input" name="card" inputmode="numeric" autocomplete="off" placeholder="Número do cartão do contrato" /></div>
-        </div>
-        <span class="hint">Onde pegar: cws.correios.com.br › entre com o usuário do contrato › Gestão de acesso a APIs › gerar código de acesso. O acesso é testado ao salvar.</span>
-        <div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-primary" type="submit">Salvar e testar</button><button class="btn btn-ghost btn-danger" type="button" id="correiosOff" hidden>Desligar</button></div>
-      </form>`;
+        <form id="t17Form">
+          <h3 class="t17-h">17TRACK <span class="badge ok">recomendado</span></h3>
+          <p class="muted small">Rastreia qualquer código dos Correios (e de outras transportadoras), mesmo sem contrato: serve para os códigos que você recebe do produtor. Conta nova ganha 200 códigos grátis; depois, planos pagos. Cada código novo gasta 1 crédito, uma vez só.</p>
+          <div class="field"><label>Chave da API do 17TRACK</label><input class="input" type="password" name="key" autocomplete="off" placeholder="Painel do 17TRACK › API › Settings" /></div>
+          <span class="hint">Onde pegar: api.17track.net › crie a conta › Settings › copie a chave (Security Key).</span>
+          <div style="display:flex;gap:8px;margin-top:10px"><button class="btn btn-primary" type="submit">Salvar e testar</button><button class="btn btn-ghost btn-danger" type="button" id="t17Off" hidden>Desligar</button></div>
+        </form>
+        <details class="t17-more"><summary>Tenho contrato com os Correios (opcional)</summary>
+        <form id="correiosForm">
+          <p class="muted small">A API oficial dos Correios só rastreia objetos postados pelo seu próprio contrato. Só é usada se o 17TRACK não estiver ligado.</p>
+          <div class="grid-2">
+            <div class="field"><label>Usuário do Meu Correios</label><input class="input" name="user" autocomplete="off" placeholder="CPF/CNPJ ou usuário" /></div>
+            <div class="field"><label>Código de acesso à API</label><input class="input" type="password" name="key" autocomplete="off" placeholder="Gerado no CWS dos Correios" /></div>
+            <div class="field"><label>Cartão de postagem</label><input class="input" name="card" inputmode="numeric" autocomplete="off" placeholder="Número do cartão do contrato" /></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:4px"><button class="btn" type="submit">Salvar e testar</button><button class="btn btn-ghost btn-danger" type="button" id="correiosOff" hidden>Desligar</button></div>
+        </form></details>
+      </div>`;
     };
     async function loadCorreios() {
       const box = $('#correiosState');
       if (!box) return;
       try {
         const c = await api('/admin/correios');
-        box.innerHTML = c.ready ? `<div class="notice">${icon('check')}<span>Correios ligado${c.user ? ` (usuário ${esc(c.user)}${c.card ? `, cartão ${esc(c.card)}` : ''})` : ''}${c.from_env ? ' pelo arquivo .env' : ''}.</span></div>`
-          : `<div class="notice">${icon('alert')}<span>${c.fake ? 'Modo de teste: o rastreio está sendo simulado. ' : ''}Rastreio desligado.</span></div>`;
-        $('#correiosOff').hidden = !c.ready || c.from_env;
+        const q = c.quota && !c.quota.error ? ` · créditos: <b>${num(c.quota.quota_remain)}</b> de ${num(c.quota.quota_total)}` : c.quota?.error ? ` · ${esc(c.quota.error)}` : '';
+        box.innerHTML = c.provider === '17track' ? `<div class="notice">${icon('check')}<span>Rastreio ligado pelo 17TRACK (${esc(c.track17_hint || '.env')})${q}.</span></div>`
+          : c.provider === 'correios' ? `<div class="notice">${icon('check')}<span>Rastreio ligado pela API dos Correios (usuário ${esc(c.user)}). Lembre: ela só rastreia objetos do seu contrato.</span></div>`
+          : `<div class="notice">${icon('alert')}<span>${c.fake ? 'Modo de teste: o rastreio está sendo simulado. ' : ''}Rastreio desligado. Ligue o 17TRACK abaixo.</span></div>`;
+        $('#t17Off').hidden = !c.track17 || c.track17_env;
+        $('#correiosOff').hidden = !c.correios || c.from_env;
       } catch (er) {
         box.textContent = er.message;
       }
@@ -371,6 +384,11 @@ export default {
         return draw();
       }
       try {
+        if (e.target.id === 't17Off') {
+          await api('/admin/track17', { method: 'PUT', body: { remove: true } });
+          toast('17TRACK desligado.');
+          return loadCorreios();
+        }
         if (e.target.id === 'correiosOff') {
           await api('/admin/correios', { method: 'PUT', body: { remove: true } });
           toast('Rastreio dos Correios desligado.');
@@ -504,6 +522,22 @@ export default {
           toast(er.message, 'error');
           btn.disabled = false;
         }
+        return;
+      }
+      if (e.target.id === 't17Form') {
+        e.preventDefault();
+        const f = e.target;
+        const b = f.querySelector('[type=submit]');
+        b.disabled = true;
+        try {
+          await api('/admin/track17', { method: 'PUT', body: { key: f.key.value } });
+          f.reset();
+          toast('17TRACK ligado. O rastreio já funciona nos pedidos.');
+          await loadCorreios();
+        } catch (er) {
+          toast(er.message, 'error');
+        }
+        b.disabled = false;
         return;
       }
       if (e.target.id === 'correiosForm') {
