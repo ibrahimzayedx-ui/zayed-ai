@@ -1,7 +1,7 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612102316';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102316';
-import { dispatchFlow } from '../dispatch.js?v=202612102316';
+import { api, auth, apiUrl, url } from '../api.js?v=202612102322';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102322';
+import { dispatchFlow } from '../dispatch.js?v=202612102322';
 
 const TABS = [
   ['all', 'Todas'],
@@ -22,6 +22,9 @@ const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const NL = String.fromCharCode(10);
 
 /** Situação da conversa: robô, robô pausado, aguardando atendente ou em atendimento. */
+const parseTagList = (v) => String(v || '').split(',').map((t) => t.trim()).filter(Boolean);
+const firstName = (c) => (contactName(c) || '').split(/\s+/)[0];
+
 export function stageOf(c) {
   if (c.in_service && c.service_taken) return 'open';
   if (c.in_service) return 'waiting';
@@ -84,6 +87,7 @@ export default {
     let editing = null; // mensagem sendo editada
     let attach = null; // { media_id, name, mime }
     let rec = null; // gravação de voz em andamento
+    let infoOpen = localStorage.getItem('zayed_chat_info') === '1'; // detalhes do lead abertos?
     let qr = { open: false, list: [], index: 0 };
 
     root.innerHTML = `
@@ -397,24 +401,37 @@ export default {
 
     function headActions() {
       const st = stageOf(contact);
+      const mine = new Set(parseTagList(contact.tags).map((t) => t.toLowerCase()));
       return `
-        ${st === 'open' ? `<button class="btn btn-sm" data-svc="finish">${icon('check')} Finalizar</button>` : `<button class="btn btn-sm btn-primary" data-svc="take">${icon('headset')} Assumir</button>`}
-        <button class="btn btn-ghost btn-icon" id="runFlow" title="Disparar automação">${icon('zap')}</button>
         <div class="menu-wrap">
-          <button class="btn btn-ghost btn-icon" id="more" title="Mais opções">${icon('more')}</button>
-          <div class="dropdown" id="moreMenu" hidden>
-            <button type="button" data-m="unread">${icon('mail')} Marcar como não lida</button>
-            <button type="button" data-m="archive">${icon('archive')} ${contact.archived ? 'Desarquivar' : 'Arquivar conversa'}</button>
+          <button class="btn btn-icon chat-round" id="more" title="Mais opções" aria-label="Mais opções">${icon('more')}</button>
+          <div class="dropdown chat-menu" id="moreMenu" hidden>
+            ${st === 'open'
+              ? `<button type="button" data-svc="finish">${icon('check')} Finalizar atendimento</button>`
+              : `<button type="button" data-svc="take">${icon('headset')} Assumir conversa</button>`}
+            <button type="button" data-m="tags" class="has-sub">${icon('tag')} Adicionar à etiqueta <span class="chev">${icon('chevronDown', 'mini')}</span></button>
+            <div class="chat-submenu" id="tagSub" hidden>
+              ${tags.length ? tags.map((t) => `<button type="button" data-tag="${esc(t.name)}" class="${mine.has(t.name.toLowerCase()) ? 'on' : ''}">
+                <span class="tag-dot" style="background:${esc(t.color || '#3b82f6')}"></span>${esc(t.name)}${mine.has(t.name.toLowerCase()) ? icon('check', 'mini') : ''}</button>`).join('')
+                : '<div class="muted small" style="padding:6px 10px">Nenhuma etiqueta criada ainda.</div>'}
+              <button type="button" data-m="newtag">${icon('plus', 'mini')} Nova etiqueta</button>
+            </div>
+            <button type="button" data-m="details">${icon('user')} ${infoOpen ? 'Ocultar detalhes do lead' : 'Ver detalhes do lead'}</button>
+            <button type="button" data-m="flow">${icon('zap')} Disparar automação</button>
             ${team.length > 1 ? `<button type="button" data-m="assign">${icon('users')} Transferir conversa</button>` : ''}
+            <button type="button" data-m="unread">${icon('mail')} Marcar como não lida</button>
+            <button type="button" data-m="archive">${icon('archive')} ${contact.archived ? 'Desarquivar conversa' : 'Arquivar conversa'}</button>
             <hr />
-            <button type="button" data-m="replies">${icon('zap')} Respostas prontas</button>
+            <button type="button" data-m="leave">${icon('logout')} Sair da conversa</button>
           </div>
-        </div>`;
+        </div>
+        <button class="btn btn-icon chat-round" id="closeChat" title="Fechar conversa" aria-label="Fechar conversa">${icon('x')}</button>`;
     }
 
     function headSub() {
-      const parts = [esc(formatPhone(contact.phone))];
-      if (numberName(contact.connection_id)) parts.push(`número ${esc(numberName(contact.connection_id))}`);
+      const parts = [];
+      if (numberName(contact.connection_id)) parts.push(esc(numberName(contact.connection_id)));
+      parts.push(esc(formatPhone(contact.phone)));
       if (contact.assigned_to) parts.push(`com ${esc(memberName(contact.assigned_to))}`);
       return parts.join(' · ');
     }
@@ -428,14 +445,26 @@ export default {
       if (bar) bar.innerHTML = stageBar();
     }
 
+    // Fecha a conversa aberta e volta para a lista.
+    function leaveChat() {
+      if (rec) stopRecording(false);
+      openId = null;
+      contact = null;
+      history.pushState({}, '', url('/app/conversas'));
+      wrap.classList.add('no-info');
+      $('#info').hidden = true;
+      renderList();
+      renderEmptyMain();
+    }
+
     function renderOpen() {
       wrap.classList.add('has-open');
-      wrap.classList.remove('no-info');
+      wrap.classList.toggle('no-info', !infoOpen);
       replyTo = editing = attach = null;
       $('#mainPane').innerHTML = `
         <div class="chat-head">
           <button class="btn btn-ghost btn-icon" id="back" aria-label="Voltar">${icon('arrowLeft')}</button>
-          <div class="avatar">${esc(initials(contactName(contact)))}</div>
+          <div class="avatar chat-avatar">${esc(initials(contactName(contact)))}${numberName(contact.connection_id) ? '<span class="online-dot"></span>' : ''}</div>
           <div class="meta">
             <div class="name">${esc(contactName(contact))}</div>
             <div class="small muted" id="headSub">${headSub()}</div>
@@ -447,10 +476,19 @@ export default {
         <div class="composer-wrap">
           <div class="qr-pop" id="qrPop" hidden></div>
           <div class="composer-bar" id="cBar" hidden></div>
+          <div class="attach-menu" id="attachMenu" hidden>
+            <button type="button" data-pick="doc"><span class="am-ico am-doc">${icon('file')}</span> Documento</button>
+            <button type="button" data-pick="media"><span class="am-ico am-media">${icon('image')}</span> Fotos e vídeos</button>
+            <button type="button" data-pick="camera"><span class="am-ico am-cam">${icon('camera')}</span> Câmera</button>
+            <button type="button" data-pick="audio"><span class="am-ico am-audio">${icon('headset')}</span> Áudio</button>
+            <button type="button" data-pick="tts"><span class="am-ico am-tts">${icon('sparkle')}</span> Gerar voz com IA</button>
+            <button type="button" data-pick="contact"><span class="am-ico am-contact">${icon('user')}</span> Contato</button>
+          </div>
           <form class="composer" id="composer">
-            <input type="file" id="fileIn" hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip,.txt,.csv" />
-            <button class="btn btn-ghost btn-icon" type="button" id="attachBtn" title="Enviar arquivo">${icon('paperclip')}</button>
-            <textarea class="textarea" id="text" rows="1" placeholder="Mensagem… digite / para respostas prontas"></textarea>
+            <input type="file" id="fileIn" hidden />
+            <button class="btn btn-ghost btn-icon composer-zap" type="button" id="qrBtn" title="Respostas rápidas">${icon('zap')}</button>
+            <button class="btn btn-icon chat-round composer-plus" type="button" id="attachBtn" title="Anexar" aria-label="Anexar">${icon('plus')}</button>
+            <textarea class="textarea" id="text" rows="1" placeholder="Digite uma mensagem"></textarea>
             <button class="btn btn-ghost btn-icon" type="button" id="micBtn" title="Gravar áudio">${icon('mic')}</button>
             <button class="btn btn-primary btn-icon" type="submit" id="sendBtn" aria-label="Enviar">${icon('send')}</button>
           </form>
@@ -573,7 +611,37 @@ export default {
         ta.focus();
       };
 
-      $('#attachBtn').onclick = () => $('#fileIn').click();
+      const PICK = {
+        doc: { accept: '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip' },
+        media: { accept: 'image/*,video/*' },
+        camera: { accept: 'image/*', capture: 'environment' },
+        audio: { accept: 'audio/*' },
+      };
+      const menu = $('#attachMenu');
+      $('#attachBtn').onclick = (e) => {
+        e.stopPropagation();
+        menu.hidden = !menu.hidden;
+        $('#attachBtn').classList.toggle('on', !menu.hidden);
+      };
+      $('#qrBtn').onclick = () => {
+        ta.value = '/';
+        ta.focus();
+        ta.dispatchEvent(new Event('input'));
+      };
+      menu.onclick = (e) => {
+        const b = e.target.closest('[data-pick]');
+        if (!b) return;
+        menu.hidden = true;
+        $('#attachBtn').classList.remove('on');
+        const k = b.dataset.pick;
+        if (k === 'tts') return sayWithAi();
+        if (k === 'contact') return shareContact();
+        const fi = $('#fileIn');
+        fi.accept = PICK[k].accept;
+        if (PICK[k].capture) fi.setAttribute('capture', PICK[k].capture);
+        else fi.removeAttribute('capture');
+        fi.click();
+      };
       $('#fileIn').onchange = async (e) => {
         const file = e.target.files[0];
         e.target.value = '';
@@ -598,6 +666,55 @@ export default {
       $('#recCancel').onclick = () => stopRecording(false);
       $('#recSend').onclick = () => stopRecording(true);
       ta.focus();
+    }
+
+    // ---------- gerar voz com IA e enviar como áudio ----------
+    async function sayWithAi() {
+      let v;
+      try { v = await api('/voices'); } catch (err) { return toast(err.message, 'error'); }
+      if (!v.voices?.length) {
+        return modal({
+          title: 'Gerar voz com IA',
+          text: 'Você ainda não tem uma voz criada. Crie uma em Configurações › Agentes de voz e volte aqui.',
+          confirm: 'Abrir Agentes de voz',
+          onConfirm: () => { history.pushState({}, '', url('/app/configuracoes/vozes')); dispatchEvent(new PopStateEvent('popstate')); },
+        });
+      }
+      const c = contact;
+      await modal({
+        title: 'Gerar voz com IA',
+        body: `<div class="field"><label>Voz</label><select class="select" name="voice">${v.voices.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+          <div class="field"><label>O que a voz vai falar</label><textarea class="textarea" name="text" rows="4" maxlength="1000" placeholder="Oi, ${esc(firstName(c))}! Tudo bem?">${esc($('#text')?.value || '')}</textarea>
+          <span class="hint">Cada caractere gasta 1 token de áudio. O áudio vai como mensagem de voz.</span></div>`,
+        confirm: 'Gerar e enviar',
+        onConfirm: async (f) => {
+          const text = fillVars(f.text.value, c).trim();
+          if (!text) throw new Error('Escreva o que a voz vai falar.');
+          const { media_id } = await api(`/voices/${f.voice.value}/say`, { method: 'POST', body: { text } });
+          await api(`/chats/${c.id}/media`, { method: 'POST', body: { media_id, as_voice: true } });
+          if ($('#text')) $('#text').value = '';
+          toast('Áudio enviado.');
+        },
+      });
+    }
+
+    // ---------- enviar um contato (nome e telefone) ----------
+    async function shareContact() {
+      const c = contact;
+      await modal({
+        title: 'Enviar contato',
+        body: `<div class="field"><label>Nome</label><input class="input" name="name" maxlength="60" placeholder="Ex.: Suporte da loja" /></div>
+          <div class="field"><label>Telefone</label><input class="input" name="phone" maxlength="20" placeholder="(71) 99999-0000" inputmode="tel" /></div>
+          <span class="hint">O contato vai como mensagem de texto, com o nome e o número para o cliente tocar e salvar.</span>`,
+        confirm: 'Enviar',
+        onConfirm: async (f) => {
+          const digits = f.phone.value.replace(/\D/g, '');
+          if (!f.name.value.trim() || digits.length < 10) throw new Error('Informe o nome e um telefone com DDD.');
+          const full = digits.length <= 11 ? `55${digits}` : digits;
+          await api(`/chats/${c.id}/messages`, { method: 'POST', body: { body: `📇 *${f.name.value.trim()}*\n${formatPhone(full)}\nhttps://wa.me/${full}` } });
+          toast('Contato enviado.');
+        },
+      });
     }
 
     // ---------- respostas prontas ----------
@@ -714,7 +831,9 @@ export default {
       const st = stageOf(contact);
       const stageText = { bot: 'Robô respondendo', paused: 'Robô pausado', waiting: 'Aguardando atendente', open: 'Em atendimento' }[st];
       const fields = Object.entries(fieldsOf(contact));
+      info.hidden = !infoOpen;
       info.innerHTML = `
+        <button class="btn btn-ghost btn-icon info-close" id="infoClose" title="Fechar detalhes" aria-label="Fechar detalhes">${icon('x')}</button>
         <div class="avatar">${esc(initials(contactName(contact)))}</div>
         <h3>${esc(contactName(contact))}</h3>
         <div class="phone">${esc(formatPhone(contact.phone))}</div>
@@ -735,10 +854,20 @@ export default {
           <div style="font-weight:600;margin-bottom:8px">Variáveis dos fluxos</div>
           <dl class="vars">${fields.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
         </div>` : ''}`;
+      $('#infoClose').onclick = () => setInfo(false);
       $('#botToggle').onchange = (e) => patch({ bot_paused: !e.target.checked });
       for (const [id, key] of [['#cName', 'name'], ['#cTags', 'tags'], ['#cNotes', 'notes']]) {
         $(id).addEventListener('change', (e) => patch({ [key]: e.target.value }, 'Contato salvo.'));
       }
+    }
+
+    // Detalhes do lead: abrem pelo menu ⋯ e a escolha fica guardada.
+    function setInfo(on) {
+      infoOpen = on;
+      localStorage.setItem('zayed_chat_info', on ? '1' : '0');
+      wrap.classList.toggle('no-info', !on);
+      $('#info').hidden = !on;
+      renderHead();
     }
 
     async function patch(body, okMsg) {
@@ -865,27 +994,53 @@ export default {
     $('#mainPane').addEventListener('click', async (e) => {
       if (!contact) return;
       const t = e.target;
-      if (t.closest('#back')) {
-        openId = null;
-        contact = null;
-        history.pushState({}, '', url('/app/conversas'));
-        renderList();
-        return renderEmptyMain();
-      }
+      if (t.closest('#back')) return leaveChat();
       if (t.closest('#older')) return loadOlder().catch((err) => toast(err.message, 'error'));
       if (t.closest('#resumeBot')) return patch({ bot_paused: false });
       const svc = t.closest('[data-svc]');
       if (svc) return service(svc.dataset.svc);
       if (t.closest('#runFlow')) return dispatchFlow(contact);
+      if (t.closest('#closeChat')) return leaveChat();
       if (t.closest('#more')) {
         const menu = $('#moreMenu');
         menu.hidden = !menu.hidden;
+        $('#tagSub').hidden = true;
+        return;
+      }
+      const tg = t.closest('[data-tag]');
+      if (tg) {
+        const list = parseTagList(contact.tags);
+        const has = list.some((x) => x.toLowerCase() === tg.dataset.tag.toLowerCase());
+        const next = has ? list.filter((x) => x.toLowerCase() !== tg.dataset.tag.toLowerCase()) : [...list, tg.dataset.tag];
+        await patch({ tags: next.join(', ') }, has ? `Etiqueta "${tg.dataset.tag}" removida.` : `Etiqueta "${tg.dataset.tag}" adicionada.`);
         return;
       }
       const mi = t.closest('[data-m]');
       if (mi) {
+        if (mi.dataset.m === 'tags') {
+          $('#tagSub').hidden = !$('#tagSub').hidden;
+          mi.classList.toggle('open', !$('#tagSub').hidden);
+          return;
+        }
         $('#moreMenu').hidden = true;
         try {
+          if (mi.dataset.m === 'details') return setInfo(!infoOpen);
+          if (mi.dataset.m === 'flow') return dispatchFlow(contact);
+          if (mi.dataset.m === 'leave') return leaveChat();
+          if (mi.dataset.m === 'newtag') {
+            return modal({
+              title: 'Nova etiqueta',
+              body: '<div class="field"><label>Nome</label><input class="input" name="name" maxlength="30" placeholder="Ex.: comprou" /></div>',
+              confirm: 'Criar e adicionar',
+              onConfirm: async (f) => {
+                const name = f.name.value.trim();
+                if (!name) throw new Error('Dê um nome à etiqueta.');
+                await patch({ tags: [...parseTagList(contact.tags), name].join(', ') }, `Etiqueta "${name}" adicionada.`);
+                tags = await api('/tags').catch(() => tags);
+                renderHead();
+              },
+            });
+          }
           if (mi.dataset.m === 'unread') {
             applyContact(await api(`/chats/${contact.id}/unread`, { method: 'POST' }));
             toast('Marcada como não lida.');
@@ -964,6 +1119,7 @@ export default {
 
     const closeMenus = (e) => {
       if (!e.target.closest('.menu-wrap')) $('#moreMenu') && ($('#moreMenu').hidden = true);
+      if (!e.target.closest('#attachMenu, #attachBtn') && $('#attachMenu')) { $('#attachMenu').hidden = true; $('#attachBtn')?.classList.remove('on'); }
       if (qr.open && !e.target.closest('.composer-wrap')) closeQuickReplies();
     };
     document.addEventListener('click', closeMenus);

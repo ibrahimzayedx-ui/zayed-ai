@@ -185,6 +185,11 @@ voiceRouter.delete('/voices/:id', adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+/** Gera o áudio de um texto para mandar no chat (a equipe também pode). Devolve o id do arquivo. */
+voiceRouter.post('/voices/:id/say', wrap(async (req, res) => {
+  res.json({ media_id: await synthesize(req.user.id, Number(req.params.id), String(req.body?.text || '').slice(0, 1000)) });
+}));
+
 /** Ouvir um exemplo: gera o áudio e devolve o MP3. */
 voiceRouter.post('/voices/:id/preview', adminOnly, wrap(async (req, res) => {
   const mediaId = await synthesize(req.user.id, Number(req.params.id), req.body?.text || 'Olá! Tudo bem? Esta é uma amostra da minha voz no Zayed AI.');
