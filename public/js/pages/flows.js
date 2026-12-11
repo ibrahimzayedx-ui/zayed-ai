@@ -1,7 +1,8 @@
 // Automações: painel de fluxos ao lado e a lista em linhas (arrastar para ordenar, estrela = padrão do número).
-import { api, query } from '../api.js?v=202612102138';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102138';
-import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612102138';
+import { api, query } from '../api.js?v=202612102153';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102153';
+import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
 export default {
   mount(root, params, ctx) {
@@ -53,7 +54,7 @@ export default {
           <a class="fr-name" href="/app/automacoes/${f.id}" data-link>${esc(f.name)}</a>
           <div class="fr-meta">${status}<span>${f.nodes} ${f.nodes === 1 ? 'bloco' : 'blocos'}</span><span>${esc(numName(f.connection_id))}</span>
             ${f.trigger === 'keyword' && f.keywords ? `<span title="Palavras-chave">${icon('target', 'mini')} ${esc(f.keywords)}</span>` : f.trigger === 'new_contact' ? '<span>Contato novo</span>' : f.trigger === 'manual' ? '<span>Disparo manual</span>' : ''}
-            <span>Editado em ${parseDate(f.updated_at).toLocaleDateString('pt-BR')}</span></div>
+            <span>Editado em ${parseDate(f.updated_at).toLocaleDateString(locale())}</span></div>
         </div>
         <div class="fr-actions">
           ${f.archived ? `<button class="btn btn-sm" data-act="restore">${icon('refresh')} Restaurar</button>` : `

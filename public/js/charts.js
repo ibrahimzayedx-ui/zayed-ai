@@ -1,13 +1,14 @@
 // Gráficos simples em HTML (barras por dia e barras horizontais), com dica ao passar o mouse.
-import { esc } from './ui.js?v=202612102138';
+import { esc } from './ui.js?v=202612102153';
+import { locale } from './i18n.js?v=202612102153';
 
 // Cores das séries (validadas para daltonismo no fundo escuro do painel).
 export const SERIES = { green: '#10b981', blue: '#3b82f6' };
 
 export const money = (cents, currency = 'BRL') =>
-  (Number(cents || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: currency || 'BRL' });
+  (Number(cents || 0) / 100).toLocaleString(locale(), { style: 'currency', currency: currency || 'BRL' });
 
-export const num = (n) => Number(n || 0).toLocaleString('pt-BR');
+export const num = (n) => Number(n || 0).toLocaleString(locale());
 
 /** Variação contra o período anterior: "+12% vs anterior" (ou sem comparação). */
 export function delta(cur, prev, { invert = false } = {}) {

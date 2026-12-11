@@ -1,6 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth } from '../api.js?v=202612102138';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612102138';
+import { api, auth } from '../api.js?v=202612102153';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612102153';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612102153';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -46,7 +47,14 @@ export const profile = {
           <div class="alert" hidden></div>
           <button class="btn btn-primary" type="submit">${icon('save')} Salvar</button>
         </form>` : ''}
+        <div class="card card-pad" data-noi18n>
+          <h2>Idioma / Language</h2>
+          <p class="card-sub">Escolha o idioma do painel. · Choose the panel language.</p>
+          <div class="lang-pick">${LANGS.map(([k, l]) => `<button type="button" class="btn ${lang() === k ? 'btn-primary' : ''}" data-lang="${k}">${k === 'pt' ? '🇧🇷' : '🇺🇸'} ${l}</button>`).join('')}</div>
+          <p class="hint" style="margin-top:10px">Vale para este navegador. · Applies to this browser.</p>
+        </div>
       </div></div>`;
+    root.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang)));
     const $ = (s) => root.querySelector(s);
     const me = $('#me');
     const paint = (u) => {
@@ -54,7 +62,7 @@ export const profile = {
       me.email.value = u.email;
       $('#av').textContent = u.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
       $('#nm').textContent = u.name;
-      $('#rl').textContent = `${u.role_label} · desde ${new Date(u.created_at.replace(' ', 'T') + 'Z').toLocaleDateString('pt-BR')}`;
+      $('#rl').textContent = `${u.role_label} · desde ${new Date(u.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(locale())}`;
     };
     api('/me').then(({ user }) => paint(user));
     me.onsubmit = async (e) => {
@@ -157,7 +165,7 @@ export const devices = {
           <div class="dev-ico">${icon(/Android|iPhone/.test(d.device) ? 'phone' : 'laptop')}</div>
           <div class="dev-info">
             <b>${esc(d.device)}</b> ${d.current ? '<span class="badge badge-green">Este aparelho</span>' : ''}
-            <div class="muted small">Entrou em ${new Date(d.created_at.replace(' ', 'T') + 'Z').toLocaleDateString('pt-BR')}${d.ip ? ` · IP ${esc(d.ip)}` : ''}</div>
+            <div class="muted small">Entrou em ${new Date(d.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(locale())}${d.ip ? ` · IP ${esc(d.ip)}` : ''}</div>
             <div class="muted small">Último uso: ${timeLabel(d.last_seen).toLowerCase()}</div>
           </div>
           <button class="btn btn-sm btn-danger" data-remove>${icon('trash')} ${d.current ? 'Sair' : 'Remover'}</button>

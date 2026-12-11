@@ -1,6 +1,7 @@
-import { api, auth, query } from '../api.js?v=202612102138';
-import { dispatchFlow } from '../dispatch.js?v=202612102138';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js?v=202612102138';
+import { api, auth, query } from '../api.js?v=202612102153';
+import { dispatchFlow } from '../dispatch.js?v=202612102153';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
 export default {
   mount(root, params, ctx) {
@@ -55,7 +56,7 @@ export default {
               <td><div class="person"><div class="avatar">${esc(initials(contactName(c)))}</div><div><b>${esc(c.name || 'Sem nome')}</b><div class="muted small">${esc(formatPhone(c.phone))}</div></div></div></td>
               <td><div class="tags">${c.tags ? tagChips(c.tags, tags) : '<span class="muted small">—</span>'}</div></td>
               <td>${c.assigned_to && who(c.assigned_to) ? `<span class="who-chip">${icon('headset', 'mini')} ${esc(who(c.assigned_to))}</span>` : c.bot_paused ? '<span class="muted small">Equipe</span>' : `<span class="muted small">${icon('bot', 'mini')} Robô</span>`}</td>
-              <td class="muted small">${new Date(c.created_at.replace(' ', 'T') + 'Z').toLocaleDateString('pt-BR')}</td>
+              <td class="muted small">${new Date(c.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(locale())}</td>
               <td style="text-align:right;white-space:nowrap">
                 ${c.last_message_at ? `<a class="btn btn-sm btn-ghost" href="/app/conversas/${c.id}" data-link title="Abrir conversa">${icon('chat')}</a>` : ''}
                 <button class="btn btn-sm btn-ghost" data-run title="Disparar automação">${icon('zap')}</button>

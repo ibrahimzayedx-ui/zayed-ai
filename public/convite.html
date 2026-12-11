@@ -22,7 +22,7 @@
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg" />
-  <link rel="stylesheet" href="css/style.css?v=202612102138" />
+  <link rel="stylesheet" href="css/style.css?v=202612102153" />
 </head>
 <body>
   <main class="auth-page">
@@ -52,12 +52,15 @@
         </form>
 
         <p class="auth-switch" id="loginLink" hidden><a href="login" onclick="this.href = zgo('/login')">Ir para o login</a></p>
+        <div class="lang-switch" data-noi18n><button type="button" data-lang="pt">Português</button><button type="button" data-lang="en">English</button></div>
       </section>
     </div>
   </main>
 
   <script type="module">
-    import { api, auth } from './js/api.js?v=202612102138';
+    import { api, auth } from './js/api.js?v=202612102153';
+    import { lang, setLang } from './js/i18n.js?v=202612102153';
+    document.querySelectorAll('[data-lang]').forEach((b) => { b.classList.toggle('on', b.dataset.lang === lang()); b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang); });
 
     const $ = (id) => document.getElementById(id);
     const token = location.hash.slice(1) || location.pathname.split('/').pop();

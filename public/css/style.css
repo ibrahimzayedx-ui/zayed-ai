@@ -388,10 +388,12 @@ table.table { width: 100%; border-collapse: collapse; }
 
 /* ---------- modal e avisos ---------- */
 .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 50; padding: 16px; animation: fade .15s; }
-.modal { width: 100%; max-width: 440px; padding: 24px; box-shadow: var(--shadow); }
+.modal { width: 100%; max-width: 440px; padding: 24px; box-shadow: var(--shadow); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.modal.modal-wide { max-width: 640px; }
+.modal .modal-actions { position: sticky; bottom: -24px; background: inherit; margin: 8px -24px -24px; padding: 14px 24px 24px; border-top: 1px solid var(--border); z-index: 1; }
 .modal h2 { margin: 0 0 6px; font-size: 18px; }
 .modal p { color: var(--muted); margin: 0 0 18px; }
-.modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
 @keyframes fade { from { opacity: 0; } }
 .toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
 .toast { display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); padding: 11px 14px; border-radius: var(--radius-sm); box-shadow: var(--shadow); max-width: 360px; animation: fade .2s; font-size: 13.5px; }
@@ -1095,3 +1097,7 @@ td.nowrap { white-space: nowrap; }
 .int-card .btn, .int-card .badge { flex: none; }
 .int-on { color: var(--accent-strong); border-color: var(--accent); }
 .hook.flash { box-shadow: 0 0 0 2px var(--accent); transition: box-shadow .3s; }
+.lang-pick { display: flex; gap: 10px; flex-wrap: wrap; }
+.lang-switch { display: flex; justify-content: center; gap: 12px; margin-top: 18px; font-size: 13px; }
+.lang-switch button { background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; padding: 2px 4px; }
+.lang-switch button.on { color: var(--accent-strong); font-weight: 700; }

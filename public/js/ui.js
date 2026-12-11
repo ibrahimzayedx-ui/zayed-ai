@@ -1,4 +1,5 @@
 // Utilidades de interface: ícones, escape, avisos, modais e formatação.
+import { locale } from './i18n.js?v=202612102153';
 
 const PATHS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-6h4v6"/>',
@@ -135,16 +136,16 @@ export function timeLabel(s) {
   const d = parseDate(s);
   if (!d) return '';
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   if (d.toDateString() === y.toDateString()) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  return d.toLocaleDateString(locale(), { day: '2-digit', month: '2-digit' });
 }
 
 export function clock(s) {
   const d = parseDate(s);
-  return d ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+  return d ? d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' }) : '';
 }
 
 export function dayLabel(s) {
@@ -155,7 +156,7 @@ export function dayLabel(s) {
   const y = new Date(now);
   y.setDate(now.getDate() - 1);
   if (d.toDateString() === y.toDateString()) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+  return d.toLocaleDateString(locale(), { day: '2-digit', month: 'long', year: 'numeric' });
 }
 
 let toastBox;
@@ -173,12 +174,12 @@ export function toast(message, type = 'ok') {
 }
 
 /** Modal genérico. `body` é HTML; `onConfirm(form)` pode lançar erro para manter aberto. */
-export function modal({ title, text = '', body = '', confirm = 'Confirmar', danger = false, onConfirm }) {
+export function modal({ title, text = '', body = '', confirm = 'Confirmar', danger = false, wide = false, onConfirm }) {
   return new Promise((resolve) => {
     const back = document.createElement('div');
     back.className = 'modal-back';
     back.innerHTML = `
-      <form class="modal card" novalidate>
+      <form class="modal card ${wide ? 'modal-wide' : ''}" novalidate>
         <h2>${esc(title)}</h2>
         ${text ? `<p>${esc(text)}</p>` : ''}
         ${body}

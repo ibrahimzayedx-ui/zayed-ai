@@ -1,10 +1,11 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query } from '../api.js?v=202612102138';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102138';
+import { api, url, query } from '../api.js?v=202612102153';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
-const num = (n) => Number(n || 0).toLocaleString('pt-BR');
-const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const date = (s) => (s ? parseDate(s).toLocaleDateString('pt-BR') : '—');
+const num = (n) => Number(n || 0).toLocaleString(locale());
+const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
+const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '—');
 const cents = (v) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
 const money = (c) => (c / 100).toFixed(2).replace('.', ',');
 const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['ajustes', 'Ajustes']];
@@ -140,7 +141,7 @@ export default {
       try {
         if (e.target.closest('[data-newplan]') || e.target.closest('[data-plan]')) {
           const p = d.plans.find((x) => x.id === Number(e.target.closest('[data-plan]')?.dataset.plan));
-          return modal({ title: p ? `Editar ${p.name}` : 'Novo plano', body: planForm(p), confirm: 'Salvar', onConfirm: async (f) => {
+          return modal({ title: p ? `Editar ${p.name}` : 'Novo plano', body: planForm(p), confirm: 'Salvar', wide: true, onConfirm: async (f) => {
             await api(p ? `/admin/plans/${p.id}` : '/admin/plans', { method: p ? 'PUT' : 'POST', body: planBody(f) });
             toast('Plano salvo.');
             await load();

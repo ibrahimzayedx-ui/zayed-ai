@@ -1,7 +1,8 @@
 // Painel de automações (coluna ao lado do menu): busca, adicionar, importar, fluxos padrão e pastas.
 // Usado na lista de automações e no editor, como nos dois prints.
-import { api } from '../api.js?v=202612102138';
-import { icon, esc, toast, modal } from '../ui.js?v=202612102138';
+import { api } from '../api.js?v=202612102153';
+import { icon, esc, toast, modal } from '../ui.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
 const KEY = 'zayed_flow_panel';
 const prefs = () => {
@@ -16,7 +17,7 @@ const savePrefs = (p) => localStorage.setItem(KEY, JSON.stringify(p));
 export const panelState = { q: '', onlyActive: false, onlyDefault: false };
 
 /** Pastas existentes (para sugerir no campo de pasta). */
-export const folderNames = (flows) => [...new Set(flows.filter((f) => f.folder && !f.archived).map((f) => f.folder))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+export const folderNames = (flows) => [...new Set(flows.filter((f) => f.folder && !f.archived).map((f) => f.folder))].sort((a, b) => a.localeCompare(b, locale()));
 const datalist = (flows) => `<datalist id="folderList">${folderNames(flows).map((f) => `<option value="${esc(f)}">`).join('')}</datalist>`;
 
 export function createFlow(ctx, flows, folder = '') {
@@ -89,7 +90,7 @@ export function mountPanel(el, { ctx, activeId = null, onFilter, onChange } = {}
     const live = flows.filter((f) => !f.archived);
     const q = panelState.q.trim().toLowerCase();
     const shown = live.filter((f) => (!q || f.name.toLowerCase().includes(q)) && (!panelState.onlyActive || f.active) && (!panelState.onlyDefault || f.is_default));
-    const groups = [...new Set(shown.map((f) => f.folder || 'Sem pasta'))].sort((a, b) => (a === 'Sem pasta') - (b === 'Sem pasta') || a.localeCompare(b, 'pt-BR'));
+    const groups = [...new Set(shown.map((f) => f.folder || 'Sem pasta'))].sort((a, b) => (a === 'Sem pasta') - (b === 'Sem pasta') || a.localeCompare(b, locale()));
     const archived = flows.filter((f) => f.archived).length;
     el.innerHTML = `
       <div class="fp-head">

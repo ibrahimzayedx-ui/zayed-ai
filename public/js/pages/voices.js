@@ -1,6 +1,7 @@
 // Agentes de voz: ligar a ElevenLabs, clonar vozes e ouvir uma amostra.
-import { api, auth, apiUrl } from '../api.js?v=202612102138';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102138';
+import { api, auth, apiUrl } from '../api.js?v=202612102153';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
 const MAX_FILES = 10;
 const MAX_ONE = 11 * 1024 * 1024;
@@ -35,7 +36,7 @@ export default {
     let audio = null;
 
     function drawKey() {
-      const n = (v) => Number(v || 0).toLocaleString('pt-BR');
+      const n = (v) => Number(v || 0).toLocaleString(locale());
       const b = state.billing || {};
       let html;
       if (state.super) {
@@ -68,7 +69,7 @@ export default {
       $('#list').innerHTML = state.voices.length ? state.voices.map((v) => `
         <div class="voice-row" data-id="${v.id}">
           <div class="v-ico">${icon('mic')}</div>
-          <div style="flex:1;min-width:0"><b>${esc(v.name)}</b><div class="muted small">${v.samples} gravação(ões) · ${parseDate(v.created_at).toLocaleDateString('pt-BR')}</div></div>
+          <div style="flex:1;min-width:0"><b>${esc(v.name)}</b><div class="muted small">${v.samples} gravação(ões) · ${parseDate(v.created_at).toLocaleDateString(locale())}</div></div>
           <button class="btn btn-sm" data-play>${icon('play')} Ouvir</button>
           <button class="btn btn-sm btn-ghost btn-icon" data-ren title="Renomear">${icon('edit')}</button>
           <button class="btn btn-sm btn-ghost btn-icon btn-danger" data-del title="Apagar">${icon('trash')}</button>

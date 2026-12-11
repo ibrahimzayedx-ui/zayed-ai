@@ -1,6 +1,7 @@
 // Indique e Ganhe: link pessoal de indicação e quem já se cadastrou por ele.
-import { api, url } from '../api.js?v=202612102138';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102138';
+import { api, url } from '../api.js?v=202612102153';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
 export default {
   mount(root) {
@@ -35,7 +36,7 @@ export default {
       $('#count').textContent = r.count;
       $('#wa').href = `https://wa.me/?text=${encodeURIComponent(`Estou usando o Zayed AI para automatizar meu WhatsApp. Cria sua conta por aqui: ${link}`)}`;
       $('#list').innerHTML = r.referrals.length
-        ? r.referrals.map((x) => `<div class="ref-row">${icon('user')}<b>${esc(x.name)}</b><span class="muted" style="margin-left:auto">${parseDate(x.created_at).toLocaleDateString('pt-BR')}</span></div>`).join('')
+        ? r.referrals.map((x) => `<div class="ref-row">${icon('user')}<b>${esc(x.name)}</b><span class="muted" style="margin-left:auto">${parseDate(x.created_at).toLocaleDateString(locale())}</span></div>`).join('')
         : 'Ninguém se cadastrou pelo seu link ainda.';
     });
     $('#copy').onclick = async () => {

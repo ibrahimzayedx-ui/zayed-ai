@@ -1,11 +1,12 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102138';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102138';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102153';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102153';
+import { locale } from '../i18n.js?v=202612102153';
 
-const num = (n) => Number(n || 0).toLocaleString('pt-BR');
+const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1000 ? `${num(Math.round(n / 100) / 10)}k`.replace(',0k', 'k') : num(n));
-const date = (s) => (s ? parseDate(s).toLocaleDateString('pt-BR') : '—');
-const perThousand = (p) => (p.price_cents / (p.tokens / 1000) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '—');
+const perThousand = (p) => (p.price_cents / (p.tokens / 1000) / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const head = (title, sub) => `<div class="page-head"><div><h1>${title}</h1><p>${sub}</p></div></div>`;
 
@@ -22,7 +23,7 @@ function statusCard(b) {
   const left = b.hours_left <= 48 ? `${b.hours_left} ${b.hours_left === 1 ? 'hora restante' : 'horas restantes'}` : `${b.days_left} dias restantes`;
   return `<div class="card card-pad bill-status ${b.trial ? 'trial' : 'ok'}">${icon(b.trial ? 'hourglass' : 'check')}<div>
       <b>${b.trial ? `Teste grátis do plano ${esc(b.plan.name)}` : `Plano ${esc(b.plan.name)}`}</b>
-      <div class="muted small">${b.trial ? 'Termina' : 'Válido até'} ${b.trial ? parseDate(b.plan_until).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : date(b.plan_until)} · ${left}</div></div>
+      <div class="muted small">${b.trial ? 'Termina' : 'Válido até'} ${b.trial ? parseDate(b.plan_until).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }) : date(b.plan_until)} · ${left}</div></div>
       <a class="btn" href="/app/configuracoes/assinatura" data-link>${b.trial ? 'Assinar agora' : 'Renovar ou mudar'}</a></div>`;
 }
 
