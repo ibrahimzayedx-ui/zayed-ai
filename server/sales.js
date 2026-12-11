@@ -50,6 +50,7 @@ function detectPlatform(body, flat) {
   const keys = new Set(flat.map(([p]) => p));
   if (body.webhook_event_type || keys.has('order_id') && [...keys].some((k) => k.startsWith('commissions'))) return 'kiwify';
   if (body.hottok || (body.event && body.data?.purchase) || keys.has('data.purchase.transaction')) return 'hotmart';
+  if (body.basic_authentication !== undefined || (keys.has('trans_key') && [...keys].some((k) => k.startsWith('client_')))) return 'braip';
   if ([...keys].some((k) => k.startsWith('trans_') || k.startsWith('cus_')) || String(body.event || '').startsWith('myeduzz')) return 'eduzz';
   if (keys.has('sale_code') || keys.has('sale_status_enum')) return 'perfectpay';
   if (keys.has('token') && keys.has('status') && keys.has('offer_code')) return 'ticto';
@@ -72,7 +73,7 @@ export function mapStatus(...values) {
 /** Converte valores de dinheiro para centavos ("97,00", "1.297,50", 97.5, ou já em centavos). */
 export function toCents(value, path = '', platform = '') {
   if (value === null || value === undefined || value === '') return 0;
-  const inCents = /cents|charge_amount|product_base_price|amount_in_cents/.test(path) || (platform === 'kiwify' && /amount|price/.test(path));
+  const inCents = /cents|charge_amount|product_base_price|amount_in_cents/.test(path) || (platform === 'kiwify' && /amount|price/.test(path)) || (platform === 'braip' && /trans_value/.test(path));
   if (typeof value === 'number') return Math.round(inCents ? value : value * 100);
   let s = String(value).replace(/[^\d.,-]/g, '');
   if (!s) return 0;
@@ -120,14 +121,14 @@ export function parseOrder(body) {
     'price',
     'product_base_price',
   ]);
-  const name = val(['full_name', 'name', 'nome', 'cus_name', 'customer_name', 'buyer_name'], PERSON);
-  const email = val(['email', 'cus_email', 'buyer_email', 'customer_email'], PERSON);
+  const name = val(['full_name', 'name', 'nome', 'cus_name', 'client_name', 'customer_name', 'buyer_name'], PERSON);
+  const email = val(['email', 'cus_email', 'client_email', 'buyer_email', 'customer_email'], PERSON);
   const phone = normalizePhone(
-    val(['mobile', 'checkout_phone', 'cellphone', 'cus_cel', 'whatsapp', 'celular', 'phone_number', 'phone', 'telefone', 'cus_tel'], PERSON)
+    val(['mobile', 'checkout_phone', 'cellphone', 'cus_cel', 'client_cel', 'client_phone', 'whatsapp', 'celular', 'phone_number', 'phone', 'telefone', 'cus_tel'], PERSON)
   );
   const product = val(['product_name', 'product.name', 'offer_name', 'plan_name', 'produto', 'item_name', 'product.title', 'title']);
-  const method = val(['payment_method', 'payment.type', 'payment_type', 'trans_paymentmethod', 'forma_pagamento', 'method']);
-  let externalId = val(['order_id', 'purchase.transaction', 'transaction', 'trans_cod', 'transaction_id', 'sale_code', 'order_ref', 'order_code', 'code', 'id']);
+  const method = val(['payment_method', 'payment.type', 'payment_type', 'trans_paymentmethod', 'trans_payment', 'forma_pagamento', 'method']);
+  let externalId = val(['order_id', 'purchase.transaction', 'transaction', 'trans_cod', 'trans_key', 'transaction_id', 'sale_code', 'order_ref', 'order_code', 'code', 'id']);
   if (!externalId) {
     // Carrinho abandonado costuma vir sem número: identifica pelo cliente + produto.
     externalId = 'h_' + crypto.createHash('sha1').update(`${email}|${phone}|${product}|${status}`).digest('hex').slice(0, 16);
@@ -241,6 +242,8 @@ export function upsertOrder(userId, data) {
 /** Recebe o aviso de um checkout. Com dryRun só mostra o que seria registrado. */
 export async function processWebhook(webhook, body, { dryRun = false } = {}) {
   const parsed = parseOrder(body);
+  // Formato não reconhecido: usa a plataforma escolhida na tela de Integrações (ex.: Skale).
+  if (!parsed.platform && webhook.platform && webhook.platform !== 'webhook') parsed.platform = webhook.platform;
   const notes = [];
   if (!parsed.status) {
     return { ok: false, parsed, summary: 'Não reconheci a situação do pedido (pago, pendente, cancelado...). Nada foi registrado.' };

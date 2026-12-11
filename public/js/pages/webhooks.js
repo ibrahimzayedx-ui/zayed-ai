@@ -1,7 +1,7 @@
 // Webhooks de venda: o endereço que o checkout chama, regras por situação, histórico e teste.
-import { api, apiUrl } from '../api.js?v=202612102133';
-import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612102133';
-import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612102133';
+import { api, apiUrl } from '../api.js?v=202612102138';
+import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612102138';
+import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612102138';
 
 const SAMPLE = {
   order_id: 'TESTE-001',
@@ -26,7 +26,9 @@ const CATALOG = [
   { key: 'eduzz', group: 'pedidos', name: 'Eduzz', text: 'Faturas pagas, abertas e reembolsadas.', mark: 'E', color: '#0d47a1' },
   { key: 'perfectpay', group: 'pedidos', name: 'Perfect Pay', text: 'Status de cada venda lido automaticamente.', mark: 'P', color: '#7c3aed' },
   { key: 'ticto', group: 'pedidos', name: 'Ticto', text: 'Pedidos com oferta, valor e comprador.', mark: 'T', color: '#0ea5e9' },
-  { key: 'webhook', group: 'pedidos', name: 'Outro sistema', text: 'Qualquer plataforma que envie um POST com os dados da venda.', mark: '', color: '#334155', generic: true },
+  { key: 'braip', group: 'pedidos', name: 'Braip', text: 'Vendas, boletos, Pix e chargebacks entram no quadro.', mark: 'B', color: '#6d28d9' },
+  { key: 'skale', group: 'pedidos', name: 'Skale', text: 'Cada pedido chega com cliente, produto e valor.', mark: 'S', color: '#0f766e' },
+  { key: 'webhook', group: 'pedidos', name: 'Webhook genérico', text: 'Para qualquer sistema que envie um POST com os dados da venda.', mark: '', color: '#334155', generic: true },
 ];
 
 export default {

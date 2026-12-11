@@ -1,7 +1,7 @@
 // Automações: painel de fluxos ao lado e a lista em linhas (arrastar para ordenar, estrela = padrão do número).
-import { api, query } from '../api.js?v=202612102133';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102133';
-import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612102133';
+import { api, query } from '../api.js?v=202612102138';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102138';
+import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612102138';
 
 export default {
   mount(root, params, ctx) {

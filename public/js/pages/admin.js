@@ -1,6 +1,6 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query } from '../api.js?v=202612102133';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102133';
+import { api, url, query } from '../api.js?v=202612102138';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612102138';
 
 const num = (n) => Number(n || 0).toLocaleString('pt-BR');
 const brl = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });

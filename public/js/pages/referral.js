@@ -1,6 +1,6 @@
 // Indique e Ganhe: link pessoal de indicação e quem já se cadastrou por ele.
-import { api, url } from '../api.js?v=202612102133';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102133';
+import { api, url } from '../api.js?v=202612102138';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102138';
 
 export default {
   mount(root) {

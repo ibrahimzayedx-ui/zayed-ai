@@ -313,7 +313,7 @@ salesRouter.get('/webhooks', (req, res) => {
 salesRouter.post('/webhooks', wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 60) || 'Meu checkout';
   const token = crypto.randomBytes(18).toString('hex');
-  const platform = ['kiwify', 'hotmart', 'eduzz', 'perfectpay', 'ticto', 'webhook'].includes(req.body?.platform) ? req.body.platform : '';
+  const platform = ['kiwify', 'hotmart', 'eduzz', 'perfectpay', 'ticto', 'braip', 'skale', 'webhook'].includes(req.body?.platform) ? req.body.platform : '';
   const { lastInsertRowid } = db
     .prepare('INSERT INTO webhooks (user_id, name, token, rules, platform) VALUES (?, ?, ?, ?, ?)')
     .run(req.user.id, name, token, JSON.stringify(cleanRules(req.user.id, req.body?.rules)), platform);
