@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query } from '../api.js?v=202612110031';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110031';
-import { locale } from '../i18n.js?v=202612110031';
+import { api, url, query, apiUrl } from '../api.js?v=202612110102';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110102';
+import { locale } from '../i18n.js?v=202612110102';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -71,7 +71,29 @@ export default {
       </tbody></table></div>`;
 
     const STATUS = { paid: ['ok', 'Pago'], pending: ['warn', 'Aguardando'], expired: ['', 'Expirado'], failed: ['danger', 'Falhou'] };
-    const pagamentos = () => `<div class="card table-wrap">${d.payments.length ? `<table class="table"><thead><tr><th>Data</th><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
+    // Recebimento: Access Token do Mercado Pago colado aqui (guardado no servidor, nunca volta para a tela).
+    const mpCard = () => {
+      const m = d.payment;
+      const status = m.mercadopago
+        ? `<span class="badge ok">${icon('check', 'mini')} Mercado Pago ligado</span><span class="muted small">${m.source === 'env' ? 'Usando o token do arquivo .env do servidor.' : `Conta: <b>${esc(m.account || 'Mercado Pago')}</b> · token ${esc(m.hint)}`}</span>`
+        : m.fake ? '<span class="badge warn">Modo de teste</span><span class="muted small">Os Pix são de mentira até você colar o token.</span>'
+        : '<span class="badge danger">Não configurado</span><span class="muted small">Os clientes ainda não conseguem pagar.</span>';
+      return `<form class="card card-pad mp-card" id="mpForm">
+        <div class="mp-head"><div class="mp-logo">MP</div><div><h2>Recebimento pelo Mercado Pago (Pix)</h2><div class="mp-status">${status}</div></div></div>
+        ${m.can_edit ? `<ol class="mp-steps">
+            <li>Em <b>mercadopago.com.br/developers</b>, abra <b>Suas integrações</b> e crie uma aplicação do tipo <b>Checkout Transparente</b>.</li>
+            <li>Em <b>Credenciais de produção</b>, copie o <b>Access Token</b> (começa com <code>APP_USR-</code>). A conta precisa ter uma chave Pix.</li>
+            <li>Cole abaixo e salve. Conferimos o token com o Mercado Pago antes de guardar.</li>
+          </ol>
+          <div class="field"><label>Access Token de produção</label><input class="input mono" type="password" name="token" autocomplete="off" spellcheck="false" placeholder="${m.source === 'painel' ? 'Deixe vazio para manter o atual' : 'APP_USR-...'}" /></div>
+          <p class="hint">O token fica guardado só no servidor e não aparece de novo nesta tela. Não mande ele por chat nem e-mail.</p>
+          <div class="mp-actions"><button class="btn btn-primary" type="submit">${m.source === 'painel' ? 'Trocar token' : 'Conferir e salvar'}</button>
+            ${m.source === 'painel' ? '<button class="btn btn-ghost btn-danger" type="button" data-mpdel>Remover token</button>' : ''}</div>
+          <p class="hint">${m.notify_url ? `${icon('check', 'mini')} Aviso automático do Pix pago: <code>${esc(m.notify_url)}</code>` : 'Ao salvar, também ligamos o aviso automático de Pix pago para este endereço do painel.'}</p>`
+          : '<p class="muted small">Só o administrador principal pode trocar o token de recebimento.</p>'}
+      </form>`;
+    };
+    const pagamentos = () => mpCard() + `<div class="card table-wrap">${d.payments.length ? `<table class="table"><thead><tr><th>Data</th><th>Cliente</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
       ${d.payments.map((p) => `<tr><td>${date(p.created_at)}</td><td>${esc(p.user_name)}<div class="muted small">${esc(p.user_email)}</div></td><td>${esc(p.description)}</td><td>${p.amount}</td>
         <td><span class="badge ${STATUS[p.status]?.[0] || ''}">${STATUS[p.status]?.[1] || p.status}</span></td>
         <td>${['pending', 'expired'].includes(p.status) ? `<button class="btn btn-sm" data-settle="${p.id}" title="Use quando receber o valor por fora">Confirmar recebido</button>` : ''}</td></tr>`).join('')}
@@ -94,7 +116,7 @@ export default {
         <h2>Pagamento</h2>
         <div class="notice">${icon(d.payment.mercadopago ? 'check' : 'alert')}<span>${d.payment.mercadopago
           ? `Mercado Pago ligado (Pix). ${d.payment.public_url.startsWith('https://') ? 'Avisos automáticos ativos.' : 'Defina PUBLIC_URL com https:// no .env para a confirmação chegar na hora; sem isso o sistema confere sozinho enquanto o cliente está na tela do Pix.'}`
-          : d.payment.fake ? 'Modo de teste: os Pix são de mentira e podem ser simulados.' : 'Pagamento não configurado. Coloque MP_ACCESS_TOKEN (Mercado Pago › Suas integrações › Credenciais de produção) no arquivo .env do servidor e reinicie.'}</span></div>
+          : d.payment.fake ? 'Modo de teste: os Pix são de mentira e podem ser simulados.' : 'Pagamento não configurado. Cole o Access Token do Mercado Pago na aba Pagamentos.'}</span></div>
         <button class="btn btn-primary" type="submit">Salvar ajustes</button>
       </form>`;
     };
@@ -204,6 +226,13 @@ export default {
             await load();
           } });
         }
+        if (e.target.closest('[data-mpdel]')) {
+          return modal({ title: 'Remover o token do Mercado Pago?', text: 'Os clientes param de conseguir pagar por Pix até você colar um token de novo (ou usar o do .env do servidor).', danger: true, confirm: 'Remover', onConfirm: async () => {
+            await api('/admin/mercadopago', { method: 'DELETE' });
+            toast('Token removido.');
+            await load();
+          } });
+        }
         const st = e.target.closest('[data-settle]');
         if (st) {
           return modal({ title: 'Confirmar pagamento recebido?', text: 'Use só se você recebeu este valor por fora (transferência, dinheiro). O plano ou os tokens serão liberados na hora.', confirm: 'Confirmar', onConfirm: async () => {
@@ -217,6 +246,22 @@ export default {
       }
     });
     root.addEventListener('submit', async (e) => {
+      if (e.target.id === 'mpForm') {
+        e.preventDefault();
+        const f = e.target;
+        const btn = f.querySelector('[type=submit]');
+        btn.disabled = true;
+        try {
+          await api('/admin/mercadopago', { method: 'PUT', body: { token: f.token.value.trim(), api_base: location.origin + apiUrl('') } });
+          f.token.value = '';
+          toast('Mercado Pago ligado. Os clientes já podem pagar por Pix.');
+          await load();
+        } catch (er) {
+          toast(er.message, 'error');
+          btn.disabled = false;
+        }
+        return;
+      }
       if (e.target.id !== 'setForm') return;
       e.preventDefault();
       const f = e.target;

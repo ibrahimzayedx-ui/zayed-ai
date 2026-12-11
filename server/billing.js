@@ -123,6 +123,11 @@ export function platform() {
   }
   return out;
 }
+// Dados do Mercado Pago ficam fora de platform() para nunca irem para a tela por engano.
+const MP_KEYS = ['mp_token', 'mp_account', 'mp_notify_base'];
+function mpSetting(key) {
+  return db.prepare('SELECT value FROM platform WHERE key = ?').get(key)?.value || '';
+}
 function setPlatform(key, value) {
   db.prepare('INSERT OR REPLACE INTO platform (key, value) VALUES (?, ?)').run(key, String(value));
 }
@@ -341,7 +346,16 @@ export function validDoc(raw) {
 
 // ---------- Mercado Pago (Pix) ----------
 const MP = 'https://api.mercadopago.com';
-const MP_TOKEN = () => process.env.MP_ACCESS_TOKEN || '';
+// O token colado em Administração › Pagamentos vale mais que o do .env.
+const MP_TOKEN = () => mpSetting('mp_token') || process.env.MP_ACCESS_TOKEN || '';
+const MP_SOURCE = () => (mpSetting('mp_token') ? 'painel' : process.env.MP_ACCESS_TOKEN ? 'env' : '');
+/** Endereço que o Mercado Pago chama quando o Pix é pago. Com a ponte PHP vira .../index.php?p=/api/public/... */
+function notifyUrl() {
+  const bridge = mpSetting('mp_notify_base');
+  if (bridge.startsWith('https://')) return `${bridge}/api/public/billing/mercadopago`;
+  const base = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+  return base.startsWith('https://') ? `${base}/api/public/billing/mercadopago` : '';
+}
 const FAKE_PAY = () => process.env.BILLING_FAKE === '1' || (!MP_TOKEN() && process.env.WA_FAKE === '1');
 export const payReady = () => !!MP_TOKEN() || FAKE_PAY();
 const PIX_MINUTES = 30;
@@ -371,7 +385,7 @@ async function createPix(pay, payer) {
     return { provider: 'fake', provider_id: `fake-${pay.id}`, pix_code: `00020126FAKE-PIX-ZAYED-${pay.id}-${crypto.randomBytes(4).toString('hex')}`, pix_qr: null, expires };
   }
   const [first, ...rest] = payer.name.split(/\s+/);
-  const base = String(process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+  const notify = notifyUrl();
   const j = await mp('/v1/payments', {
     method: 'POST',
     headers: { 'X-Idempotency-Key': `zayed-${pay.id}` },
@@ -381,7 +395,7 @@ async function createPix(pay, payer) {
       payment_method_id: 'pix',
       external_reference: `zayed-${pay.id}`,
       date_of_expiration: expires.toISOString().replace('Z', '+00:00'),
-      ...(base.startsWith('https://') ? { notification_url: `${base}/api/public/billing/mercadopago` } : {}),
+      ...(notify ? { notification_url: notify } : {}),
       payer: { email: payer.email, first_name: first, last_name: rest.join(' ') || first, identification: payer.doc },
     }),
   });
@@ -539,7 +553,16 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
   res.json({
     me_principal: isPrincipal(req.user),
     settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY },
-    payment: { mercadopago: !!MP_TOKEN(), fake: FAKE_PAY(), public_url: process.env.PUBLIC_URL || '' },
+    payment: {
+      mercadopago: !!MP_TOKEN(),
+      fake: FAKE_PAY(),
+      public_url: process.env.PUBLIC_URL || '',
+      source: MP_SOURCE(),
+      account: mpSetting('mp_token') ? mpSetting('mp_account') : '',
+      hint: MP_TOKEN() ? `${MP_TOKEN().slice(0, 8)}••••${MP_TOKEN().slice(-4)}` : '',
+      notify_url: notifyUrl(),
+      can_edit: isPrincipal(req.user),
+    },
     plans: plans.map(planOut),
     packs: db.prepare('SELECT * FROM token_packs ORDER BY tokens').all().map(packOut),
     accounts: accounts.map((a) => {
@@ -565,6 +588,45 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   }
   if (b.clone_cost !== undefined) setPlatform('clone_cost', int(b.clone_cost, 0, 1e7));
   if (b.eleven_key !== undefined) setPlatform('eleven_key', String(b.eleven_key).trim().slice(0, 200));
+  res.json({ ok: true });
+}));
+
+// ---------- Mercado Pago colado no painel (só o administrador principal) ----------
+const principalOnly = (req, res, next) =>
+  req.role !== 'agent' && req.member.id === req.user.id && isPrincipal(req.user) ? next() : res.status(403).json({ error: 'Só o administrador principal pode mexer no recebimento.' });
+
+billingRouter.put('/admin/mercadopago', principalOnly, wrap(async (req, res) => {
+  const token = String(req.body?.token || '').trim();
+  const base = String(req.body?.api_base || '').trim().replace(/\/+$/, '').slice(0, 300);
+  if (token) {
+    const fakeOk = process.env.WA_FAKE === '1' && token.startsWith('TESTE');
+    if (!/^APP_USR-[\w-]{20,}$/.test(token) && !fakeOk) {
+      throw fail(400, token.startsWith('TEST-')
+        ? 'Esse é um token de teste. Use o Access Token de produção (começa com APP_USR-).'
+        : 'Cole o Access Token de produção do Mercado Pago (começa com APP_USR-).');
+    }
+    // Confere o token direto no Mercado Pago antes de guardar.
+    let who = { nickname: 'Conta de teste' };
+    if (!fakeOk) {
+      let r;
+      try {
+        r = await fetch(`${MP}/users/me`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+      } catch {
+        throw fail(502, 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.');
+      }
+      who = await r.json().catch(() => ({}));
+      if (!r.ok) throw fail(400, 'O Mercado Pago não aceitou esse token. Confira se copiou o Access Token de produção inteiro.');
+    }
+    setPlatform('mp_token', token);
+    setPlatform('mp_account', [who.nickname, who.email].filter(Boolean).join(' · ').slice(0, 120));
+  } else if (!MP_TOKEN()) throw fail(400, 'Cole o Access Token do Mercado Pago.');
+  // Endereço do painel visto pelo navegador (com a ponte PHP, se houver): é por ele que o aviso do Pix chega.
+  if (/^https:\/\/[^\s"'<>]+$/.test(base)) setPlatform('mp_notify_base', base);
+  res.json({ ok: true });
+}));
+
+billingRouter.delete('/admin/mercadopago', principalOnly, wrap(async (req, res) => {
+  db.prepare(`DELETE FROM platform WHERE key IN (${MP_KEYS.map(() => '?').join(',')})`).run(...MP_KEYS);
   res.json({ ok: true });
 }));
 
