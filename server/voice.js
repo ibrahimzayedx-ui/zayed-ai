@@ -1,9 +1,11 @@
-// Agentes de voz: clonar vozes e gerar áudios com a ElevenLabs (serviço pago, com a chave da sua conta lá).
-// A chave pode vir do .env (ELEVENLABS_API_KEY, vale para todas as contas) ou ser salva por conta.
+// Agentes de voz: clonar vozes e gerar áudios com a ElevenLabs ou a MiniMax (serviços pagos, com a chave da plataforma).
+// Cada voz fica no serviço onde foi clonada: voz clonada na MiniMax só gera áudio na MiniMax, e o mesmo vale para a ElevenLabs.
+// As chaves vêm de Administração › Ajustes (ou do .env: ELEVENLABS_API_KEY, MINIMAX_API_KEY).
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
 import { db, MEDIA_DIR } from './db.js';
 import { adminOnly } from './auth.js';
 import { platform, isSuper, canSpend, spendTokens, limitsOf } from './billing.js';
@@ -30,6 +32,11 @@ db.exec(`
     media_id INTEGER NOT NULL
   );
 `);
+// Em qual serviço a voz foi clonada (vozes antigas são da ElevenLabs).
+if (!db.prepare('PRAGMA table_info(voices)').all().some((c) => c.name === 'provider')) db.exec("ALTER TABLE voices ADD COLUMN provider TEXT NOT NULL DEFAULT 'eleven'");
+const MM_API = 'https://api.minimax.io/v1';
+const MM_MODEL = process.env.MINIMAX_MODEL || 'speech-2.8-hd';
+const PROVIDER_NAME = { eleven: 'ElevenLabs', minimax: 'MiniMax' };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const wrap = (fn) => async (req, res) => {
@@ -43,7 +50,100 @@ const wrap = (fn) => async (req, res) => {
 
 // Uma chave só, da plataforma: os clientes pagam em tokens e não usam conta própria na ElevenLabs.
 const keyOf = () => platform().eleven_key || process.env.ELEVENLABS_API_KEY || '';
+const mmKeyOf = () => platform().minimax_key || process.env.MINIMAX_API_KEY || '';
 const FAKE = () => !keyOf() && process.env.WA_FAKE === '1';
+const MM_FAKE = () => !mmKeyOf() && process.env.WA_FAKE === '1';
+/** Serviço usado para clonar as vozes novas (Administração › Ajustes). */
+const cloneProvider = () => (platform().clone_provider === 'minimax' ? 'minimax' : 'eleven');
+const providerReady = (p) => (p === 'minimax' ? !!mmKeyOf() || MM_FAKE() : !!keyOf() || FAKE());
+
+// ---------- MiniMax ----------
+const MM_ERRORS = {
+  1002: 'a MiniMax está recebendo pedidos demais agora. Tente de novo em instantes.',
+  1004: 'a chave da MiniMax não foi aceita. Confira a chave em Administração › Ajustes.',
+  2049: 'a chave da MiniMax não foi aceita. Confira a chave em Administração › Ajustes.',
+  1008: 'acabou o saldo da conta da plataforma na MiniMax.',
+  1026: 'a MiniMax recusou o conteúdo do áudio.',
+  1039: 'a MiniMax está recebendo pedidos demais agora. Tente de novo em instantes.',
+  1042: 'o texto tem caracteres que a MiniMax não aceita.',
+  1043: 'a MiniMax não conseguiu entender a fala da gravação. Envie um áudio mais limpo.',
+  2038: 'a conta da MiniMax ainda não tem permissão para clonar vozes (é preciso verificar a conta lá).',
+  2013: 'a MiniMax não aceitou os dados enviados (confira se a gravação tem entre 10 segundos e 5 minutos).',
+};
+/** Chama a MiniMax (JSON ou formulário) e traduz os erros. */
+async function minimax(p, body, key = mmKeyOf()) {
+  if (!key) throw fail(409, 'A clonagem pela MiniMax ainda não foi ativada nesta plataforma. Fale com o suporte.');
+  const form = body instanceof FormData;
+  let r;
+  try {
+    r = await fetch(MM_API + p, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { Authorization: `Bearer ${key}`, ...(form || body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(120000),
+    });
+  } catch {
+    throw fail(422, 'Não consegui falar com a MiniMax agora. Tente de novo em instantes.');
+  }
+  let j = {};
+  try { j = await r.json(); } catch {}
+  const code = j.base_resp?.status_code;
+  if (r.status === 401 || code === 1004 || code === 2049) throw fail(400, `A MiniMax recusou: ${MM_ERRORS[1004]}`);
+  if (!r.ok || (code && code !== 0)) {
+    console.warn('[voz] MiniMax', p, r.status, code, j.base_resp?.status_msg);
+    throw fail(422, `A MiniMax recusou: ${MM_ERRORS[code] || j.base_resp?.status_msg || `erro ${r.status}`}`);
+  }
+  return j;
+}
+/** Áudio em MP3 da MiniMax (o retorno vem em hexadecimal). */
+async function mmSpeak(voiceId, text) {
+  if (MM_FAKE()) return Buffer.from('ID3fake-minimax-' + text);
+  const j = await minimax('/t2a_v2', {
+    model: MM_MODEL, text, stream: false, language_boost: 'Portuguese', output_format: 'hex',
+    voice_setting: { voice_id: voiceId, speed: 1, vol: 1, pitch: 0 },
+    audio_setting: { sample_rate: 44100, bitrate: 128000, format: 'mp3', channel: 1 },
+  });
+  if (!j.data?.audio) throw fail(422, 'A MiniMax não devolveu o áudio. Tente de novo.');
+  return Buffer.from(j.data.audio, 'hex');
+}
+/** A MiniMax aceita MP3, M4A ou WAV: outros formatos (gravação do navegador, vídeo) viram MP3 com o ffmpeg. */
+function toMp3(file) {
+  const out = path.join(MEDIA_DIR, `tmp-${crypto.randomBytes(8).toString('hex')}.mp3`);
+  return new Promise((resolve) => {
+    execFile(process.env.FFMPEG_PATH || 'ffmpeg', ['-y', '-loglevel', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '44100', '-b:a', '128k', out], { timeout: 120000 },
+      (e) => resolve(e || !fs.existsSync(out) ? null : out));
+  });
+}
+async function mmClone(userId, files) {
+  // Uma gravação por voz na MiniMax: usamos a maior enviada.
+  const m = [...files].sort((a, b) => b.size - a.size)[0];
+  if (m.size > 20 * 1024 * 1024) throw fail(400, 'Na MiniMax a gravação pode ter no máximo 20 MB.');
+  const voiceId = `zayed${userId}v${crypto.randomBytes(6).toString('hex')}`;
+  if (MM_FAKE()) return voiceId;
+  let file = path.join(MEDIA_DIR, m.file);
+  let name = m.original_name;
+  let tmp = null;
+  if (!/^audio\/(mpeg|mp3|mp4|x-m4a|m4a|wav|x-wav|wave)$/.test(m.mime)) {
+    tmp = await toMp3(file);
+    if (!tmp) throw fail(400, 'Envie a gravação em MP3, M4A ou WAV (o servidor não conseguiu converter este formato).');
+    file = tmp;
+    name = name.replace(/\.[^.]+$/, '') + '.mp3';
+  }
+  try {
+    const form = new FormData();
+    form.append('purpose', 'voice_clone');
+    form.append('file', new Blob([fs.readFileSync(file)], { type: tmp ? 'audio/mpeg' : m.mime }), name);
+    const up = await minimax('/files/upload', form);
+    const fileId = up.file?.file_id;
+    if (!fileId) throw fail(422, 'A MiniMax não recebeu a gravação. Tente de novo.');
+    await minimax('/voice_clone', { file_id: fileId, voice_id: voiceId, need_noise_reduction: true, need_volume_normalization: true });
+  } finally {
+    if (tmp) fs.rm(tmp, () => {});
+  }
+  // A MiniMax apaga a voz clonada que não for usada em 7 dias: gera um áudio curto agora para ela ficar guardada.
+  await mmSpeak(voiceId, 'Olá!').catch((e) => console.warn('[voz] MiniMax: não consegui ativar a voz agora:', e.message));
+  return voiceId;
+}
 
 /** Modo de teste: finge a ElevenLabs (nada sai do computador). */
 function fakeEleven(p, init) {
@@ -80,16 +180,21 @@ export async function synthesize(userId, voiceRowId, text) {
   if (!v) throw fail(404, 'Essa voz não existe mais. Escolha outra no bloco.');
   const clean = String(text || '').trim().slice(0, 5000);
   if (!clean) throw fail(400, 'Escreva o texto do áudio.');
-  const hash = crypto.createHash('sha256').update(`${v.voice_id}|${MODEL}|${clean}`).digest('hex');
+  const mm = v.provider === 'minimax';
+  const hash = crypto.createHash('sha256').update(`${v.voice_id}|${mm ? MM_MODEL : MODEL}|${clean}`).digest('hex');
   const hit = db.prepare('SELECT c.media_id FROM voice_cache c JOIN media m ON m.id = c.media_id WHERE c.hash = ? AND c.user_id = ?').get(hash, userId);
   if (hit) return hit.media_id; // texto repetido: reaproveita o áudio sem gastar tokens
   canSpend(userId, clean.length, 'a voz com IA');
-  const r = await eleven(userId, `/text-to-speech/${encodeURIComponent(v.voice_id)}?output_format=mp3_44100_128`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
-    body: JSON.stringify({ text: clean, model_id: MODEL, voice_settings: { stability: 0.5, similarity_boost: 0.8 } }),
-  });
-  const buf = Buffer.from(await r.arrayBuffer());
+  let buf;
+  if (mm) buf = await mmSpeak(v.voice_id, clean);
+  else {
+    const r = await eleven(userId, `/text-to-speech/${encodeURIComponent(v.voice_id)}?output_format=mp3_44100_128`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+      body: JSON.stringify({ text: clean, model_id: MODEL, voice_settings: { stability: 0.5, similarity_boost: 0.8 } }),
+    });
+    buf = Buffer.from(await r.arrayBuffer());
+  }
   const file = `${userId}-${crypto.randomBytes(10).toString('hex')}.mp3`;
   fs.writeFileSync(path.join(MEDIA_DIR, file), buf);
   const { lastInsertRowid } = db
@@ -102,14 +207,20 @@ export async function synthesize(userId, voiceRowId, text) {
 
 export const voiceRouter = Router();
 
-const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at });
+const voiceOut = (v) => ({ id: v.id, name: v.name, samples: v.samples, created_at: v.created_at, provider: v.provider || 'eleven', provider_name: PROVIDER_NAME[v.provider] || 'ElevenLabs' });
 
 voiceRouter.get('/voices', (req, res) => {
   const key = keyOf();
   const sup = isSuper(req.user) && req.member.id === req.user.id;
+  const cp = cloneProvider();
   res.json({
-    configured: !!key || FAKE(),
-    fake: FAKE(),
+    configured: providerReady(cp),
+    clone_provider: cp,
+    clone_provider_name: PROVIDER_NAME[cp],
+    eleven_on: !!key,
+    minimax_on: !!mmKeyOf(),
+    minimax_hint: sup && mmKeyOf() ? `••••${mmKeyOf().slice(-4)}` : '',
+    fake: cp === 'minimax' ? MM_FAKE() : FAKE(),
     super: sup,
     from_env: !platform().eleven_key && !!process.env.ELEVENLABS_API_KEY,
     key_hint: sup && key ? `••••${key.slice(-4)}` : '',
@@ -124,6 +235,15 @@ const superOnly = (req, res, next) =>
 
 voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
   const key = String(req.body?.api_key || '').trim();
+  if (req.body?.provider === 'minimax') {
+    if (key.length < 20) throw fail(400, 'Cole a chave da API da MiniMax (em minimax.io › Account › API Keys).');
+    await minimax('/files/list?purpose=voice_clone', undefined, key).catch((e) => {
+      if (/chave/.test(e.message)) throw e; // só barra se a chave for recusada
+    });
+    db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('minimax_key', ?)").run(key);
+    if (req.body?.use_for_clone !== false) db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('clone_provider', 'minimax')").run();
+    return res.json({ ok: true });
+  }
   if (key.length < 20) throw fail(400, 'Cole a chave da API da ElevenLabs (começa com sk_).');
   await eleven(req.user.id, '/user', {}, key); // confere se a chave funciona
   db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('eleven_key', ?)").run(key);
@@ -131,6 +251,10 @@ voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
 }));
 
 voiceRouter.delete('/voices/key', superOnly, (req, res) => {
+  if (req.query.provider === 'minimax') {
+    db.prepare("DELETE FROM platform WHERE key IN ('minimax_key', 'clone_provider')").run();
+    return res.json({ ok: true });
+  }
   db.prepare("DELETE FROM platform WHERE key = 'eleven_key'").run();
   res.json({ ok: true });
 });
@@ -150,14 +274,19 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
   if (have >= maxVoices) throw fail(402, maxVoices ? `Seu plano permite ${maxVoices} ${maxVoices === 1 ? 'voz' : 'vozes'}. Apague uma ou mude de plano.` : 'Seu plano não inclui voz com IA. Mude de plano em Configurações › Assinatura.');
   const cost = platform().clone_cost;
   canSpend(req.user.id, cost, 'a clonagem de voz');
-  const form = new FormData();
-  form.append('name', name);
-  form.append('description', 'Clonada pelo Zayed AI');
-  for (const m of files) form.append('files', new Blob([fs.readFileSync(path.join(MEDIA_DIR, m.file))], { type: m.mime }), m.original_name);
-  const r = await eleven(req.user.id, '/voices/add', { method: 'POST', body: form });
-  const { voice_id } = await r.json();
-  spendTokens(req.user.id, cost, 'clone', `Voz clonada: ${name}`);
-  const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples) VALUES (?, ?, ?, ?)').run(req.user.id, name, voice_id, files.length);
+  const provider = cloneProvider();
+  let voice_id;
+  if (provider === 'minimax') voice_id = await mmClone(req.user.id, files);
+  else {
+    const form = new FormData();
+    form.append('name', name);
+    form.append('description', 'Clonada pelo Zayed AI');
+    for (const m of files) form.append('files', new Blob([fs.readFileSync(path.join(MEDIA_DIR, m.file))], { type: m.mime }), m.original_name);
+    const r = await eleven(req.user.id, '/voices/add', { method: 'POST', body: form });
+    ({ voice_id } = await r.json());
+  }
+  spendTokens(req.user.id, cost, 'clone', `Voz clonada: ${name} (${PROVIDER_NAME[provider]})`);
+  const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples, provider) VALUES (?, ?, ?, ?, ?)').run(req.user.id, name, voice_id, provider === 'minimax' ? 1 : files.length, provider);
   // As gravações não são mais necessárias aqui.
   for (const m of files) {
     db.prepare('DELETE FROM media WHERE id = ? AND hidden = 1').run(m.id);
@@ -178,9 +307,13 @@ voiceRouter.patch('/voices/:id', adminOnly, wrap(async (req, res) => {
 voiceRouter.delete('/voices/:id', adminOnly, wrap(async (req, res) => {
   const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!v) throw fail(404, 'Voz não encontrada.');
-  await eleven(req.user.id, `/voices/${encodeURIComponent(v.voice_id)}`, { method: 'DELETE' }).catch((e) => {
-    if (e.status !== 400) throw e; // já apagada lá: segue
-  });
+  if (v.provider === 'minimax') {
+    if (!MM_FAKE()) await minimax('/delete_voice', { voice_type: 'voice_cloning', voice_id: v.voice_id }).catch((e) => console.warn('[voz] MiniMax: não apaguei a voz lá:', e.message));
+  } else {
+    await eleven(req.user.id, `/voices/${encodeURIComponent(v.voice_id)}`, { method: 'DELETE' }).catch((e) => {
+      if (e.status !== 400) throw e; // já apagada lá: segue
+    });
+  }
   db.prepare('DELETE FROM voices WHERE id = ?').run(v.id);
   res.json({ ok: true });
 }));

@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110710';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110710';
-import { locale } from '../i18n.js?v=202612110710';
+import { api, url, query, apiUrl } from '../api.js?v=202612110725';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110725';
+import { locale } from '../i18n.js?v=202612110725';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -117,10 +117,18 @@ export default {
         <h2>Números de WhatsApp extras</h2>
         <div class="field" style="max-width:320px"><label>Preço de cada número extra, por mês (R$)</label><input class="input" inputmode="decimal" name="extra_number_price" value="${(s.extra_number_cents / 100).toFixed(2).replace('.', ',')}" />
           <span class="hint">Na Assinatura, o cliente escolhe quantos números quer em cada plano. Cada número além dos inclusos soma este valor por mês (×12 no plano anual). 0 = sem números extras.</span></div>
-        <h2>Voz com IA (ElevenLabs)</h2>
-        <p class="muted small">Uma chave só, da sua conta na ElevenLabs. Os clientes não colocam chave: eles gastam tokens comprados de você.</p>
-        <div class="field"><label>Chave da API ${s.eleven_key_hint ? `(atual: ${esc(s.eleven_key_hint)})` : s.eleven_env ? '(usando a do .env)' : '(não configurada)'}</label>
-          <input class="input" type="password" autocomplete="off" name="eleven_key" placeholder="${s.eleven_key_hint ? 'Deixe vazio para manter' : 'sk_…'}" /></div>
+        <h2>Voz com IA</h2>
+        <p class="muted small">Uma chave só, da sua conta em cada serviço. Os clientes não colocam chave: eles gastam tokens comprados de você. Cada voz gera áudio no mesmo serviço onde foi clonada.</p>
+        <div class="grid-2">
+          <div class="field"><label>Chave da ElevenLabs ${s.eleven_key_hint ? `(atual: ${esc(s.eleven_key_hint)})` : s.eleven_env ? '(usando a do .env)' : '(não configurada)'}</label>
+            <input class="input" type="password" autocomplete="off" name="eleven_key" placeholder="${s.eleven_key_hint ? 'Deixe vazio para manter' : 'sk_…'}" /></div>
+          <div class="field"><label>Chave da MiniMax ${s.minimax_key_hint ? `(atual: ${esc(s.minimax_key_hint)})` : s.minimax_env ? '(usando a do .env)' : '(não configurada)'}</label>
+            <input class="input" type="password" autocomplete="off" name="minimax_key" placeholder="${s.minimax_key_hint ? 'Deixe vazio para manter' : 'chave da API da MiniMax'}" /></div>
+          <div class="field"><label>Clonar as vozes novas com</label><select class="select" name="clone_provider">
+            <option value="eleven" ${s.clone_provider !== 'minimax' ? 'selected' : ''}>ElevenLabs</option>
+            <option value="minimax" ${s.clone_provider === 'minimax' ? 'selected' : ''}>MiniMax</option></select>
+            <span class="hint">As vozes já clonadas continuam no serviço onde foram criadas.</span></div>
+        </div>
         <h2>Pagamento</h2>
         <div class="notice">${icon(d.payment.mercadopago ? 'check' : 'alert')}<span>${d.payment.mercadopago
           ? `Mercado Pago ligado (Pix). ${d.payment.public_url.startsWith('https://') ? 'Avisos automáticos ativos.' : 'Defina PUBLIC_URL com https:// no .env para a confirmação chegar na hora; sem isso o sistema confere sozinho enquanto o cliente está na tela do Pix.'}`
@@ -334,6 +342,8 @@ export default {
         await api('/admin/settings', { method: 'PUT', body: {
           trial_hours: f.trial_hours.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value, extra_number_price: f.extra_number_price.value,
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
+          ...(f.minimax_key.value.trim() ? { minimax_key: f.minimax_key.value.trim() } : {}),
+          clone_provider: f.clone_provider.value,
         } });
         toast('Ajustes salvos.');
         await load();

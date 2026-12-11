@@ -1,7 +1,7 @@
 // Agentes de voz: ligar a ElevenLabs, clonar vozes e ouvir uma amostra.
-import { api, auth, apiUrl } from '../api.js?v=202612110710';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612110710';
-import { locale } from '../i18n.js?v=202612110710';
+import { api, auth, apiUrl } from '../api.js?v=202612110725';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612110725';
+import { locale } from '../i18n.js?v=202612110725';
 
 const MAX_FILES = 10;
 const MAX_ONE = 11 * 1024 * 1024;
@@ -16,7 +16,7 @@ export default {
       <div class="voice-grid">
         <form class="card card-pad" id="clone" novalidate>
           <h2>Clonar uma voz</h2>
-          <p class="card-sub">Envie de 1 a 10 gravações limpas da mesma pessoa, sem música e sem barulho. Quanto melhor o áudio, mais natural fica.</p>
+          <p class="card-sub" id="cloneHint">Envie de 1 a 10 gravações limpas da mesma pessoa, sem música e sem barulho. Quanto melhor o áudio, mais natural fica.</p>
           <div class="field"><label>Nome da voz</label><input class="input" name="name" maxlength="60" placeholder="Como você vai reconhecer esta voz" /></div>
           <label class="drop-zone voice-drop" id="drop">${icon('mic')}<b>Escolher gravações</b><span class="muted small">até 10 arquivos, 11 MB cada e 55 MB no total</span>
             <input type="file" id="files" accept="audio/*,video/*" multiple hidden /></label>
@@ -40,11 +40,14 @@ export default {
       const b = state.billing || {};
       let html;
       if (state.super) {
-        html = state.configured && !state.fake
-          ? `<div class="voice-key ok">${icon('check')}<span>ElevenLabs da plataforma ligada (${esc(state.key_hint)})${state.from_env ? ' pelo arquivo .env' : ''}. Seus clientes usam esta chave e pagam em tokens.</span>
-              ${state.from_env ? '' : '<button class="btn btn-sm" data-key>Trocar chave</button><button class="btn btn-sm btn-ghost btn-danger" data-unkey>Desligar</button>'}</div>`
-          : `<div class="voice-key">${icon('alert')}<span>${state.fake ? 'Modo de teste: a ElevenLabs está sendo simulada. ' : ''}Ligue a conta da plataforma na <b>ElevenLabs</b> (elevenlabs.io › Developers › API Keys). Os clientes não precisam de conta lá: eles gastam tokens comprados de você.</span>
-              <button class="btn btn-sm btn-primary" data-key>Ligar ElevenLabs</button></div>`;
+        // Administrador: as duas contas da plataforma (ElevenLabs e MiniMax) e qual delas clona as vozes novas.
+        const svc = (p, name, on, hint, where) => `<div class="voice-key ${on ? 'ok' : ''}">${icon(on ? 'check' : 'alert')}<span><b>${name}</b>: ${on ? `ligada (${esc(hint)})${state.clone_provider === p ? ' · <b>clona as vozes novas</b>' : ''}` : `desligada. Pegue a chave em ${where}.`}</span>
+            ${on ? `${state.clone_provider === p ? '' : `<button class="btn btn-sm" data-useclone="${p}">Clonar com ${name}</button>`}<button class="btn btn-sm" data-key="${p}">Trocar chave</button><button class="btn btn-sm btn-ghost btn-danger" data-unkey="${p}">Desligar</button>`
+              : `<button class="btn btn-sm btn-primary" data-key="${p}">Ligar ${name}</button>`}</div>`;
+        html = `${state.fake ? `<div class="notice">${icon('flask')}<span>Modo de teste: a ${esc(state.clone_provider_name)} está sendo simulada.</span></div>` : ''}
+          <p class="muted small" style="margin:0 0 8px">Uma conta só da plataforma em cada serviço. Os clientes não precisam de conta lá: eles gastam tokens comprados de você. A voz gera áudio no mesmo serviço onde foi clonada.</p>
+          ${svc('eleven', 'ElevenLabs', state.eleven_on || state.from_env, state.key_hint || '.env', 'elevenlabs.io › Developers › API Keys')}
+          ${svc('minimax', 'MiniMax', state.minimax_on, state.minimax_hint, 'minimax.io › API Keys')}`;
       } else if (!state.configured) {
         html = `<div class="voice-key">${icon('alert')}<span>A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.</span></div>`;
       } else if (!b.active || !b.limits?.voice) {
@@ -55,6 +58,10 @@ export default {
           ${b.unlimited ? '' : '<a class="btn btn-sm" href="/app/configuracoes/creditos" data-link>Comprar tokens</a>'}</div>`;
       }
       $('#keyBox').innerHTML = html;
+      const mm = state.clone_provider === 'minimax';
+      $('#cloneHint').textContent = mm
+        ? 'Envie 1 gravação limpa da pessoa, de 10 segundos a 5 minutos, sem música e sem barulho (de preferência MP3, M4A ou WAV). Se mandar várias, usamos a maior.'
+        : 'Envie de 1 a 10 gravações limpas da mesma pessoa, sem música e sem barulho. Quanto melhor o áudio, mais natural fica.';
       const can = state.configured && (state.super || (b.active && b.limits?.voice));
       state.canClone = can;
       $('#clone').classList.toggle('off', !can);
@@ -69,7 +76,7 @@ export default {
       $('#list').innerHTML = state.voices.length ? state.voices.map((v) => `
         <div class="voice-row" data-id="${v.id}">
           <div class="v-ico">${icon('mic')}</div>
-          <div style="flex:1;min-width:0"><b>${esc(v.name)}</b><div class="muted small">${v.samples} gravação(ões) · ${parseDate(v.created_at).toLocaleDateString(locale())}</div></div>
+          <div style="flex:1;min-width:0"><b>${esc(v.name)}</b><div class="muted small"><span class="badge">${esc(v.provider_name || 'ElevenLabs')}</span> ${v.samples} gravação(ões) · ${parseDate(v.created_at).toLocaleDateString(locale())}</div></div>
           <button class="btn btn-sm" data-play>${icon('play')} Ouvir</button>
           <button class="btn btn-sm btn-ghost btn-icon" data-ren title="Renomear">${icon('edit')}</button>
           <button class="btn btn-sm btn-ghost btn-icon btn-danger" data-del title="Apagar">${icon('trash')}</button>
@@ -122,7 +129,7 @@ export default {
           if (!r.ok) throw new Error(j.error || 'Falha ao enviar a gravação.');
           ids.push(j.id);
         }
-        $('#go').innerHTML = `<span class="spinner sm"></span> Clonando na ElevenLabs…`;
+        $('#go').innerHTML = `<span class="spinner sm"></span> Clonando na ${esc(state.clone_provider_name || 'ElevenLabs')}…`;
         await api('/voices', { method: 'POST', body: { name: f.name.value, media_ids: ids } });
         toast('Voz clonada! Use no bloco "Áudio com voz" das automações.');
         files = [];
@@ -139,22 +146,35 @@ export default {
 
     root.addEventListener('click', async (e) => {
       try {
-        if (e.target.closest('[data-key]')) {
+        const kb = e.target.closest('[data-key]');
+        if (kb) {
+          const mm = kb.dataset.key === 'minimax';
+          const name = mm ? 'MiniMax' : 'ElevenLabs';
           return modal({
-            title: 'Ligar ElevenLabs',
-            body: `<div class="field"><label>Chave da API</label><input class="input" name="key" type="password" autocomplete="off" placeholder="sk_…" /></div>
+            title: `Ligar ${name}`,
+            body: `<div class="field"><label>Chave da API da ${name}</label><input class="input" name="key" type="password" autocomplete="off" placeholder="${mm ? 'eyJ…' : 'sk_…'}" /></div>
+              ${mm ? '<label class="check-row"><input type="checkbox" name="clone" checked /> <span>Usar a MiniMax para clonar as vozes novas</span></label>' : ''}
               <p class="hint">A chave fica guardada só neste servidor e nunca aparece de novo no painel.</p>`,
             confirm: 'Ligar',
             onConfirm: async (f) => {
-              await api('/voices/key', { method: 'PUT', body: { api_key: f.key.value } });
-              toast('ElevenLabs ligada.');
+              await api('/voices/key', { method: 'PUT', body: { provider: mm ? 'minimax' : 'eleven', api_key: f.key.value, use_for_clone: mm ? f.clone.checked : undefined } });
+              toast(`${name} ligada.`);
               await load();
             },
           });
         }
-        if (e.target.closest('[data-unkey]')) {
-          if (!(await confirmDialog('Desligar a ElevenLabs?', 'Os blocos "Áudio com voz" param de gerar áudios até você ligar de novo.', 'Desligar'))) return;
-          await api('/voices/key', { method: 'DELETE' });
+        const uc = e.target.closest('[data-useclone]');
+        if (uc) {
+          await api('/admin/settings', { method: 'PUT', body: { clone_provider: uc.dataset.useclone } });
+          toast(`As vozes novas serão clonadas na ${uc.dataset.useclone === 'minimax' ? 'MiniMax' : 'ElevenLabs'}.`);
+          return load();
+        }
+        const uk = e.target.closest('[data-unkey]');
+        if (uk) {
+          const mm = uk.dataset.unkey === 'minimax';
+          const name = mm ? 'MiniMax' : 'ElevenLabs';
+          if (!(await confirmDialog(`Desligar a ${name}?`, `As vozes clonadas na ${name} param de gerar áudios até você ligar de novo.`, 'Desligar'))) return;
+          await api(`/voices/key${mm ? '?provider=minimax' : ''}`, { method: 'DELETE' });
           return load();
         }
         const row = e.target.closest('.voice-row');
@@ -182,7 +202,7 @@ export default {
             },
           });
         } else if (e.target.closest('[data-del]')) {
-          if (!(await confirmDialog(`Apagar a voz "${v.name}"?`, 'Ela também é apagada na ElevenLabs. Blocos que usam esta voz deixam de mandar áudio.', 'Apagar'))) return;
+          if (!(await confirmDialog(`Apagar a voz "${v.name}"?`, `Ela também é apagada na ${v.provider_name || 'ElevenLabs'}. Blocos que usam esta voz deixam de mandar áudio.`, 'Apagar'))) return;
           await api(`/voices/${v.id}`, { method: 'DELETE' });
           toast('Voz apagada.');
           await load();

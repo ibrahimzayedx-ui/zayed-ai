@@ -118,7 +118,7 @@ const OLD_PACKS = '10000:1990,25000:4490,50000:8490,100000:15990,150000:22990,20
 }
 
 // ---------- configurações da plataforma ----------
-const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000 };
+const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000, minimax_key: '', clone_provider: 'eleven' };
 export function platform() {
   const out = { ...PLATFORM_DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM platform').all()) {
@@ -736,7 +736,8 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
   const name = Object.fromEntries(plans.map((x) => [x.id, x.name]));
   res.json({
     me_principal: isPrincipal(req.user),
-    settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY },
+    settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY,
+      minimax_key: undefined, minimax_key_hint: p.minimax_key ? `••••${p.minimax_key.slice(-4)}` : '', minimax_env: !!process.env.MINIMAX_API_KEY },
     payment: {
       mercadopago: !!MP_TOKEN(),
       fake: FAKE_PAY(),
@@ -776,6 +777,8 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.clone_cost !== undefined) setPlatform('clone_cost', int(b.clone_cost, 0, 1e7));
   if (b.extra_number_price !== undefined) setPlatform('extra_number_cents', int(Number(String(b.extra_number_price).replace(',', '.')) * 100, 0, 1e7));
   if (b.eleven_key !== undefined) setPlatform('eleven_key', String(b.eleven_key).trim().slice(0, 200));
+  if (b.minimax_key !== undefined) setPlatform('minimax_key', String(b.minimax_key).trim().slice(0, 600));
+  if (b.clone_provider !== undefined) setPlatform('clone_provider', b.clone_provider === 'minimax' ? 'minimax' : 'eleven');
   res.json({ ok: true });
 }));
 
