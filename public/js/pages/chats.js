@@ -1,8 +1,8 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612102350';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102350';
-import { dispatchFlow } from '../dispatch.js?v=202612102350';
-import { openSendPicker } from '../sendPicker.js?v=202612102350';
+import { api, auth, apiUrl, url } from '../api.js?v=202612110006';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612110006';
+import { dispatchFlow } from '../dispatch.js?v=202612110006';
+import { openSendPicker } from '../sendPicker.js?v=202612110006';
 
 const TABS = [
   ['all', 'Todas'],
@@ -41,6 +41,31 @@ const STAGE_BADGE = {
 
 // Foto de perfil do WhatsApp por cima das iniciais (se a foto falhar, ficam as iniciais).
 const avatarImg = (c) => (c?.avatar ? `<img class="av-img" src="${apiUrl(`/api/contacts/${c.id}/avatar?v=${encodeURIComponent(c.avatar_at || '')}&token=${encodeURIComponent(auth.token || '')}`)}" alt="" loading="lazy" onerror="this.remove()" />` : '');
+// Status do contato no WhatsApp: online, digitando, ou visto por último.
+function presenceOf(c) {
+  const at = parseDate(c?.presence_at)?.getTime() || 0;
+  const age = Date.now() - at;
+  if ((c?.presence === 'composing' || c?.presence === 'recording') && age < 25000) {
+    return { on: true, text: c.presence === 'recording' ? 'gravando áudio…' : 'digitando…' };
+  }
+  if (c?.presence && c.presence !== 'offline' && age < 10 * 60 * 1000) return { on: true, text: 'online' };
+  const seen = parseDate(c?.last_seen);
+  if (!seen) return null;
+  const hm = seen.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const today = new Date();
+  const yest = new Date(today);
+  yest.setDate(today.getDate() - 1);
+  const day = seen.toDateString() === today.toDateString()
+    ? 'hoje'
+    : seen.toDateString() === yest.toDateString()
+      ? 'ontem'
+      : seen.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  return { on: false, text: `visto por último ${day} às ${hm}` };
+}
+const presenceHtml = (c) => {
+  const p = presenceOf(c);
+  return p ? `<span class="pres ${p.on ? 'on' : ''}">${p.on ? '<span class="pres-dot"></span>' : ''}${esc(p.text)}</span>` : '';
+};
 const mediaUrl = (id) => apiUrl(`/api/media/${id}/file?token=${encodeURIComponent(auth.token || '')}`);
 
 function fieldsOf(c) {
@@ -266,10 +291,11 @@ export default {
           (c.tags ? `<div class="tags mini-tags">${tagChips(c.tags, tags)}</div>` : '');
         return `
         <div class="chat-item ${c.id === openId ? 'active' : ''}" data-id="${c.id}">
-          <div class="avatar">${esc(initials(contactName(c)))}${avatarImg(c)}</div>
+          <div class="avatar">${esc(initials(contactName(c)))}${avatarImg(c)}${presenceOf(c)?.on ? '<span class="online-dot"></span>' : ''}</div>
           <div class="meta">
             <div class="row"><span class="name">${esc(contactName(c))}</span><span class="time">${timeLabel(c.last_message_at)}</span></div>
-            <div class="row"><span class="last">${esc(c.last_message || '')}</span>${c.unread ? `<span class="unread">${c.unread}</span>` : ''}</div>
+            <div class="row"><span class="last">${/…$/.test(presenceOf(c)?.text || '') ? presenceHtml(c) : esc(c.last_message || '')}</span>${c.unread ? `<span class="unread">${c.unread}</span>` : ''}</div>
+            ${presenceOf(c) && !/…$/.test(presenceOf(c).text) ? `<div class="row pres-row">${presenceHtml(c)}</div>` : ''}
             ${STAGE_BADGE[st] || chips ? `<div class="row-badges">${STAGE_BADGE[st]}${chips}</div>` : ''}
           </div>
         </div>`;
@@ -485,10 +511,24 @@ export default {
 
     function headSub() {
       const parts = [];
+      const pres = presenceHtml(contact);
+      if (pres) parts.push(pres);
       if (numberName(contact.connection_id)) parts.push(esc(numberName(contact.connection_id)));
       parts.push(esc(formatPhone(contact.phone)));
       if (contact.assigned_to) parts.push(`com ${esc(memberName(contact.assigned_to))}`);
       return parts.join(' · ');
+    }
+
+    // Atualiza o status (online / visto por último) e a bolinha verde do topo.
+    function paintHeadStatus() {
+      const sub = $('#headSub');
+      if (sub) sub.innerHTML = headSub();
+      const ha = $('#headAvatar');
+      if (!ha) return;
+      const on = !!presenceOf(contact)?.on;
+      const dot = ha.querySelector('.online-dot');
+      if (on && !dot) ha.insertAdjacentHTML('beforeend', '<span class="online-dot"></span>');
+      if (!on && dot) dot.remove();
     }
 
     function renderHead() {
@@ -519,7 +559,7 @@ export default {
       $('#mainPane').innerHTML = `
         <div class="chat-head">
           <button class="btn btn-ghost btn-icon" id="back" aria-label="Voltar">${icon('arrowLeft')}</button>
-          <div class="avatar chat-avatar" id="headAvatar">${esc(initials(contactName(contact)))}${avatarImg(contact)}${numberName(contact.connection_id) ? '<span class="online-dot"></span>' : ''}</div>
+          <div class="avatar chat-avatar" id="headAvatar">${esc(initials(contactName(contact)))}${avatarImg(contact)}${presenceOf(contact)?.on ? '<span class="online-dot"></span>' : ''}</div>
           <div class="meta">
             <div class="name">${esc(contactName(contact))}</div>
             <div class="small muted" id="headSub">${headSub()}</div>
@@ -964,6 +1004,7 @@ export default {
         const after = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to]);
         const head = $('.chat-head .name');
         if (head) head.textContent = contactName(contact);
+        paintHeadStatus();
         if (before !== after) {
           renderHead();
           // Não redesenha o painel enquanto a pessoa digita nele.
@@ -1229,6 +1270,7 @@ export default {
       tick++;
       if (contact) syncOpen();
       if (tick % 3 === 0) syncList();
+      if (contact) paintHeadStatus();
     }, 4000);
     const onVisible = () => { if (!document.hidden) { syncOpen(); syncList(); } };
     document.addEventListener('visibilitychange', onVisible);
@@ -1259,6 +1301,15 @@ export default {
             if (el) el.outerHTML = messageHtml(data.message);
           }
           return;
+        }
+        if (name === 'presence') {
+          const i = chats.findIndex((x) => x.id === data.id);
+          if (i >= 0) chats[i] = { ...chats[i], ...data };
+          if (contact && contact.id === data.id) {
+            contact = { ...contact, ...data };
+            paintHeadStatus();
+          }
+          return renderList();
         }
         if (name !== 'message' || data.contact.is_test) return;
         const { message, contact: c } = data;

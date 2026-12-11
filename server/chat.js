@@ -133,10 +133,16 @@ export async function sendMediaToContact(userId, contactId, mediaId, { caption =
   if (!media) throw err(404, 'Arquivo não encontrado na biblioteca.');
   const kind = mediaKind(media.mime);
   const text = String(caption || '').trim();
-  const voice = kind === 'audio' && asVoice;
+  let voice = kind === 'audio' && asVoice;
   const q = quotedWaId(userId, contact, quotedId);
   // Voz gravada no navegador vem em WebM; o WhatsApp só toca áudio de voz em OGG/Opus.
-  if (voice && !/ogg/.test(media.mime)) media = (await convertToOgg(userId, media)) || media;
+  if (voice && !/ogg/.test(media.mime)) {
+    const ogg = await convertToOgg(userId, media);
+    if (ogg) media = ogg;
+    // Sem ffmpeg no servidor: manda como arquivo de áudio comum, que o WhatsApp toca
+    // (como gravação de voz, um WebM chega mas não abre no celular).
+    else voice = false;
+  }
 
   let waMsgId = null;
   if (!contact.is_test) {

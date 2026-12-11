@@ -1647,4 +1647,8 @@ export const EN = {
   "Funis": "Funnels",
   "Imagens": "Images",
   "Enviado.": "Sent.",
+  "digitando…": "typing…",
+  "gravando áudio…": "recording audio…",
+  "online": "online",
+  "visto por último {0} às {1}": "last seen {0} at {1}",
 };

@@ -109,6 +109,7 @@ api.get('/chats', (req, res) => {
   const mine = rows.filter((c) => canSee(req, c));
   res.json(mine);
   queueAvatars(mine.slice(0, 60)); // fotos de perfil: as conversas mais recentes primeiro
+  wa.watchPresence(req.user.id, mine.slice(0, 40)).catch(() => {}); // status online das conversas recentes
 });
 
 /** Foto de perfil do contato (buscada no WhatsApp). */
@@ -128,6 +129,7 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
     .all(contact.id, before);
   res.json({ contact, messages: decorate(rows.reverse()) });
   queueAvatars([contact]);
+  wa.watchPresence(req.user.id, [contact], contact).catch(() => {});
 }));
 
 const quotedParam = (b) => (Number(b?.quoted_id) > 0 ? Number(b.quoted_id) : null);
@@ -367,6 +369,13 @@ api.delete('/quick-replies/:id', wrap(async (req, res) => {
 
 // ---------- só no modo de teste (WA_FAKE=1): simula uma mensagem chegando ----------
 if (wa.FAKE) {
+  // Simula o status de um contato (online, digitando, saiu) no modo de teste.
+  api.post('/dev/presence', (req, res) => {
+    const phone = String(req.body?.phone || '').replace(/\D/g, '');
+    wa.setPresence(req.user.id, `${phone}@c.us`, req.body?.state, Number(req.body?.t) || 0);
+    res.json({ ok: true });
+  });
+
   api.post('/dev/incoming', wrap(async (req, res) => {
     const b = req.body || {};
     const phone = String(b.phone || '').replace(/\D/g, '');

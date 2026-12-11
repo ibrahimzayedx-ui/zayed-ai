@@ -1288,4 +1288,12 @@ body { background: radial-gradient(1200px 600px at 75% -10%, rgba(59,130,246,.10
 .audio-av { width: 46px; height: 46px; font-size: 15px; }
 .audio-mic { position: absolute; right: -4px; bottom: -3px; z-index: 1; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); color: var(--accent-strong); }
 .audio-mic .icon { width: 13px; height: 13px; }
+/* Status do contato: online / digitando / visto por último */
+.pres { color: var(--faint); font-size: 12px; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pres.on { color: #22c55e; font-weight: 600; }
+.pres-dot { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; flex: none; }
+.chat-item .last .pres { font-size: 13px; }
+.chat-item .pres-row { margin-top: 1px; }
+.chat-item .avatar .online-dot { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; background: #22c55e; border: 2px solid var(--bg-2); z-index: 1; }
+#headSub .pres { font-size: 12.5px; }
 

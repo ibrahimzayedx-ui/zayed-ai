@@ -314,6 +314,15 @@ export async function connect(cid) {
       }
     });
 
+    // Status do contato (online, digitando, visto por último).
+    client.onPresenceChanged((ev) => {
+      try {
+        if (ev?.isUser !== false && !ev?.isGroup) setPresence(userId, ev.id, ev.state, ev.t);
+      } catch (e) {
+        console.error('[whatsapp] status:', e.message);
+      }
+    });
+
     client.onAck((ack) => {
       try {
         applyAck(idOf(ack.id), ack.ack);
@@ -454,6 +463,61 @@ export async function deleteMessage(userId, chatId, waMsgId) {
 export async function editMessage(userId, chatId, waMsgId, text) {
   if (FAKE) return;
   await clientFor(userId, chatId).editMessage(waMsgId, text);
+}
+
+// ---------- status online / visto por último ----------
+const STATES = { available: 'online', composing: 'composing', recording: 'recording', unavailable: 'offline' };
+const iso = (ms) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+
+/** Guarda o status que o WhatsApp mandou para um contato. `t` = segundos (visto por último). */
+export function setPresence(userId, chatId, state, t) {
+  const presence = STATES[state] || 'offline';
+  const now = Date.now();
+  const seen = presence === 'offline' && t > 1e9 && t * 1000 <= now ? t * 1000 : now;
+  const r = db
+    .prepare('UPDATE contacts SET presence = ?, presence_at = ?, last_seen = ? WHERE user_id = ? AND wa_id = ?')
+    .run(presence, iso(now), iso(seen), userId, String(chatId));
+  if (r.changes) {
+    const c = db.prepare('SELECT id, presence, presence_at, last_seen FROM contacts WHERE user_id = ? AND wa_id = ?').get(userId, String(chatId));
+    publish(userId, 'presence', c);
+  }
+}
+
+const watched = new WeakMap(); // cliente -> ids já inscritos
+
+/**
+ * Pede ao WhatsApp para avisar quando esses contatos ficarem online. `lastSeenOf` = um contato
+ * (a conversa aberta) para buscar o "visto por último" na hora, quando ainda não temos.
+ */
+export async function watchPresence(userId, contacts, lastSeenOf = null) {
+  if (FAKE) return;
+  const groups = new Map();
+  for (const c of contacts) {
+    const chatId = c.wa_id || `${c.phone}@c.us`;
+    let client;
+    try {
+      client = clientFor(userId, chatId);
+    } catch {
+      continue;
+    }
+    if (!watched.has(client)) watched.set(client, new Set());
+    if (watched.get(client).has(chatId)) continue;
+    if (!groups.has(client)) groups.set(client, []);
+    groups.get(client).push(chatId);
+  }
+  for (const [client, ids] of groups) {
+    await Promise.race([client.subscribePresence(ids).catch(() => 0), new Promise((r) => setTimeout(r, 8000))]);
+    for (const id of ids) watched.get(client).add(id);
+  }
+  if (lastSeenOf && !lastSeenOf.last_seen && !lastSeenOf.is_test) {
+    const chatId = lastSeenOf.wa_id || `${lastSeenOf.phone}@c.us`;
+    try {
+      const t = await Promise.race([clientFor(userId, chatId).getLastSeen(chatId).catch(() => false), new Promise((r) => setTimeout(() => r(false), 8000))]);
+      if (typeof t === 'number' && t > 1e9) {
+        db.prepare('UPDATE contacts SET last_seen = ? WHERE id = ? AND last_seen IS NULL').run(iso(t * 1000), lastSeenOf.id);
+      }
+    } catch {}
+  }
 }
 
 /**

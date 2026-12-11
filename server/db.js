@@ -192,6 +192,9 @@ addColumn('contacts', 'in_service INTEGER NOT NULL DEFAULT 0'); // em atendiment
 addColumn('contacts', 'is_lead INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'avatar TEXT'); // arquivo da foto de perfil ('' = sem foto)
 addColumn('contacts', 'avatar_at TEXT'); // quando a foto foi conferida
+addColumn('contacts', 'presence TEXT'); // online | composing | recording | offline
+addColumn('contacts', 'presence_at TEXT'); // quando o status mudou
+addColumn('contacts', 'last_seen TEXT'); // visto por último (UTC)
 addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
 // Perfis das respostas prontas (um por produto, por exemplo). "Geral" é o padrão de cada conta.
 db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (
