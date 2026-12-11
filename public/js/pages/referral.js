@@ -1,7 +1,7 @@
 // Indique e Ganhe: link pessoal de indicação e quem já se cadastrou por ele.
-import { api, url } from '../api.js?v=202612110801';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110801';
-import { locale } from '../i18n.js?v=202612110801';
+import { api, url } from '../api.js?v=202612110817';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110817';
+import { locale } from '../i18n.js?v=202612110817';
 
 export default {
   mount(root) {

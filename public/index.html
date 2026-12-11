@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zayed AI — Atendimento e vendas no WhatsApp no automático</title>
+  <meta name="description" content="Robô de atendimento, fluxos de automação, chat com equipe, funil, campanhas e vozes com IA para o seu WhatsApp. Teste grátis." />
+  <script>
+    // Mesma regra de endereços das outras páginas: raiz do domínio, pasta no Node ou pasta com ponte (/zayed-app/).
+    (function () {
+      var path = location.pathname.replace(/index\.html$/, '');
+      var base = path.replace(/\/+$/, '');
+      window.ZBASE = base;
+      window.ZHASH = /\.html$/.test(location.pathname) || base === '/zayed-app';
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612110817" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612110817" />
+  <meta name="theme-color" content="#2563eb" />
+  <link rel="stylesheet" href="css/site.css?v=202612110817" />
+</head>
+<body>
+  <a class="topbar" href="#planos"><span>Novo: vozes com IA e clonagem de voz direto nas suas automações.</span> <b>Ver planos</b></a>
+
+  <header class="nav" id="nav">
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612110817" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <nav class="nav-links" id="navLinks" aria-label="Menu principal">
+      <a href="#inicio">Início</a>
+      <a href="#funcoes">Funções</a>
+      <a href="#demo">Como funciona</a>
+      <a href="#planos">Planos</a>
+      <a href="#duvidas">Dúvidas</a>
+    </nav>
+    <div class="nav-cta">
+      <a class="btn-ghost" href="login.html" data-login>Entrar</a>
+      <button class="nav-menu" id="navMenu" type="button" aria-label="Abrir menu"><span></span><span></span><span></span></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Abertura -->
+    <section class="hero" id="inicio">
+      <div class="hero-orbit" aria-hidden="true">
+        <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
+        <div class="orb-core"><img src="img/logo-mark.svg?v=202612110817" alt="" /></div>
+        <div class="orb-ico o1" data-ico="whatsapp"></div>
+        <div class="orb-ico o2" data-ico="flow"></div>
+        <div class="orb-ico o3" data-ico="mic"></div>
+        <div class="orb-ico o4" data-ico="tag"></div>
+        <div class="orb-ico o5" data-ico="megaphone"></div>
+        <div class="orb-ico o6" data-ico="chart"></div>
+      </div>
+      <div class="hero-in reveal">
+        <span class="pill"><i class="dot"></i> WhatsApp + Inteligência Artificial</span>
+        <h1>Seu WhatsApp atendendo e vendendo <span class="grad">no piloto automático</span></h1>
+        <p class="lead">O Zayed AI responde seus clientes na hora, organiza cada conversa no funil e manda até áudio com voz de gente. Você cuida do que dá dinheiro.</p>
+        <div class="hero-btns">
+          <a class="btn-main" href="login.html?modo=cadastro" data-signup>Começar teste grátis</a>
+          <a class="btn-line" href="#planos">Ver planos</a>
+        </div>
+        <p class="hero-note" id="trialNote">Teste grátis · sem cartão de crédito · cancele quando quiser</p>
+      </div>
+    </section>
+
+    <!-- Demonstração -->
+    <section class="sec demo" id="demo">
+      <div class="sec-head reveal">
+        <span class="kicker">Na prática</span>
+        <h2>Veja o robô conversando com um cliente</h2>
+        <p>Toque nos atalhos e veja como o Zayed AI responde, manda catálogo, preço e áudio sem ninguém digitar.</p>
+      </div>
+      <div class="demo-grid reveal">
+        <div class="phone">
+          <div class="ph-top"><div class="ph-av">M</div><div><b>Mariana</b><small id="phStatus">online</small></div></div>
+          <div class="ph-chat" id="chat"></div>
+          <div class="ph-input"><span>Mensagem</span><i></i></div>
+        </div>
+        <div class="demo-side">
+          <div class="demo-label">Atalhos do atendente</div>
+          <div class="chips" id="chips">
+            <button data-step="ola" class="on">Saudação</button>
+            <button data-step="catalogo">Catálogo</button>
+            <button data-step="audio">Áudio com voz</button>
+            <button data-step="preco">Preços</button>
+            <button data-step="fechar">Fechar venda</button>
+          </div>
+          <ul class="demo-points">
+            <li><b>Resposta em segundos</b>, 24 horas por dia, até no fim de semana.</li>
+            <li><b>Etiqueta automática</b>: o contato já cai na etapa certa do funil.</li>
+            <li><b>Passa para um atendente</b> quando o cliente pede ou quando o robô não souber.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Funções -->
+    <section class="sec" id="funcoes">
+      <div class="sec-head reveal">
+        <span class="kicker">Funções</span>
+        <h2>Tudo o que o seu atendimento precisa em um painel</h2>
+        <p>Do primeiro "oi" até o pagamento, sem planilha e sem perder cliente.</p>
+      </div>
+      <div class="feat-grid">
+        <article class="feat reveal"><div class="f-ico" data-ico="flow"></div><h3>Fluxos de automação</h3><p>Monte o caminho da conversa arrastando blocos: mensagens, perguntas, menus, esperas e condições.</p></article>
+        <article class="feat reveal"><div class="f-ico" data-ico="headset"></div><h3>Chat ao vivo com equipe</h3><p>Vários atendentes no mesmo número, com fila, transferência e histórico de cada cliente.</p></article>
+        <article class="feat reveal"><div class="f-ico" data-ico="mic"></div><h3>Vozes com IA</h3><p>Transforme texto em áudio com vozes naturais ou clone a sua própria voz para mandar no automático.</p></article>
+        <article class="feat reveal"><div class="f-ico" data-ico="tag"></div><h3>Funil e etiquetas</h3><p>Veja quem é novo, quem negociou e quem comprou. Cada etapa em uma coluna, fácil de acompanhar.</p></article>
+        <article class="feat reveal"><div class="f-ico" data-ico="megaphone"></div><h3>Campanhas e envios</h3><p>Avise sua lista sobre promoções e novidades com envios programados e no ritmo certo.</p></article>
+        <article class="feat reveal"><div class="f-ico" data-ico="chart"></div><h3>Métricas e vários números</h3><p>Conecte mais de um WhatsApp e acompanhe atendimentos, tempo de resposta e vendas.</p></article>
+      </div>
+    </section>
+
+    <!-- Destaques -->
+    <section class="sec split reveal">
+      <div class="split-text">
+        <span class="kicker">Respostas rápidas</span>
+        <h2>Um atendimento com o mesmo padrão, seja quem for responder</h2>
+        <p>Salve as mensagens que sua equipe mais usa e mande com um clique, com texto, imagem, áudio ou arquivo.</p>
+        <ul class="checks"><li>Atalhos com "/" direto no chat</li><li>Mídias e documentos já anexados</li><li>A mesma qualidade para toda a equipe</li></ul>
+      </div>
+      <div class="split-art">
+        <div class="mock-list">
+          <div class="ml-row"><span class="ml-k">/boasvindas</span><span>Olá! Que bom ter você aqui. Como posso ajudar?</span></div>
+          <div class="ml-row"><span class="ml-k">/pix</span><span>Segue a chave Pix para finalizar o seu pedido.</span></div>
+          <div class="ml-row"><span class="ml-k">/entrega</span><span>Enviamos para todo o Brasil em até 5 dias úteis.</span></div>
+          <div class="ml-row on"><span class="ml-k">/catalogo</span><span>📎 catalogo-2026.pdf</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec split reverse reveal">
+      <div class="split-text">
+        <span class="kicker">Fluxos visuais</span>
+        <h2>Fluxos que levam o cliente até a compra</h2>
+        <p>Desenhe a conversa ideal uma vez e deixe o robô repetir para cada pessoa que chamar, com a resposta certa em cada caso.</p>
+        <ul class="checks"><li>Menus, perguntas e condições</li><li>Etiquetas e funil atualizados sozinhos</li><li>Um fluxo diferente para cada número</li></ul>
+      </div>
+      <div class="split-art">
+        <div class="mock-flow">
+          <div class="mf-node start">Cliente mandou mensagem</div>
+          <div class="mf-line"></div>
+          <div class="mf-node">Enviar boas-vindas + menu</div>
+          <div class="mf-fork"><span></span><span></span></div>
+          <div class="mf-row"><div class="mf-node sm">1 · Ver produtos</div><div class="mf-node sm">2 · Falar com vendedor</div></div>
+          <div class="mf-row"><div class="mf-node sm tag">Etiqueta: interessado</div><div class="mf-node sm hand">Passar para a equipe</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="sec split reveal">
+      <div class="split-text">
+        <span class="kicker">Voz com IA</span>
+        <h2>Áudios que parecem gravados na hora</h2>
+        <p>Escreva o texto e o Zayed AI gera o áudio com uma voz natural, ou com a sua voz clonada, e envia como mensagem de voz.</p>
+        <ul class="checks"><li>Vozes prontas em português</li><li>Clonagem a partir de uma gravação</li><li>Use nas automações e no chat</li></ul>
+      </div>
+      <div class="split-art">
+        <div class="mock-audio">
+          <div class="ma-msg"><div class="ma-play" data-ico="play"></div><div class="ma-wave" id="wave1"></div><small>0:14</small></div>
+          <div class="ma-msg me"><div class="ma-play" data-ico="play"></div><div class="ma-wave" id="wave2"></div><small>0:09</small></div>
+          <div class="ma-tag"><span data-ico="sparkle"></span> Gerado com a voz "Sua voz"</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Planos -->
+    <section class="sec" id="planos">
+      <div class="sec-head reveal">
+        <span class="kicker">Planos</span>
+        <h2>Escolha o plano do tamanho do seu negócio</h2>
+        <p id="planSub">Comece com o teste grátis e assine quando estiver pronto.</p>
+      </div>
+      <div class="bill-toggle reveal" id="billToggle" hidden>
+        <button class="on" data-cycle="m">Mensal</button>
+        <button data-cycle="a">Anual <em id="saveTag"></em></button>
+      </div>
+      <div class="plans" id="plans"><div class="plans-wait">Carregando planos…</div></div>
+    </section>
+
+    <!-- Dúvidas -->
+    <section class="sec faq" id="duvidas">
+      <div class="sec-head reveal">
+        <span class="kicker">Dúvidas</span>
+        <h2>Perguntas frequentes</h2>
+      </div>
+      <div class="faq-list reveal">
+        <details><summary>Preciso de cartão de crédito para testar?</summary><p>Não. Crie a conta, conecte seu número e use à vontade durante o teste grátis. Só paga se decidir continuar.</p></details>
+        <details><summary>Como conecto o meu WhatsApp?</summary><p>No painel, em Conexões, aparece um QR Code. É só ler com o WhatsApp do celular, como no WhatsApp Web. Em menos de um minuto o número está ligado.</p></details>
+        <details><summary>Posso usar o mesmo número com a minha equipe?</summary><p>Sim. Vários atendentes usam o mesmo número pelo painel, cada um com o seu acesso, e as conversas ficam divididas em fila.</p></details>
+        <details><summary>O robô substitui o atendimento humano?</summary><p>Ele cuida do que se repete: saudação, dúvidas comuns, catálogo, preços. Quando o cliente precisa de alguém, a conversa vai para a sua equipe com todo o histórico.</p></details>
+        <details><summary>Como funcionam os áudios com voz de IA?</summary><p>Você escolhe uma voz pronta ou clona a sua, escreve o texto e o sistema gera o áudio. Cada caractere gera um custo em tokens, que vêm no plano ou em pacotes avulsos.</p></details>
+        <details><summary>Posso cancelar quando quiser?</summary><p>Pode. Não há fidelidade no plano mensal. O plano anual sai mais barato por mês e vale pelo período contratado.</p></details>
+        <details><summary>Quais formas de pagamento vocês aceitam?</summary><p>Pix e cartão de crédito, com pagamento seguro pelo Mercado Pago.</p></details>
+      </div>
+    </section>
+
+    <!-- Chamada final -->
+    <section class="cta reveal">
+      <h2>Coloque seu WhatsApp para trabalhar por você hoje</h2>
+      <p>Crie a conta em menos de um minuto e veja o robô respondendo seus clientes.</p>
+      <a class="btn-main" href="login.html?modo=cadastro" data-signup>Começar teste grátis</a>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612110817" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <span class="foot-copy">© <span id="year"></span> Zayed AI. Todos os direitos reservados.</span>
+    <nav><a href="#planos">Planos</a><a href="#duvidas">Dúvidas</a><a href="login.html" data-login>Entrar</a></nav>
+  </footer>
+
+  <script type="module" src="js/site.js?v=202612110817"></script>
+</body>
+</html>

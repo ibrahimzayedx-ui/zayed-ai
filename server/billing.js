@@ -636,6 +636,14 @@ billingPublic.post('/mercadopago', wrap(async (req, res) => {
   if (p) await refresh(p);
 }));
 
+// Planos para a página de apresentação (sem login): só o que o visitante precisa ver.
+billingPublic.get('/plans', (req, res) => {
+  const p = platform();
+  const plans = db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut)
+    .map(({ active, position, custom_features, ...x }) => x);
+  res.set('Cache-Control', 'public, max-age=300').json({ plans, trial_hours: p.trial_hours, extra_number_cents: p.extra_number_cents, labels: PLAN_FEATURES });
+});
+
 // ---------- rotas da conta ----------
 export const billingRouter = Router();
 const ownerOnly = (req, res, next) => (req.role === 'agent' ? res.status(403).json({ error: 'Só administradores podem fazer isso.' }) : next());
