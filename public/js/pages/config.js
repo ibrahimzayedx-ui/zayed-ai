@@ -1,15 +1,15 @@
 // Configurações: submenu à esquerda (Conta, Atendimento, Avançado) e a seção escolhida à direita.
-import { auth } from '../api.js?v=202612110018';
-import { icon } from '../ui.js?v=202612110018';
-import team from './team.js?v=202612110018';
-import tags from './tags.js?v=202612110018';
-import quickReplies from './quickReplies.js?v=202612110018';
-import connection from './connection.js?v=202612110018';
-import webhooks from './webhooks.js?v=202612110018';
-import outHooks from './outHooks.js?v=202612110018';
-import voices from './voices.js?v=202612110018';
-import { profile, security, devices, service } from './settings.js?v=202612110018';
-import { myPlan, subscription, credits } from './billing.js?v=202612110018';
+import { auth } from '../api.js?v=202612110027';
+import { icon } from '../ui.js?v=202612110027';
+import team from './team.js?v=202612110027';
+import tags from './tags.js?v=202612110027';
+import quickReplies from './quickReplies.js?v=202612110027';
+import connection from './connection.js?v=202612110027';
+import webhooks from './webhooks.js?v=202612110027';
+import inHooks from './inHooks.js?v=202612110027';
+import voices from './voices.js?v=202612110027';
+import { profile, security, devices, service } from './settings.js?v=202612110027';
+import { myPlan, subscription, credits } from './billing.js?v=202612110027';
 
 const GROUPS = [
   { label: 'Conta', items: [
@@ -29,7 +29,7 @@ const GROUPS = [
   ] },
   { label: 'Avançado', items: [
     { key: 'integracoes', label: 'Integrações', icon: 'plug', page: webhooks, admin: true },
-    { key: 'webhook', label: 'Webhook', icon: 'split', page: outHooks, admin: true },
+    { key: 'webhook', label: 'Webhook', icon: 'split', page: inHooks, admin: true },
     { key: 'vozes', label: 'Agentes de voz', icon: 'mic', page: voices, admin: true },
   ] },
 ];

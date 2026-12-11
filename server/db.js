@@ -198,6 +198,14 @@ addColumn('contacts', 'last_seen TEXT'); // visto por último (UTC)
 // UTMs da venda (para juntar com as campanhas do Meta Ads)
 for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']) addColumn('orders', `${k} TEXT NOT NULL DEFAULT ''`);
 addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
+// Webhook de entrada da tela Configurações › Webhook (custom = 1): mapeamento, etiquetas e fluxo.
+addColumn('webhooks', 'custom INTEGER NOT NULL DEFAULT 0');
+addColumn('webhooks', "kind TEXT NOT NULL DEFAULT 'automation'"); // automation | orders
+addColumn('webhooks', 'active INTEGER NOT NULL DEFAULT 1');
+addColumn('webhooks', "config TEXT NOT NULL DEFAULT '{}'");
+addColumn('webhooks', 'sample TEXT'); // último JSON recebido
+addColumn('webhooks', "month_key TEXT NOT NULL DEFAULT ''");
+addColumn('webhooks', 'month_hits INTEGER NOT NULL DEFAULT 0');
 // Perfis das respostas prontas (um por produto, por exemplo). "Geral" é o padrão de cada conta.
 db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (
   id          INTEGER PRIMARY KEY,

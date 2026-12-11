@@ -7,6 +7,7 @@ import * as wa from './whatsapp.js';
 import { parseGraph } from './flowEngine.js';
 import { STATUSES, upsertOrder, getOrder, findOrCreateContact, normalizePhone, processWebhook, parseOrder } from './sales.js';
 import { publish } from './events.js';
+import { processCustom } from './inHooks.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -304,7 +305,7 @@ salesRouter.get('/webhooks', (req, res) => {
     .prepare(
       `SELECT w.*, (SELECT COUNT(*) FROM orders o WHERE o.webhook_id = w.id) AS orders,
               (SELECT o.source FROM orders o WHERE o.webhook_id = w.id ORDER BY o.id DESC LIMIT 1) AS last_source
-         FROM webhooks w WHERE w.user_id = ? ORDER BY w.id`
+         FROM webhooks w WHERE w.user_id = ? AND w.custom = 0 ORDER BY w.id`
     )
     .all(req.user.id);
   res.json(rows.map(webhookOut));
@@ -321,7 +322,7 @@ salesRouter.post('/webhooks', wrap(async (req, res) => {
 }));
 
 function ownWebhook(req) {
-  const w = db.prepare('SELECT * FROM webhooks WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
+  const w = db.prepare('SELECT * FROM webhooks WHERE id = ? AND user_id = ? AND custom = 0').get(req.params.id, req.user.id);
   if (!w) throw fail(404, 'Webhook não encontrado.');
   return w;
 }
@@ -396,7 +397,7 @@ hookRouter.post('/:token', async (req, res) => {
   }
   let result;
   try {
-    result = await processWebhook(w, body || {});
+    result = w.custom ? await processCustom(w, body || {}) : await processWebhook(w, body || {});
   } catch (e) {
     console.error('[webhook]', e);
     result = { ok: false, summary: `Erro ao registrar: ${e.message}` };
