@@ -144,6 +144,12 @@ export function parseOrder(body) {
     customer_email: String(email || '').slice(0, 160).toLowerCase(),
     customer_phone: phone,
     payment_method: String(method || '').slice(0, 40),
+    // Rastreio do anúncio: as plataformas mandam utm_* (às vezes dentro de "tracking"); src/sck viram campanha/conteúdo.
+    utm_source: String(val(['utm_source', 'tracking.utm_source']) || '').slice(0, 200),
+    utm_medium: String(val(['utm_medium', 'tracking.utm_medium']) || '').slice(0, 200),
+    utm_campaign: String(val(['utm_campaign', 'tracking.utm_campaign', 'src']) || '').slice(0, 200),
+    utm_content: String(val(['utm_content', 'tracking.utm_content', 'sck']) || '').slice(0, 200),
+    utm_term: String(val(['utm_term', 'tracking.utm_term']) || '').slice(0, 200),
   };
 }
 
@@ -192,6 +198,9 @@ export function upsertOrder(userId, data) {
          customer_email = COALESCE(NULLIF(?, ''), customer_email), customer_phone = COALESCE(NULLIF(?, ''), customer_phone),
          payment_method = COALESCE(NULLIF(?, ''), payment_method), contact_id = COALESCE(contact_id, ?),
          webhook_id = COALESCE(webhook_id, ?), updated_at = datetime('now'),
+         utm_source = COALESCE(NULLIF(?, ''), utm_source), utm_medium = COALESCE(NULLIF(?, ''), utm_medium),
+         utm_campaign = COALESCE(NULLIF(?, ''), utm_campaign), utm_content = COALESCE(NULLIF(?, ''), utm_content),
+         utm_term = COALESCE(NULLIF(?, ''), utm_term),
          paid_at = CASE WHEN ? = 'paid' AND paid_at IS NULL THEN datetime('now') ELSE paid_at END
        WHERE id = ?`
     ).run(
@@ -205,6 +214,11 @@ export function upsertOrder(userId, data) {
       data.payment_method || '',
       data.contact_id || null,
       data.webhook_id || null,
+      data.utm_source || '',
+      data.utm_medium || '',
+      data.utm_campaign || '',
+      data.utm_content || '',
+      data.utm_term || '',
       next,
       cur.id
     );
@@ -215,8 +229,8 @@ export function upsertOrder(userId, data) {
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO orders (user_id, contact_id, webhook_id, source, external_id, status, amount_cents, currency, product,
-         customer_name, customer_email, customer_phone, payment_method, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'paid' THEN datetime('now') END)`
+         customer_name, customer_email, customer_phone, payment_method, utm_source, utm_medium, utm_campaign, utm_content, utm_term, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'paid' THEN datetime('now') END)`
     )
     .run(
       userId,
@@ -232,6 +246,11 @@ export function upsertOrder(userId, data) {
       data.customer_email || '',
       data.customer_phone || '',
       data.payment_method || '',
+      data.utm_source || '',
+      data.utm_medium || '',
+      data.utm_campaign || '',
+      data.utm_content || '',
+      data.utm_term || '',
       status
     );
   const order = getOrder(userId, lastInsertRowid);

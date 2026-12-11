@@ -1,8 +1,8 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { api, auth } from '../api.js?v=202612110006';
-import { icon, esc, timeLabel } from '../ui.js?v=202612110006';
-import { periodPicker, periodLabel } from '../period.js?v=202612110006';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612110006';
+import { api, auth } from '../api.js?v=202612110014';
+import { icon, esc, timeLabel } from '../ui.js?v=202612110014';
+import { periodPicker, periodLabel } from '../period.js?v=202612110014';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612110014';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -54,8 +54,30 @@ export default {
         <div class="foot">${foot}</div>
       </div>`;
 
+    // Meta Ads: gasto de cada campanha x vendas com a UTM dela.
+    function adsCard(a) {
+      if (!a || a.connected === false) return '';
+      if (a.error) return `<div class="card card-pad"><h2>Campanhas do Meta Ads</h2><div class="alert">${esc(a.error)}</div></div>`;
+      const roas = (rev, sp) => (sp ? `${(rev / sp).toFixed(2).replace('.', ',')}x` : '—');
+      const rows = a.campaigns || [];
+      return `<div class="card card-pad ads-card">
+        <div class="ads-head"><div><h2>Campanhas do Meta Ads</h2><p class="card-sub">Gasto no período e vendas que chegaram com a UTM de cada campanha.</p></div>
+          <div class="mini-stats ads-tot">
+            <div><b>${money(a.totals.spend)}</b><span>investido</span></div>
+            <div><b>${money(a.totals.revenue)}</b><span>vendido pelas campanhas</span></div>
+            <div><b>${roas(a.totals.revenue, a.totals.spend)}</b><span>retorno (ROAS)</span></div>
+          </div></div>
+        ${rows.length ? `<div class="table-wrap"><table class="table ads-table"><thead><tr><th>Campanha</th><th>Gasto</th><th>Cliques</th><th>Vendas</th><th>Faturamento</th><th>ROAS</th></tr></thead><tbody>
+          ${rows.map((c) => `<tr><td><b>${esc(c.name)}</b></td><td>${money(c.spend)}</td><td>${num(c.clicks)}</td><td>${num(c.sales)}</td><td>${money(c.revenue)}</td><td class="${c.spend && c.revenue >= c.spend ? 'ok' : ''}">${roas(c.revenue, c.spend)}</td></tr>`).join('')}
+        </tbody></table></div>` : '<div class="empty small"><div>Nenhuma campanha com gasto no período.</div></div>'}
+        ${a.other?.sales ? `<p class="hint" style="margin-top:10px">${num(a.other.sales)} venda(s) (${money(a.other.revenue)}) sem UTM de nenhuma dessas campanhas.</p>` : ''}
+        <p class="hint">Para a venda contar na campanha, use <b>utm_campaign={{campaign.name}}</b> (ou o ID da campanha) nos links dos anúncios.</p>
+      </div>`;
+    }
+
     async function load() {
       const s = await api(`/stats/overview?${range.qs}`);
+      const ads = await api(`/meta-ads/report?${range.qs}`).catch((e) => ({ connected: true, error: e.message }));
       const c = s.current;
       const p = s.previous;
       $('#sub').textContent = `O resumo do seu negócio: ${periodLabel()}.`;
@@ -93,6 +115,8 @@ export default {
             ${s.products.length ? `<h3 class="mini-title">Produtos que mais venderam</h3>${hBars(s.products.map((x) => ({ label: x.product, value: x.revenue, sub: `${x.sales} venda(s)` })), { format: money })}` : ''}
           </div>
         </div>
+
+        ${adsCard(ads)}
 
         <div class="stats">
           ${card('inbox', 'Conversas no WhatsApp', num(c.conversations), delta(c.conversations, p.conversations))}

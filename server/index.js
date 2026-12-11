@@ -20,6 +20,7 @@ const { configRouter } = await import('./configApi.js');
 const { voiceRouter } = await import('./voice.js');
 const { billingRouter, billingPublic } = await import('./billing.js');
 const { adminRouter } = await import('./adminApi.js');
+const { metaRouter, metaPublic } = await import('./metaAds.js');
 
 const app = express();
 app.disable('x-powered-by');
@@ -43,6 +44,7 @@ app.use((req, res, next) => {
 
 app.use('/api/auth', authRouter);
 app.use('/api/public/billing', billingPublic); // aviso de pagamento do Mercado Pago
+app.use('/api/public', metaPublic); // volta do login com Facebook (Meta Ads)
 app.use('/api/public', publicRouter);
 app.use('/api/hooks', hookRouter); // avisos dos checkouts (sem login; o endereço tem um código secreto)
 app.use('/api', teamRouter);
@@ -50,6 +52,7 @@ app.use('/api', configRouter);
 app.use('/api', voiceRouter);
 app.use('/api', billingRouter);
 app.use('/api', adminRouter);
+app.use('/api', metaRouter);
 app.use('/api', salesRouter);
 app.use('/api', api);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));

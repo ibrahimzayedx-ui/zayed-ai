@@ -195,6 +195,8 @@ addColumn('contacts', 'avatar_at TEXT'); // quando a foto foi conferida
 addColumn('contacts', 'presence TEXT'); // online | composing | recording | offline
 addColumn('contacts', 'presence_at TEXT'); // quando o status mudou
 addColumn('contacts', 'last_seen TEXT'); // visto por último (UTC)
+// UTMs da venda (para juntar com as campanhas do Meta Ads)
+for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']) addColumn('orders', `${k} TEXT NOT NULL DEFAULT ''`);
 addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
 // Perfis das respostas prontas (um por produto, por exemplo). "Geral" é o padrão de cada conta.
 db.exec(`CREATE TABLE IF NOT EXISTS qr_profiles (

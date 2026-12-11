@@ -1,7 +1,8 @@
 // Webhooks de venda: o endereço que o checkout chama, regras por situação, histórico e teste.
-import { api, apiUrl } from '../api.js?v=202612110006';
-import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612110006';
-import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612110006';
+import { api, apiUrl, appSearch } from '../api.js?v=202612110014';
+import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612110014';
+import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612110014';
+import { openMetaAds } from '../metaAds.js?v=202612110014';
 
 const SAMPLE = {
   order_id: 'TESTE-001',
@@ -20,7 +21,7 @@ const GROUPS = [
   { key: 'pedidos', label: 'Pedidos', text: 'Checkouts e plataformas que avisam cada venda por webhook. O pedido cai no quadro e pode disparar etiquetas e automações.' },
 ];
 const CATALOG = [
-  { key: 'meta', group: 'anuncios', name: 'Meta Ads', text: 'Campanhas do Facebook e do Instagram.', mark: 'M', color: '#1877f2', soon: true },
+  { key: 'meta', group: 'anuncios', name: 'Meta Ads', text: 'Campanhas do Facebook e do Instagram.', mark: 'M', color: '#1877f2', ads: true },
   { key: 'kiwify', group: 'pedidos', name: 'Kiwify', text: 'Vendas, Pix gerado, carrinho abandonado e reembolso.', mark: 'K', color: '#16a34a' },
   { key: 'hotmart', group: 'pedidos', name: 'Hotmart', text: 'Compras aprovadas, boletos e cancelamentos.', mark: 'H', color: '#f04e23' },
   { key: 'eduzz', group: 'pedidos', name: 'Eduzz', text: 'Faturas pagas, abertas e reembolsadas.', mark: 'E', color: '#0d47a1' },
@@ -55,6 +56,7 @@ export default {
     const $ = (s) => root.querySelector(s);
     let hooks = [];
     let flows = [];
+    let meta = null; // status do Meta Ads
     const open = new Set();
     let tab = 'todas';
     let q = '';
@@ -76,7 +78,8 @@ export default {
             return `<div class="card int-card ${c.soon ? 'soon' : ''}">
               <div class="int-logo" style="background:${c.color}">${c.generic ? icon('link') : c.mark}</div>
               <div class="int-info"><b>${esc(c.name)}</b><span>${esc(c.text)}</span></div>
-              ${c.soon ? '<span class="badge">Em breve</span>'
+              ${c.ads ? (meta?.connected ? `<button class="btn btn-sm int-on" data-meta>${icon('check', 'mini')} Conectado</button>` : '<button class="btn btn-sm" data-meta>Conectar</button>')
+                : c.soon ? '<span class="badge">Em breve</span>'
                 : mine.length ? `<button class="btn btn-sm int-on" data-goto="${c.key}">${icon('check', 'mini')} Conectado${mine.length > 1 ? ` (${mine.length})` : ''}</button>`
                 : `<button class="btn btn-sm" data-connect="${c.key}">Conectar</button>`}
             </div>`;
@@ -94,6 +97,7 @@ export default {
     $('#intTabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; renderCatalog(); } };
     $('#intQ').oninput = (e) => { q = e.target.value.trim(); renderCatalog(); };
     $('#catalog').onclick = async (e) => {
+      if (e.target.closest('[data-meta]')) return openMetaAds((s) => { meta = s; renderCatalog(); });
       const go = e.target.closest('[data-goto]');
       if (go) return scrollToHook(hooksFor(go.dataset.goto)[0]?.id);
       const c = CATALOG.find((x) => x.key === e.target.closest('[data-connect]')?.dataset.connect);
@@ -165,7 +169,7 @@ export default {
     }
 
     async function load() {
-      [hooks, flows] = await Promise.all([api('/webhooks'), api('/flows')]);
+      [hooks, flows, meta] = await Promise.all([api('/webhooks'), api('/flows'), api('/meta-ads').catch(() => null)]);
       flows = flows.filter((f) => !f.archived);
       render();
     }
@@ -274,6 +278,12 @@ export default {
     });
 
     load().catch((e) => ($('#list').innerHTML = `<div class="alert">${esc(e.message)}</div>`));
+    // Voltando do login com Facebook.
+    {
+      const qs = new URLSearchParams(appSearch());
+      if (qs.get('meta') === 'ok') { toast('Meta Ads conectado.'); openMetaAds((s) => { meta = s; renderCatalog(); }); }
+      else if (qs.get('meta') === 'erro') toast(`Não deu para conectar o Meta Ads: ${qs.get('msg') || 'tente de novo.'}`, 'error');
+    }
 
     return {
       onEvent(name, d) {
