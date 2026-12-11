@@ -1,10 +1,10 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102214';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102214';
-import { locale } from '../i18n.js?v=202612102214';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102218';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102218';
+import { locale } from '../i18n.js?v=202612102218';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
-const short = (n) => (n >= 1000 ? `${num(Math.round(n / 100) / 10)}k`.replace(',0k', 'k') : num(n));
+const short = (n) => (n >= 1e6 ? `${num(Math.round(n / 1e5) / 10)}M` : n >= 1000 ? `${num(Math.round(n / 100) / 10)}k` : num(n)).replace(/[,.]0([kM])$/, '$1');
 const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '—');
 const perThousand = (p) => (p.price_cents / (p.tokens / 1000) / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 

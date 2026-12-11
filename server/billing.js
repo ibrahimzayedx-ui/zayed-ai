@@ -101,9 +101,17 @@ if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
 }
 // Plano anual começa com 2 meses grátis (10x o mensal); o administrador muda pelo painel.
 if (annualNew) db.exec('UPDATE plans SET annual_price_cents = price_cents * 10 WHERE days = 30');
-if (!db.prepare('SELECT 1 FROM token_packs LIMIT 1').get()) {
-  const ins = db.prepare('INSERT INTO token_packs (tokens, price_cents, featured) VALUES (?, ?, ?)');
-  [[10000, 1990, 0], [25000, 4490, 0], [50000, 8490, 0], [100000, 15990, 1], [150000, 22990, 0], [200000, 28990, 0]].forEach((p) => ins.run(...p));
+const PACKS = [[10000, 1666, 0], [25000, 4166, 0], [50000, 8332, 0], [100000, 16663, 1], [150000, 24995, 0], [200000, 33330, 0],
+  [300000, 49990, 0], [500000, 84990, 0], [1000000, 119990, 0]];
+const OLD_PACKS = '10000:1990,25000:4490,50000:8490,100000:15990,150000:22990,200000:28990';
+{
+  const cur = db.prepare('SELECT tokens, price_cents FROM token_packs ORDER BY tokens').all();
+  // Banco novo, ou ainda com os pacotes antigos de fábrica: usa a tabela atual. Pacotes mudados pelo administrador ficam.
+  if (!cur.length || cur.map((r) => `${r.tokens}:${r.price_cents}`).join(',') === OLD_PACKS) {
+    db.exec('DELETE FROM token_packs');
+    const ins = db.prepare('INSERT INTO token_packs (tokens, price_cents, featured) VALUES (?, ?, ?)');
+    PACKS.forEach((p) => ins.run(...p));
+  }
 }
 
 // ---------- configurações da plataforma ----------
