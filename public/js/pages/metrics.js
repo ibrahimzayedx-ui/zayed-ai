@@ -1,8 +1,8 @@
 // Métricas por automação: execuções, quantas chegaram ao fim, onde as pessoas param e erros por bloco.
-import { api } from '../api.js?v=202612102254';
-import { icon, esc, timeLabel, formatPhone } from '../ui.js?v=202612102254';
-import { periodPicker, periodLabel } from '../period.js?v=202612102254';
-import { hBars, bindTips, num, SERIES } from '../charts.js?v=202612102254';
+import { api } from '../api.js?v=202612102301';
+import { icon, esc, timeLabel, formatPhone } from '../ui.js?v=202612102301';
+import { periodPicker, periodLabel } from '../period.js?v=202612102301';
+import { hBars, bindTips, num, SERIES } from '../charts.js?v=202612102301';
 
 const TYPE_LABEL = {
   start: 'Início',

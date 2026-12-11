@@ -226,8 +226,9 @@ button, input, textarea, select { font: inherit; color: inherit; }
 
 /* ---------- conexão ---------- */
 .connect { display: grid; grid-template-columns: 1fr 340px; gap: 18px; align-items: start; }
-.qr-box { width: 280px; height: 280px; border-radius: var(--radius); background: #fff; display: grid; place-items: center; margin: 6px auto 0; overflow: hidden; }
-.qr-box img { width: 100%; height: 100%; }
+/* QR: preto no branco, com margem branca em volta (o celular precisa dela para ler rápido) e sem borrar ao ampliar */
+.qr-box { width: 300px; max-width: 100%; aspect-ratio: 1; border-radius: 14px; background: #fff; display: grid; place-items: center; margin: 6px auto 0; padding: 8px; box-sizing: border-box; }
+.qr-box img { width: 100%; height: 100%; image-rendering: pixelated; image-rendering: crisp-edges; filter: none; }
 .qr-placeholder { width: 280px; height: 280px; border-radius: var(--radius); border: 1.5px dashed var(--border-strong); display: grid; place-items: center; text-align: center; color: var(--muted); padding: 20px; margin: 6px auto 0; }
 .steps { margin: 0; padding-left: 20px; color: var(--muted); }
 .steps li { margin-bottom: 8px; }

@@ -11,6 +11,24 @@ import { upsertWaContact, receive, saveIncomingMedia, applyAck, applyRemoteChang
 // confirmações (entregue, lida) chegam sozinhas. Serve para testar o chat sem mandar nada a ninguém.
 export const FAKE = process.env.WA_FAKE === '1';
 
+/**
+ * Deixa o QR do WhatsApp mais fácil de ler: preto puro no branco (o original vem esverdeado)
+ * e com margem branca em volta. Se não der (sharp ausente), usa a imagem original.
+ */
+let sharpLib;
+async function crispQr(dataUrl) {
+  try {
+    if (sharpLib === undefined) sharpLib = (await import('sharp').catch(() => null))?.default || null;
+    if (!sharpLib) return dataUrl;
+    const buf = Buffer.from(String(dataUrl).split(',')[1] || '', 'base64');
+    const out = await sharpLib(buf).flatten({ background: '#ffffff' }).greyscale().threshold(150)
+      .extend({ top: 24, bottom: 24, left: 24, right: 24, background: '#ffffff' }).png().toBuffer();
+    return `data:image/png;base64,${out.toString('base64')}`;
+  } catch {
+    return dataUrl;
+  }
+}
+
 const sessions = new Map(); // connectionId -> { client, browser, status, qr, phone, error, attempt }
 
 // O perfil do navegador do WhatsApp Web cria caminhos internos muito longos. No Windows, se a
@@ -222,9 +240,11 @@ export async function connect(cid) {
     disableWelcome: true,
     folderNameToken: path.join(WA_DIR, 'wa-tokens'),
     puppeteerOptions: { executablePath, userDataDir: profileDir },
-    catchQR: (base64Qr) => {
+    catchQR: async (base64Qr) => {
       if (stale()) return;
-      if (state(cid).status !== 'connected') setStatus(cid, 'qr', { qr: base64Qr });
+      const qr = await crispQr(base64Qr);
+      if (stale()) return;
+      if (state(cid).status !== 'connected') setStatus(cid, 'qr', { qr });
     },
     statusFind: (status) => {
       if (stale()) return;

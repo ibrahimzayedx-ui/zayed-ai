@@ -1,7 +1,7 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { api, url } from '../api.js?v=202612102254';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102254';
-import { locale } from '../i18n.js?v=202612102254';
+import { api, url } from '../api.js?v=202612102301';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612102301';
+import { locale } from '../i18n.js?v=202612102301';
 
 export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
@@ -232,18 +232,41 @@ export default {
       }
     });
 
-    load().catch((e) => ($('#list').innerHTML = `<div class="alert">${esc(e.message)}</div>`));
-
     let last = {};
+    // Aplica um estado novo dos números e avisa quando um acabou de conectar.
+    function apply(d) {
+      for (const c of d.connections || []) {
+        if (c.status === 'connected' && last[c.id] && last[c.id] !== 'connected') toast(`${c.name} conectado!`, 'ok');
+        last[c.id] = c.status;
+      }
+      data = { ...data, ...d };
+      if (!openMenu) draw();
+    }
+
+    // Enquanto algum número está abrindo, mostrando QR ou sincronizando, confere a cada 2,5 s.
+    // Assim o QR novo (o WhatsApp troca o código a cada ~20 s) e o "Conectado" aparecem mesmo
+    // quando o aviso em tempo real não chega (por exemplo, atrás de um proxy).
+    const WAITING = ['starting', 'qr', 'syncing'];
+    let busy = false;
+    async function poll() {
+      if (busy || document.hidden || !(data.connections || []).some((c) => WAITING.includes(c.status))) return;
+      busy = true;
+      try { apply(await api('/connections')); } catch { /* tenta de novo no próximo ciclo */ } finally { busy = false; }
+    }
+    const timer = setInterval(poll, 2500);
+    document.addEventListener('visibilitychange', poll); // voltou para a aba: atualiza na hora
+
+    load().then(() => (data.connections || []).forEach((c) => (last[c.id] = c.status)))
+      .catch((e) => ($('#list').innerHTML = `<div class="alert">${esc(e.message)}</div>`));
+
     return {
       onEvent(name, d) {
-        if (name !== 'wa' || !d.connections || openMenu) return;
-        for (const c of d.connections) {
-          if (c.status === 'connected' && last[c.id] && last[c.id] !== 'connected') toast(`${c.name} conectado!`);
-          last[c.id] = c.status;
-        }
-        data = { ...data, ...d };
-        draw();
+        if (name !== 'wa' || !d.connections) return;
+        apply(d);
+      },
+      destroy() {
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange', poll);
       },
     };
   },
