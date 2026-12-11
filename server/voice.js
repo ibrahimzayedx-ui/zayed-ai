@@ -55,12 +55,12 @@ function fakeEleven(p, init) {
 /** Chama a ElevenLabs e traduz os erros mais comuns. */
 async function eleven(userId, p, init = {}, key = keyOf()) {
   if (FAKE() && arguments.length < 4) return fakeEleven(p, init);
-  if (!key) throw fail(503, 'A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.');
+  if (!key) throw fail(409, 'A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.');
   let r;
   try {
     r = await fetch(API + p, { ...init, headers: { 'xi-api-key': key, ...(init.headers || {}) }, signal: AbortSignal.timeout(120000) });
   } catch {
-    throw fail(502, 'Não consegui falar com a ElevenLabs agora. Tente de novo em instantes.');
+    throw fail(422, 'Não consegui falar com a ElevenLabs agora. Tente de novo em instantes.');
   }
   if (r.ok) return r;
   let msg = '';

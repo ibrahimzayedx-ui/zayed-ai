@@ -369,14 +369,34 @@ async function mp(path, init = {}) {
       signal: AbortSignal.timeout(20000),
     });
   } catch {
-    throw fail(502, 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.');
+    throw fail(MP_ERR, 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.');
   }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     console.warn('[cobrança] Mercado Pago recusou:', r.status, j.message || '', JSON.stringify(j.cause || ''));
-    throw fail(502, `O Mercado Pago recusou o pagamento: ${j.message || `erro ${r.status}`}`);
+    throw fail(MP_ERR, `O Mercado Pago recusou o pagamento: ${mpReason(r.status, j)}`);
   }
   return j;
+}
+
+// Erros do Mercado Pago saem como 422: a ponte PHP do site descarta o texto de respostas 5xx
+// (a tela mostrava só "Erro 502"), e 4xx passa com a explicação.
+const MP_ERR = 422;
+/** Explica em português os motivos mais comuns de recusa. */
+function mpReason(status, j) {
+  const msg = `${j.message || ''} ${JSON.stringify(j.cause || '')}`.toLowerCase();
+  if (status === 401 || msg.includes('unauthorized') || msg.includes('invalid access token') || msg.includes('invalid_token')) {
+    return 'o token de acesso não vale mais ou está errado. Cole de novo o Access Token de produção em Administração › Pagamentos.';
+  }
+  if (msg.includes('without key enabled') || msg.includes('qr render') || msg.includes('pix key')) {
+    return 'a conta que recebe ainda não tem chave Pix. Cadastre uma chave Pix no app do Mercado Pago e tente de novo.';
+  }
+  if (msg.includes('invalid users involved') || msg.includes('payer email forbidden') || msg.includes('yourself')) {
+    return 'o e-mail do pagador é o mesmo da conta que recebe. Use outro e-mail nos dados do pagamento.';
+  }
+  if (msg.includes('identification')) return 'o CPF ou CNPJ não foi aceito. Confira o número.';
+  if (msg.includes('test') && msg.includes('live')) return 'o token é de teste, não de produção.';
+  return `${j.message || `erro ${status}`}.`;
 }
 
 async function createPix(pay, payer) {
@@ -400,7 +420,7 @@ async function createPix(pay, payer) {
     }),
   });
   const t = j.point_of_interaction?.transaction_data || {};
-  if (!t.qr_code) throw fail(502, 'O Mercado Pago não devolveu o código Pix. Confira se a conta aceita Pix.');
+  if (!t.qr_code) throw fail(MP_ERR, 'O Mercado Pago não devolveu o código Pix. Confira se a conta tem uma chave Pix cadastrada.');
   return { provider: 'mercadopago', provider_id: String(j.id), pix_code: t.qr_code, pix_qr: t.qr_code_base64 ? `data:image/png;base64,${t.qr_code_base64}` : null, expires };
 }
 
@@ -484,7 +504,7 @@ billingRouter.get('/billing/payments', ownerOnly, (req, res) => {
 });
 
 billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
-  if (!payReady()) throw fail(503, 'O pagamento online ainda não foi configurado. Fale com o suporte para ativar seu plano.');
+  if (!payReady()) throw fail(409, 'O pagamento online ainda não foi configurado. Fale com o suporte para ativar seu plano.');
   const b = req.body || {};
   const kind = b.kind === 'pack' ? 'pack' : 'plan';
   const item = kind === 'plan'
@@ -612,7 +632,7 @@ billingRouter.put('/admin/mercadopago', principalOnly, wrap(async (req, res) => 
       try {
         r = await fetch(`${MP}/users/me`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
       } catch {
-        throw fail(502, 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.');
+        throw fail(MP_ERR, 'Não consegui falar com o Mercado Pago agora. Tente de novo em instantes.');
       }
       who = await r.json().catch(() => ({}));
       if (!r.ok) throw fail(400, 'O Mercado Pago não aceitou esse token. Confira se copiou o Access Token de produção inteiro.');

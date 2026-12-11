@@ -22,7 +22,7 @@
     })();
   </script>
   <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg" />
-  <link rel="stylesheet" href="css/style.css?v=202612110102" />
+  <link rel="stylesheet" href="css/style.css?v=202612110108" />
 </head>
 <body>
   <main class="auth-page">
@@ -58,8 +58,8 @@
   </main>
 
   <script type="module">
-    import { api, auth } from './js/api.js?v=202612110102';
-    import { lang, setLang } from './js/i18n.js?v=202612110102';
+    import { api, auth } from './js/api.js?v=202612110108';
+    import { lang, setLang } from './js/i18n.js?v=202612110108';
     document.querySelectorAll('[data-lang]').forEach((b) => { b.classList.toggle('on', b.dataset.lang === lang()); b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang); });
 
     const $ = (id) => document.getElementById(id);

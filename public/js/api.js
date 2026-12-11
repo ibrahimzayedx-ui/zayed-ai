@@ -1,5 +1,5 @@
 // Acesso à API do Zayed AI.
-import './i18n.js?v=202612110102';
+import './i18n.js?v=202612110108';
 const TOKEN_KEY = 'zayed_token';
 const USER_KEY = 'zayed_user';
 
@@ -77,7 +77,8 @@ export async function api(path, { method = 'GET', body } = {}) {
   }
   // Teste acabou / plano venceu: o app trava e leva para os planos.
   if (res.status === 402 && data.locked) dispatchEvent(new CustomEvent('zayed:locked'));
-  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  // Sem texto (ex.: a ponte PHP descartou a resposta): explica em vez de só mostrar o código.
+  if (!res.ok) throw new Error(data.error || (res.status >= 500 ? `O servidor não respondeu direito agora (erro ${res.status}). Tente de novo em instantes.` : `Erro ${res.status}`));
   return data;
 }
 

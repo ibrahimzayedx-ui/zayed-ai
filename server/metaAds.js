@@ -73,7 +73,7 @@ async function graph(token, pathname, params = {}) {
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, typeof v === 'string' ? v : JSON.stringify(v));
   u.searchParams.set('access_token', token);
   const r = await fetch(u, { signal: AbortSignal.timeout(20000) }).catch(() => null);
-  if (!r) throw fail(502, 'Não foi possível falar com a Meta agora. Tente de novo.');
+  if (!r) throw fail(422, 'Não foi possível falar com a Meta agora. Tente de novo.');
   const j = await r.json().catch(() => ({}));
   if (!r.ok || j.error) {
     const code = j.error?.code;

@@ -1852,4 +1852,12 @@ export const EN = {
   "Cole o Access Token de produção do Mercado Pago (começa com APP_USR-).": "Paste the Mercado Pago production Access Token (starts with APP_USR-).",
   "O Mercado Pago não aceitou esse token. Confira se copiou o Access Token de produção inteiro.": "Mercado Pago didn't accept that token. Check you copied the whole production Access Token.",
   "Cole o Access Token do Mercado Pago.": "Paste the Mercado Pago Access Token.",
+  "O servidor não respondeu direito agora (erro {0}). Tente de novo em instantes.": "The server didn't respond properly right now (error {0}). Try again in a moment.",
+  "O Mercado Pago recusou o pagamento: {0}": "Mercado Pago refused the payment: {0}",
+  "o token de acesso não vale mais ou está errado. Cole de novo o Access Token de produção em Administração › Pagamentos.": "the access token is invalid or wrong. Paste the production Access Token again in Administration › Payments.",
+  "a conta que recebe ainda não tem chave Pix. Cadastre uma chave Pix no app do Mercado Pago e tente de novo.": "the receiving account has no Pix key yet. Register a Pix key in the Mercado Pago app and try again.",
+  "o e-mail do pagador é o mesmo da conta que recebe. Use outro e-mail nos dados do pagamento.": "the payer's email is the same as the receiving account. Use another email in the payment details.",
+  "o CPF ou CNPJ não foi aceito. Confira o número.": "the CPF or CNPJ wasn't accepted. Check the number.",
+  "o token é de teste, não de produção.": "the token is a test one, not production.",
+  "O Mercado Pago não devolveu o código Pix. Confira se a conta tem uma chave Pix cadastrada.": "Mercado Pago didn't return the Pix code. Check the account has a Pix key registered.",
 };
