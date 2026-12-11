@@ -2,6 +2,7 @@
 import { db } from './db.js';
 import { publish } from './events.js';
 import { recordTagSales } from './sales.js';
+import { planAllows } from './billing.js';
 
 export const TAG_COLORS = ['#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ef4444', '#ec4899', '#14b8a6', '#64748b'];
 
@@ -36,6 +37,7 @@ function announce(userId, contact) {
 }
 
 export function addTags(userId, contact, names) {
+  if (!planAllows(userId, 'tags')) return contact; // plano sem etiquetas
   const current = parseTags(reload(contact)?.tags);
   const add = parseTags(names.join(',')).filter((n) => !current.some((c) => sameTag(c, n)));
   if (!add.length) return contact;

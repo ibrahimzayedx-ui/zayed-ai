@@ -69,6 +69,7 @@ export function publicUser(u) {
     is_principal: !u.account_id && isPrincipal(account),
     locked: !!billingState(account.id)?.locked,
     trial_ended: !!billingState(account.id)?.trial_ended,
+    features: billingState(account.id)?.limits?.features || {},
     platform_label: u.account_id ? '' : isPrincipal(account) ? 'Administrador principal' : isSuper(account) ? 'Administrador' : '',
   };
 }

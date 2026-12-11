@@ -10,6 +10,7 @@ import { getContact, getTestContact, sendToContact, sendMediaToContact, receive,
 import { resetRun, startFlow } from './flowEngine.js';
 import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
 import { recordTagSales } from './sales.js';
+import { requireFeature } from './billing.js';
 import { queueAvatars, AVATAR_DIR } from './avatars.js';
 
 /** Rotas sem login: só a leitura de fluxos compartilhados por link. */
@@ -429,6 +430,7 @@ api.patch('/contacts/:id', wrap(async (req, res) => {
   const name = b.name !== undefined ? String(b.name).trim() || null : c.name;
   const notes = b.notes !== undefined ? String(b.notes) : c.notes;
   const tags = b.tags !== undefined ? cleanTags(b.tags) : c.tags;
+  if (tags !== c.tags) requireFeature(req.user.id, 'tags');
   const paused = b.bot_paused !== undefined ? (b.bot_paused ? 1 : 0) : c.bot_paused;
   const inService = b.in_service !== undefined ? (b.in_service ? 1 : 0) : c.in_service;
   let fields = getFields(c);
@@ -563,6 +565,7 @@ api.post('/flows/order', wrap(async (req, res) => {
 }));
 
 api.post('/flows', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'flows');
   const graph = req.body?.graph || (req.body?.blank ? blankGraph() : starterGraph());
   res.status(201).json(insertFlow(req.user.id, req.body?.name, graph, req.body?.folder));
 }));
@@ -570,6 +573,7 @@ api.post('/flows', wrap(async (req, res) => {
 api.get('/flows/:id', wrap(async (req, res) => res.json(getFlow(req.user.id, req.params.id))));
 
 api.put('/flows/:id', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'flows');
   const f = getFlow(req.user.id, req.params.id);
   const b = req.body || {};
   const name = b.name !== undefined ? String(b.name).trim().slice(0, 80) || f.name : f.name;
@@ -621,6 +625,7 @@ api.delete('/flows/:id', wrap(async (req, res) => {
 }));
 
 api.post('/flows/:id/duplicate', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'flows');
   const f = getFlow(req.user.id, req.params.id);
   res.status(201).json(insertFlow(req.user.id, `${f.name} (cópia)`.slice(0, 80), f.graph, f.folder));
 }));
@@ -656,6 +661,7 @@ function parseFlowPayload(data) {
 
 /** Importa por link de compartilhamento ou pelo conteúdo do arquivo exportado. */
 api.post('/flows/import', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'flows');
   const b = req.body || {};
   let items = [];
   if (b.link) {
@@ -727,6 +733,7 @@ const tagValue = (v) => (v === undefined ? undefined : Math.max(0, Math.round(Nu
 const cleanColor = (c) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c) : TAG_COLORS[0]);
 
 api.post('/tags', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'tags');
   const name = String(req.body?.name || '').replace(/,/g, ' ').trim().slice(0, 40);
   if (!name) throw fail(400, 'Dê um nome para a etiqueta.');
   if (db.prepare('SELECT 1 FROM tags WHERE user_id = ? AND name = ?').get(req.user.id, name)) throw fail(409, 'Já existe uma etiqueta com esse nome.');
@@ -737,6 +744,7 @@ api.post('/tags', wrap(async (req, res) => {
 }));
 
 api.patch('/tags/:id', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'tags');
   const t = db.prepare('SELECT * FROM tags WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!t) throw fail(404, 'Etiqueta não encontrada.');
   const name = req.body?.name !== undefined ? String(req.body.name).replace(/,/g, ' ').trim().slice(0, 40) : t.name;

@@ -19,7 +19,7 @@
 // As variáveis ficam guardadas no contato (contacts.fields) e valem para todos os fluxos.
 import { db } from './db.js';
 import { synthesize } from './voice.js';
-import { planActive } from './billing.js';
+import { planActive, planAllows, requireFeature } from './billing.js';
 import { sendToContact, sendMediaToContact, autoAssign } from './chat.js';
 import { addTags, removeTags, hasTag, getFields, setField, updateContact, parseTags } from './leads.js';
 import { execStart, execVisit, execNodeError, execSet, execStop, execFail } from './metrics.js';
@@ -298,6 +298,7 @@ async function runBlocks(ctx, node) {
             caption: fill(d.caption, ctx.contact),
             asVoice: !!d.as_voice,
           }).catch((e) => {
+            if (e.status === 403) return execNodeError(ctx, node, e.message); // plano não libera esse tipo de arquivo: segue o fluxo
             if (e.status !== 404) throw e; // arquivo apagado da biblioteca: segue o fluxo
           });
         }
@@ -309,7 +310,7 @@ async function runBlocks(ctx, node) {
         if (d.voice_id && String(d.text || '').trim()) {
           try {
             const mediaId = await synthesize(userId, Number(d.voice_id), fill(d.text, ctx.contact));
-            await sendMediaToContact(userId, ctx.contact.id, mediaId, { asVoice: true });
+            await sendMediaToContact(userId, ctx.contact.id, mediaId, { asVoice: true, aiVoice: true });
           } catch (e) {
             if (e.status === 409) throw e; // WhatsApp desconectado: igual aos outros envios
             execNodeError(ctx, node, `Áudio com voz: ${e.message}`);
@@ -452,6 +453,7 @@ async function onDue(run) {
   const flow = db.prepare('SELECT * FROM flows WHERE id = ? AND archived = 0').get(run.flow_id);
   if (!contact || !flow || contact.bot_paused || (!flow.active && !run.is_test)) return endRun(run.contact_id);
   if (!run.is_test && !planActive(run.user_id)) return endRun(run.contact_id); // plano vencido: robô parado
+  if (!run.is_test && !planAllows(run.user_id, 'flows')) return endRun(run.contact_id); // plano sem fluxos
 
   const ctx = contextFor(run.user_id, contact, flow, !!run.is_test);
   ctx.execId = run.execution_id || null;
@@ -475,6 +477,7 @@ async function processMessage(userId, contact, text, { testFlowId, isNew } = {})
   if (!testFlowId && contact.connection_id && db.prepare('SELECT paused FROM connections WHERE id = ?').get(contact.connection_id)?.paused) return;
   // Sem plano ativo o robô não responde (o simulador continua funcionando para testar).
   if (!testFlowId && !planActive(userId)) return;
+  if (!testFlowId && !planAllows(userId, 'flows')) return; // plano sem fluxos de automação
   const run = db.prepare('SELECT * FROM flow_runs WHERE contact_id = ?').get(contact.id);
 
   // No teste do editor, qualquer mensagem inicia o fluxo aberto (mesmo pausado).
@@ -519,6 +522,7 @@ export function startFlow(userId, contactId, flowId, { isTest = false } = {}) {
   const flow = getFlowRow(userId, flowId);
   if (!flow) throw Object.assign(new Error('Automação não encontrada.'), { status: 404 });
   if (!flow.active && !isTest) throw Object.assign(new Error('Ative a automação antes de disparar.'), { status: 409 });
+  if (!isTest) requireFeature(userId, 'flows');
   if (contact.bot_paused && !isTest) {
     throw Object.assign(new Error('O robô está pausado nesta conversa. Reative antes de disparar.'), { status: 409 });
   }

@@ -88,7 +88,8 @@ addColumn('users', 'extra_tokens INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'unlimited INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'on_trial INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'platform_admin INTEGER NOT NULL DEFAULT 0'); // administrador da plataforma (acesso total)
-addColumn('users', 'extra_numbers INTEGER NOT NULL DEFAULT 0'); // números de WhatsApp comprados além dos do plano
+addColumn('users', 'extra_numbers INTEGER NOT NULL DEFAULT 0');
+addColumn('plans', "blocked TEXT NOT NULL DEFAULT ''"); // funções que o plano NÃO libera (flows,tags,audio,image,file) // números de WhatsApp comprados além dos do plano
 addColumn('plans', "features TEXT NOT NULL DEFAULT ''"); // funções mostradas no card, uma por linha
 const annualNew = addColumn('plans', 'annual_price_cents INTEGER NOT NULL DEFAULT 0'); // preço do plano anual (0 = sem opção anual)
 
@@ -156,7 +157,20 @@ export function isSuper(account) {
 }
 
 const accountRow = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-const NO_PLAN_LIMITS = { connections: 1, members: 1, voice: false, voices: 0 };
+// Funções que cada plano pode liberar ou não (Administração › Planos).
+export const PLAN_FEATURES = {
+  flows: 'Fluxos de automação',
+  tags: 'Etiquetas',
+  audio: 'Envio de áudios',
+  image: 'Envio de imagens e vídeos',
+  file: 'Envio de arquivos',
+};
+const ALL_FEATURES = Object.fromEntries(Object.keys(PLAN_FEATURES).map((k) => [k, true]));
+const planFeatureMap = (p) => {
+  const off = String(p?.blocked || '').split(',');
+  return Object.fromEntries(Object.keys(PLAN_FEATURES).map((k) => [k, !off.includes(k)]));
+};
+const NO_PLAN_LIMITS = { connections: 1, members: 1, voice: false, voices: 0, features: ALL_FEATURES };
 const BIG = 9999;
 
 const parseUtc = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z') : null);
@@ -171,12 +185,12 @@ export function billingState(accountId) {
   const until = parseUtc(a.plan_until);
   const active = free || (!!plan && !!until && until > new Date());
   const limits = free
-    ? { connections: BIG, members: BIG, voice: true, voices: BIG }
+    ? { connections: BIG, members: BIG, voice: true, voices: BIG, features: ALL_FEATURES }
     : active
       ? {
         // No teste grátis só 1 número de WhatsApp: mais números só depois de assinar um plano que ofereça.
         connections: a.on_trial ? Math.min(1, plan.max_connections) : plan.max_connections + (a.extra_numbers || 0),
-        members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices,
+        members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices, features: planFeatureMap(plan),
       }
       : NO_PLAN_LIMITS;
   return {
@@ -196,6 +210,20 @@ export function billingState(accountId) {
     limits,
     clone_cost: platform().clone_cost,
   };
+}
+
+/** A conta pode usar esta função (fluxos, etiquetas, áudio, imagem, arquivo)? */
+export function planAllows(accountId, key) {
+  const st = billingState(accountId);
+  return !st || st.limits.features?.[key] !== false;
+}
+/** Barra a ação quando o plano não inclui a função. 403 passa pela ponte PHP com a mensagem. */
+export function requireFeature(accountId, key) {
+  if (planAllows(accountId, key)) return;
+  const e = new Error(`Seu plano não inclui ${PLAN_FEATURES[key].toLowerCase()}. Para liberar, mude de plano em Configurações › Assinatura.`);
+  e.status = 403;
+  e.feature = key;
+  throw e;
 }
 
 /** Robô e voz só funcionam com plano ativo. */
@@ -310,7 +338,7 @@ function planOut(p) {
     id: p.id, name: p.name, description: p.description, price_cents: p.price_cents, price: reais(p.price_cents), days: p.days,
     max_connections: p.max_connections, max_members: p.max_members, voice: !!p.voice, max_voices: p.max_voices,
     monthly_tokens: p.monthly_tokens, featured: !!p.featured, active: !!p.active, position: p.position,
-    features: planFeatures(p), custom_features: !!String(p.features || '').trim(),
+    features: planFeatures(p), custom_features: !!String(p.features || '').trim(), allows: planFeatureMap(p),
     annual_price_cents: p.annual_price_cents || 0, annual_price: p.annual_price_cents ? reais(p.annual_price_cents) : null,
     annual_monthly: p.annual_price_cents ? reais(Math.round(p.annual_price_cents / 12)) : null,
     annual_save: p.annual_price_cents && p.days === 30 ? Math.max(0, Math.round(100 - (p.annual_price_cents * 100) / (p.price_cents * 12))) : 0,
@@ -760,16 +788,17 @@ function planFields(b) {
   return [name, String(b.description || '').trim().slice(0, 200), price, int(b.days || 30, 1, 366), int(b.max_connections, 1, 50), int(b.max_members, 1, 500),
     b.voice ? 1 : 0, int(b.max_voices, 0, 100), int(b.monthly_tokens, 0, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1, int(b.position, 0, 999),
     String(b.features || '').split('\n').map((x) => x.trim().slice(0, 140)).filter(Boolean).slice(0, 20).join('\n'),
-    b.annual_price_cents ? int(b.annual_price_cents, 100, 1e9) : 0];
+    b.annual_price_cents ? int(b.annual_price_cents, 100, 1e9) : 0,
+    Object.keys(PLAN_FEATURES).filter((k) => b.allows && b.allows[k] === false).join(',')];
 }
 billingRouter.post('/admin/plans', superOnly, wrap(async (req, res) => {
-  const { lastInsertRowid } = db.prepare(`INSERT INTO plans (name, description, price_cents, days, max_connections, max_members, voice, max_voices, monthly_tokens, featured, active, position, features, annual_price_cents)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...planFields(req.body || {}));
+  const { lastInsertRowid } = db.prepare(`INSERT INTO plans (name, description, price_cents, days, max_connections, max_members, voice, max_voices, monthly_tokens, featured, active, position, features, annual_price_cents, blocked)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...planFields(req.body || {}));
   res.status(201).json(planOut(db.prepare('SELECT * FROM plans WHERE id = ?').get(lastInsertRowid)));
 }));
 billingRouter.put('/admin/plans/:id', superOnly, wrap(async (req, res) => {
   const r = db.prepare(`UPDATE plans SET name = ?, description = ?, price_cents = ?, days = ?, max_connections = ?, max_members = ?, voice = ?, max_voices = ?,
-    monthly_tokens = ?, featured = ?, active = ?, position = ?, features = ?, annual_price_cents = ? WHERE id = ?`).run(...planFields(req.body || {}), req.params.id);
+    monthly_tokens = ?, featured = ?, active = ?, position = ?, features = ?, annual_price_cents = ?, blocked = ? WHERE id = ?`).run(...planFields(req.body || {}), req.params.id);
   if (!r.changes) throw fail(404, 'Plano não encontrado.');
   res.json(planOut(db.prepare('SELECT * FROM plans WHERE id = ?').get(req.params.id)));
 }));

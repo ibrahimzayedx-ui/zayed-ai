@@ -1,15 +1,16 @@
 // Configurações: submenu à esquerda (Conta, Atendimento, Avançado) e a seção escolhida à direita.
-import { auth } from '../api.js?v=202612110615';
-import { icon } from '../ui.js?v=202612110615';
-import team from './team.js?v=202612110615';
-import tags from './tags.js?v=202612110615';
-import quickReplies from './quickReplies.js?v=202612110615';
-import connection from './connection.js?v=202612110615';
-import webhooks from './webhooks.js?v=202612110615';
-import inHooks from './inHooks.js?v=202612110615';
-import voices from './voices.js?v=202612110615';
-import { profile, security, devices, service } from './settings.js?v=202612110615';
-import { myPlan, subscription, credits } from './billing.js?v=202612110615';
+import { auth } from '../api.js?v=202612110639';
+import { icon } from '../ui.js?v=202612110639';
+import { canUse, lockedFeature } from '../plan.js?v=202612110639';
+import team from './team.js?v=202612110639';
+import tags from './tags.js?v=202612110639';
+import quickReplies from './quickReplies.js?v=202612110639';
+import connection from './connection.js?v=202612110639';
+import webhooks from './webhooks.js?v=202612110639';
+import inHooks from './inHooks.js?v=202612110639';
+import voices from './voices.js?v=202612110639';
+import { profile, security, devices, service } from './settings.js?v=202612110639';
+import { myPlan, subscription, credits } from './billing.js?v=202612110639';
 
 const GROUPS = [
   { label: 'Conta', items: [
@@ -22,7 +23,7 @@ const GROUPS = [
   ] },
   { label: 'Atendimento', items: [
     { key: 'respostas', label: 'Respostas rápidas', icon: 'zap', page: quickReplies },
-    { key: 'etiquetas', label: 'Etiquetas', icon: 'tag', page: tags, admin: true },
+    { key: 'etiquetas', label: 'Etiquetas', icon: 'tag', page: tags, admin: true, feature: 'tags' },
     { key: 'conexoes', label: 'Conexões', icon: 'wifi', page: connection, admin: true },
     { key: 'atendimento', label: 'Horário e fila', icon: 'clock', page: service, admin: true },
     { key: 'dispositivos', label: 'Dispositivos', icon: 'laptop', page: devices },
@@ -50,7 +51,7 @@ export default {
           <h1>Configurações</h1>
           ${groups.map((g) => `
             <div class="cfg-label">${g.label}</div>
-            ${g.items.map((i) => `<a href="/app/configuracoes/${i.key}" data-link class="${i === cur ? 'active' : ''}">${icon(i.icon)}<span>${i.label}</span></a>`).join('')}`).join('')}
+            ${g.items.map((i) => `<a href="/app/configuracoes/${i.key}" data-link class="${i === cur ? 'active' : ''}">${icon(i.icon)}<span>${i.label}</span>${i.feature && !canUse(i.feature) ? `<span class="nav-lock">${icon('lock')}</span>` : ''}</a>`).join('')}`).join('')}
         </aside>
         <div class="cfg-body" id="cfgBody"></div>
       </div>`;
@@ -58,6 +59,10 @@ export default {
     const nav = root.querySelector('.cfg-nav');
     const on = nav.querySelector('a.active');
     if (on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+    if (cur.feature && !canUse(cur.feature)) {
+      root.querySelector('#cfgBody').innerHTML = lockedFeature(cur.feature);
+      return {};
+    }
     const sub = cur.page.mount(root.querySelector('#cfgBody'), [], ctx) || {};
     return {
       destroy: () => sub.destroy?.(),

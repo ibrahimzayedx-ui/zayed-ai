@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110615';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110615';
-import { locale } from '../i18n.js?v=202612110615';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110639';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110639';
+import { locale } from '../i18n.js?v=202612110639';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
@@ -158,6 +158,8 @@ export const subscription = {
               ${feat(true, `${n} ${n === 1 ? 'número' : 'números'} de WhatsApp${extra ? ` (${extra} ${extra === 1 ? 'extra' : 'extras'})` : ''}`)}
               ${feat(true, `${p.max_members} ${p.max_members === 1 ? 'pessoa' : 'pessoas'} na equipe`)}
               ${feat(p.voice, p.voice ? `Voz com IA: até ${p.max_voices} ${p.max_voices === 1 ? 'voz clonada' : 'vozes clonadas'}` : 'Sem voz com IA')}
+              ${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos']]
+                .map(([k, l]) => feat(p.allows?.[k] !== false, p.allows?.[k] === false ? `Sem ${l.charAt(0).toLowerCase() + l.slice(1)}` : l)).join('')}
               ${feat(p.monthly_tokens > 0, p.monthly_tokens ? (yr ? `${num(p.monthly_tokens * 12)} tokens de voz no ano` : `${num(p.monthly_tokens)} tokens de voz por período`) : 'Sem tokens de voz incluídos')}
             </ul>
             ${b.unlimited ? '<button class="btn" disabled>Conta liberada</button>'

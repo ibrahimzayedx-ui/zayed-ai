@@ -1,8 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612110615';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612110615';
-import { dispatchFlow } from '../dispatch.js?v=202612110615';
-import { openSendPicker } from '../sendPicker.js?v=202612110615';
+import { api, auth, apiUrl, url } from '../api.js?v=202612110639';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612110639';
+import { dispatchFlow } from '../dispatch.js?v=202612110639';
+import { openSendPicker } from '../sendPicker.js?v=202612110639';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612110639';
 
 const TABS = [
   ['all', 'Todas'],
@@ -572,10 +573,10 @@ export default {
           <div class="qr-pop" id="qrPop" hidden></div>
           <div class="composer-bar" id="cBar" hidden></div>
           <div class="attach-menu" id="attachMenu" hidden>
-            <button type="button" data-pick="doc"><span class="am-ico am-doc">${icon('file')}</span> Documento</button>
-            <button type="button" data-pick="media"><span class="am-ico am-media">${icon('image')}</span> Fotos e vídeos</button>
-            <button type="button" data-pick="camera"><span class="am-ico am-cam">${icon('camera')}</span> Câmera</button>
-            <button type="button" data-pick="audio"><span class="am-ico am-audio">${icon('headset')}</span> Áudio</button>
+            <button type="button" data-pick="doc" class="${canUse('file') ? '' : 'am-off'}"><span class="am-ico am-doc">${icon('file')}</span> Documento${canUse('file') ? '' : icon('lock')}</button>
+            <button type="button" data-pick="media" class="${canUse('image') ? '' : 'am-off'}"><span class="am-ico am-media">${icon('image')}</span> Fotos e vídeos${canUse('image') ? '' : icon('lock')}</button>
+            <button type="button" data-pick="camera" class="${canUse('image') ? '' : 'am-off'}"><span class="am-ico am-cam">${icon('camera')}</span> Câmera${canUse('image') ? '' : icon('lock')}</button>
+            <button type="button" data-pick="audio" class="${canUse('audio') ? '' : 'am-off'}"><span class="am-ico am-audio">${icon('headset')}</span> Áudio${canUse('audio') ? '' : icon('lock')}</button>
             <button type="button" data-pick="tts"><span class="am-ico am-tts">${icon('sparkle')}</span> Gerar voz com IA</button>
             <button type="button" data-pick="contact"><span class="am-ico am-contact">${icon('user')}</span> Contato</button>
           </div>
@@ -584,7 +585,7 @@ export default {
             <button class="btn btn-ghost btn-icon composer-zap" type="button" id="qrBtn" title="Respostas rápidas">${icon('zap')}</button>
             <button class="btn btn-icon chat-round composer-plus" type="button" id="attachBtn" title="Anexar" aria-label="Anexar">${icon('plus')}</button>
             <textarea class="textarea" id="text" rows="1" placeholder="Digite uma mensagem"></textarea>
-            <button class="btn btn-ghost btn-icon" type="button" id="micBtn" title="Gravar áudio">${icon('mic')}</button>
+            <button class="btn btn-ghost btn-icon ${canUse('audio') ? '' : 'am-off'}" type="button" id="micBtn" title="${canUse('audio') ? 'Gravar áudio' : 'Envio de áudios não está no seu plano'}">${icon('mic')}</button>
             <button class="btn btn-primary btn-icon" type="submit" id="sendBtn" aria-label="Enviar">${icon('send')}</button>
           </form>
           <div class="rec-bar" id="recBar" hidden>
@@ -730,6 +731,8 @@ export default {
         menu.hidden = true;
         $('#attachBtn').classList.remove('on');
         const k = b.dataset.pick;
+        const need = { doc: 'file', media: 'image', camera: 'image', audio: 'audio' }[k];
+        if (need && !canUse(need)) return toast(`${FEATURE_LABEL[need]} não está no seu plano. Veja os planos em Configurações › Assinatura.`, 'error');
         if (k === 'tts') return sayWithAi();
         if (k === 'contact') return shareContact();
         const fi = $('#fileIn');
@@ -758,7 +761,7 @@ export default {
         ta.focus();
       };
 
-      $('#micBtn').onclick = startRecording;
+      $('#micBtn').onclick = () => (canUse('audio') ? startRecording() : toast('Envio de áudios não está no seu plano. Veja os planos em Configurações › Assinatura.', 'error'));
       $('#recCancel').onclick = () => stopRecording(false);
       $('#recSend').onclick = () => stopRecording(true);
       ta.focus();

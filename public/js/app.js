@@ -1,24 +1,25 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612110615';
-import { icon, initials, esc } from './ui.js?v=202612110615';
-import overview from './pages/overview.js?v=202612110615';
-import chats from './pages/chats.js?v=202612110615';
-import contacts from './pages/contacts.js?v=202612110615';
-import flows from './pages/flows.js?v=202612110615';
-import editor from './pages/editor.js?v=202612110615';
-import metrics from './pages/metrics.js?v=202612110615';
-import orders from './pages/orders.js?v=202612110615';
-import config from './pages/config.js?v=202612110615';
-import referral from './pages/referral.js?v=202612110615';
-import news from './pages/news.js?v=202612110615';
-import help from './pages/help.js?v=202612110615';
-import admin from './pages/admin.js?v=202612110615';
-import { checkout, lockedPage } from './pages/billing.js?v=202612110615';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612110639';
+import { icon, initials, esc } from './ui.js?v=202612110639';
+import { canUse, lockedFeature } from './plan.js?v=202612110639';
+import overview from './pages/overview.js?v=202612110639';
+import chats from './pages/chats.js?v=202612110639';
+import contacts from './pages/contacts.js?v=202612110639';
+import flows from './pages/flows.js?v=202612110639';
+import editor from './pages/editor.js?v=202612110639';
+import metrics from './pages/metrics.js?v=202612110639';
+import orders from './pages/orders.js?v=202612110639';
+import config from './pages/config.js?v=202612110639';
+import referral from './pages/referral.js?v=202612110639';
+import news from './pages/news.js?v=202612110639';
+import help from './pages/help.js?v=202612110639';
+import admin from './pages/admin.js?v=202612110639';
+import { checkout, lockedPage } from './pages/billing.js?v=202612110639';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
   { path: '/app', label: 'Visão geral', icon: 'trend', admin: true },
-  { path: '/app/automacoes', label: 'Automações', icon: 'flow', admin: true },
+  { path: '/app/automacoes', label: 'Automações', icon: 'flow', admin: true, feature: 'flows' },
   { path: '/app/conversas', label: 'Chat ao vivo', icon: 'chat', badge: 'unread' },
   { path: '/app/contatos', label: 'Contatos', icon: 'contact' },
   { path: '/app/metricas', label: 'Métricas', icon: 'chart', admin: true },
@@ -42,8 +43,8 @@ const ROUTES = [
   { re: /^\/app\/pedidos\/?$/, page: orders, admin: true },
   { re: /^\/app\/metricas(?:\/(\d+))?\/?$/, page: metrics, admin: true },
   { re: /^\/app\/configuracoes(?:\/([a-z-]+))?\/?$/, page: config },
-  { re: /^\/app\/automacoes\/?$/, page: flows, admin: true },
-  { re: /^\/app\/automacoes\/(\d+)\/?$/, page: editor, admin: true, mini: true },
+  { re: /^\/app\/automacoes\/?$/, page: flows, admin: true, feature: 'flows' },
+  { re: /^\/app\/automacoes\/(\d+)\/?$/, page: editor, admin: true, mini: true, feature: 'flows' },
   { re: /^\/app\/indique\/?$/, page: referral, admin: true },
   { re: /^\/app\/novidades\/?$/, page: news },
   { re: /^\/app\/ajuda\/?$/, page: help },
@@ -87,7 +88,8 @@ function navHtml(items) {
     const active = item.path === '/app' ? path === '/app' : path.startsWith(item.path);
     const n = item.badge === 'unread' ? state.unread : 0;
     const count = n ? `<span class="count">${n > 99 ? '99+' : n}</span>` : '';
-    return `<a href="${item.path}" data-link class="${active ? 'active' : ''}" title="${item.label}">${icon(item.icon)}<span class="lbl">${item.label}</span>${count}</a>`;
+    const off = item.feature && !canUse(item.feature) ? `<span class="nav-lock" title="Não incluso no seu plano">${icon('lock')}</span>` : '';
+    return `<a href="${item.path}" data-link class="${active ? 'active' : ''}" title="${item.label}">${icon(item.icon)}<span class="lbl">${item.label}</span>${count}${off}</a>`;
   }).join('');
 }
 
@@ -150,6 +152,12 @@ function render() {
   if (!route.bare) refreshAlerts();
   view.innerHTML = '';
   view.scrollTop = 0;
+  // Função fora do plano: mostra o aviso para mudar de plano no lugar da tela.
+  if (route.feature && !canUse(route.feature)) {
+    view.innerHTML = lockedFeature(route.feature);
+    current = {};
+    return;
+  }
   current = route.page.mount(view, params, { navigate, state, refreshBadges, refreshAlerts }) || {};
 }
 

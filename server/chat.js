@@ -8,6 +8,7 @@ import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { handleIncoming, resetRun } from './flowEngine.js';
 import { getSettings } from './auth.js';
+import { requireFeature } from './billing.js';
 
 export const TEST_PHONE = 'simulador';
 const EDIT_WINDOW_MIN = 15; // o WhatsApp só deixa editar nos primeiros 15 minutos
@@ -126,12 +127,14 @@ export function mediaKind(mime) {
 }
 
 /** Envia um arquivo da biblioteca (imagem, vídeo, documento ou áudio como gravação de voz). */
-export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, source = 'flow', quotedId = null, sentBy = null } = {}) {
+export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, source = 'flow', quotedId = null, sentBy = null, aiVoice = false } = {}) {
   const contact = getContact(userId, contactId);
   if (!contact) throw err(404, 'Contato não encontrado.');
   let media = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId);
   if (!media) throw err(404, 'Arquivo não encontrado na biblioteca.');
   const kind = mediaKind(media.mime);
+  // O plano decide se a conta envia áudio, imagem/vídeo e arquivos (a voz com IA tem regra própria).
+  if (!aiVoice) requireFeature(userId, kind === 'audio' ? 'audio' : kind === 'document' ? 'file' : 'image');
   const text = String(caption || '').trim();
   let voice = kind === 'audio' && asVoice;
   const q = quotedWaId(userId, contact, quotedId);

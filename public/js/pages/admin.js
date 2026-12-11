@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110615';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110615';
-import { locale } from '../i18n.js?v=202612110615';
+import { api, url, query, apiUrl } from '../api.js?v=202612110639';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110639';
+import { locale } from '../i18n.js?v=202612110639';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -144,6 +144,10 @@ export default {
       </div>
       <div class="field"><label>Funções (uma por linha)</label><textarea class="input" name="features" rows="7" placeholder="Uma função por linha">${esc(p.custom_features ? (p.features || []).join('\n') : '')}</textarea>
         <span class="hint">Aparecem no card do plano com um ✓. Deixe vazio para usar a lista padrão${p.features?.length && !p.custom_features ? ': ' + esc(p.features.join(' · ')) : ''}.</span></div>
+      <div class="field"><label>Funções liberadas neste plano</label>
+        <div class="feat-checks">${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos']]
+          .map(([k, l]) => `<label class="check-row"><input type="checkbox" name="allow_${k}" ${p.allows?.[k] === false ? '' : 'checked'} /> <span>${l}</span></label>`).join('')}</div>
+        <span class="hint">Desmarque o que este plano não inclui. Quem tiver o plano vê a função travada, com o convite para mudar de plano.</span></div>
       <label class="check-row"><input type="checkbox" name="voice" ${p.voice ? 'checked' : ''} /> <span>Inclui voz com IA</span></label>
       <label class="check-row"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''} /> <span>Destacar como "mais escolhido"</span></label>
       <label class="check-row"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''} /> <span>À venda (desmarque para esconder; quem já tem continua com ele)</span></label>`;
@@ -152,6 +156,7 @@ export default {
       name: f.name.value, description: f.description.value, price_cents: cents(f.price.value), days: f.days.value, position: f.position.value,
       max_connections: f.max_connections.value, max_members: f.max_members.value, max_voices: f.max_voices.value, monthly_tokens: f.monthly_tokens.value,
       voice: f.voice.checked, featured: f.featured.checked, active: f.active.checked, features: f.features.value, annual_price_cents: cents(f.annual_price.value),
+      allows: Object.fromEntries(['flows', 'tags', 'audio', 'image', 'file'].map((k) => [k, f[`allow_${k}`].checked])),
     });
     const packForm = (p = {}) => `<div class="grid-2">
         <div class="field"><label>Tokens</label><input class="input" type="number" name="tokens" value="${p.tokens || ''}" placeholder="10000" /></div>
