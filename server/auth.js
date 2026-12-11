@@ -142,7 +142,7 @@ authRouter.post('/register', async (req, res) => {
   const hash = await bcrypt.hash(password, 10);
   // Indicação: ?ref=CODIGO no link de cadastro.
   const ref = String(req.body?.ref || '').trim().toUpperCase();
-  const referrer = ref ? db.prepare('SELECT id FROM users WHERE ref_code = ? AND account_id IS NULL').get(ref) : null;
+  const referrer = ref ? db.prepare("SELECT id FROM users WHERE ref_code = ? AND account_id IS NULL AND aff_status = 'approved'").get(ref) : null;
   const { lastInsertRowid } = db
     .prepare('INSERT INTO users (name, email, password_hash, referred_by) VALUES (?, ?, ?, ?)')
     .run(name, email, hash, referrer?.id || null);

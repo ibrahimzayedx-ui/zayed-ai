@@ -6,7 +6,7 @@ import { db } from './db.js';
 import { adminOnly } from './auth.js';
 import { onPublish } from './events.js';
 import * as wa from './whatsapp.js';
-import { billingState } from './billing.js';
+import { billingState, platform } from './billing.js';
 import { voiceBalanceAlerts } from './voice.js';
 
 const wrap = (fn) => async (req, res) => {
@@ -141,14 +141,28 @@ configRouter.post('/contacts/delete-all', adminOnly, (req, res) => {
 });
 
 // ---------- indique e ganhe ----------
+// A pessoa pede para ser parceira; o link só passa a valer depois que o administrador aprova.
 configRouter.get('/referral', (req, res) => {
-  let code = req.user.ref_code;
-  if (!code) {
-    code = crypto.randomBytes(4).toString('hex').toUpperCase();
-    db.prepare('UPDATE users SET ref_code = ? WHERE id = ?').run(code, req.user.id);
-  }
-  const list = db.prepare('SELECT name, created_at FROM users WHERE referred_by = ? ORDER BY id DESC LIMIT 50').all(req.user.id);
-  res.json({ code, count: list.length, referrals: list.map((r) => ({ name: r.name.split(' ')[0], created_at: r.created_at })) });
+  const u = db.prepare('SELECT aff_status, aff_pix, aff_requested_at, ref_code FROM users WHERE id = ?').get(req.user.id);
+  const out = { status: u.aff_status || 'none', pix: u.aff_pix, requested_at: u.aff_requested_at, pct: platform().aff_pct };
+  if (u.aff_status !== 'approved') return res.json(out);
+  const list = db.prepare(`SELECT u.name, u.created_at, c.amount_cents, c.status AS c_status FROM users u
+    LEFT JOIN commissions c ON c.referred_id = u.id AND c.affiliate_id = ? WHERE u.referred_by = ? ORDER BY u.id DESC LIMIT 100`).all(req.user.id, req.user.id);
+  const sum = (st) => db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS c FROM commissions WHERE affiliate_id = ? AND status = ?').get(req.user.id, st).c;
+  res.json({ ...out, code: u.ref_code, count: list.length, converted: list.filter((r) => r.c_status).length, pending_cents: sum('pending'), paid_cents: sum('paid'),
+    referrals: list.map((r) => ({ name: r.name.split(' ')[0], created_at: r.created_at, commission_cents: r.amount_cents ?? null, commission_status: r.c_status || null })) });
+});
+const pixOf = (v) => String(v || '').trim().slice(0, 120);
+configRouter.post('/referral/apply', adminOnly, (req, res) => {
+  const u = db.prepare('SELECT aff_status FROM users WHERE id = ?').get(req.user.id);
+  if (u.aff_status === 'approved') return res.status(409).json({ error: 'Você já é parceiro.' });
+  if (u.aff_status === 'pending') return res.status(409).json({ error: 'Seu pedido já está em análise.' });
+  db.prepare("UPDATE users SET aff_status = 'pending', aff_pix = ?, aff_requested_at = datetime('now') WHERE id = ?").run(pixOf(req.body?.pix), req.user.id);
+  res.json({ ok: true });
+});
+configRouter.put('/referral/pix', adminOnly, (req, res) => {
+  db.prepare('UPDATE users SET aff_pix = ? WHERE id = ?').run(pixOf(req.body?.pix), req.user.id);
+  res.json({ ok: true });
 });
 
 // ---------- webhooks de saída ----------

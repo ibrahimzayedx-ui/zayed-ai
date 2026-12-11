@@ -1,14 +1,14 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110817';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110817';
-import { locale } from '../i18n.js?v=202612110817';
+import { api, url, query, apiUrl } from '../api.js?v=202612110846';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110846';
+import { locale } from '../i18n.js?v=202612110846';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '—');
 const cents = (v) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
 const money = (c) => (c / 100).toFixed(2).replace('.', ',');
-const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['voz', 'Lucro da voz'], ['ajustes', 'Ajustes']];
+const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['voz', 'Lucro da voz'], ['parceiros', 'Parceiros'], ['ajustes', 'Ajustes']];
 const rs = (v) => Number(v || 0).toLocaleString(locale(), { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: v && Math.abs(v) < 0.01 ? 5 : 2 });
 const dec = (v) => String(v ?? 0).replace('.', ',');
 
@@ -37,8 +37,9 @@ export default {
         ['Recebido em 30 dias', brl(d.revenue_30d), 'pagamentos confirmados'],
       ].map(([l, v, s]) => `<div class="card card-pad kpi"><div class="muted small">${l}</div><div class="kpi-v">${v}</div><div class="muted small">${s}</div></div>`).join('');
       $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('');
-      $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes, voz }[tab]();
+      $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes, voz, parceiros }[tab]();
       if (tab === 'voz') loadVoz();
+      if (tab === 'parceiros') loadAff();
     }
 
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
@@ -182,6 +183,45 @@ export default {
         </div>`;
     }
 
+    // ---------- Parceiros: pedidos, aprovação e comissões ----------
+    const parceiros = () => `<div id="affBox"><div class="card card-pad muted">Carregando…</div></div>`;
+    async function loadAff() {
+      let a;
+      try {
+        a = await api('/admin/affiliates');
+      } catch (er) {
+        $('#affBox').innerHTML = `<div class="card card-pad">${esc(er.message)}</div>`;
+        return;
+      }
+      const ST = { pending: ['Aguardando', 'warn'], approved: ['Aprovado', 'ok'], rejected: ['Recusado', ''] };
+      const CS = { pending: ['Pendente', 'warn'], paid: ['Pago', 'ok'], canceled: ['Cancelada', ''] };
+      const pend = a.affiliates.filter((x) => x.aff_status === 'pending').length;
+      $('#affBox').innerHTML = `<form class="card card-pad aff-set" id="affSet">
+          <div><h2>Comissão dos parceiros</h2><p class="muted small">Porcentagem sobre a primeira assinatura paga de cada pessoa que se cadastrar pelo link de um parceiro aprovado. Você paga por Pix e marca como pago aqui.</p></div>
+          <div class="aff-set-row"><div class="field" style="margin:0;max-width:160px"><label>Comissão (%)</label><input class="input" type="number" min="0" max="90" name="pct" value="${a.pct}" /></div><button class="btn btn-primary" type="submit">Salvar</button></div>
+        </form>
+        <div class="card"><div class="card-pad"><h2>Parceiros ${pend ? `<span class="badge warn">${pend} aguardando</span>` : ''}</h2></div>
+          ${a.affiliates.length ? `<table class="table"><thead><tr><th>Cliente</th><th>Situação</th><th>Chave Pix</th><th>Cadastros</th><th>Assinaram</th><th>A pagar</th><th>Pago</th><th></th></tr></thead><tbody>
+            ${a.affiliates.map((x) => `<tr><td><b>${esc(x.name)}</b><div class="muted small">${esc(x.email)}${x.aff_requested_at ? ` · pediu em ${date(x.aff_requested_at)}` : ''}</div></td>
+              <td><span class="badge ${ST[x.aff_status]?.[1] || ''}">${ST[x.aff_status]?.[0] || x.aff_status}</span>${x.ref_code && x.aff_status === 'approved' ? `<div class="muted small">código ${esc(x.ref_code)}</div>` : ''}</td>
+              <td>${x.aff_pix ? `<span class="mono">${esc(x.aff_pix)}</span>` : '<span class="muted">—</span>'}</td>
+              <td>${num(x.referred)}</td><td>${num(x.converted)}</td><td>${brl(x.pending_cents)}</td><td>${brl(x.paid_cents)}</td>
+              <td class="nowrap">${x.aff_status !== 'approved' ? `<button class="btn btn-sm btn-primary" data-aff="${x.id}" data-act="approve">Aprovar</button>` : ''}
+                ${x.aff_status !== 'rejected' ? `<button class="btn btn-sm btn-ghost" data-aff="${x.id}" data-act="reject">${x.aff_status === 'approved' ? 'Descredenciar' : 'Recusar'}</button>` : ''}</td></tr>`).join('')}
+          </tbody></table>` : '<div class="card-pad muted">Nenhum pedido de parceria ainda. Os clientes pedem em Indique e Ganhe.</div>'}
+        </div>
+        <div class="card"><div class="card-pad"><h2>Comissões</h2><p class="muted small">Geradas quando a pessoa indicada paga a primeira assinatura.</p></div>
+          ${a.commissions.length ? `<table class="table"><thead><tr><th>Parceiro</th><th>Indicado</th><th>Assinatura</th><th>Comissão</th><th>Situação</th><th></th></tr></thead><tbody>
+            ${a.commissions.map((c) => `<tr><td><b>${esc(c.affiliate_name)}</b>${c.aff_pix ? `<div class="muted small mono">${esc(c.aff_pix)}</div>` : '<div class="muted small">sem chave Pix</div>'}</td>
+              <td>${esc(c.referred_name || 'conta removida')}<div class="muted small">${date(c.created_at)}</div></td>
+              <td>${brl(c.base_cents)}</td><td><b>${brl(c.amount_cents)}</b> <span class="muted small">(${c.pct}%)</span></td>
+              <td><span class="badge ${CS[c.status][1]}">${CS[c.status][0]}</span>${c.paid_at ? `<div class="muted small">${date(c.paid_at)}</div>` : ''}</td>
+              <td class="nowrap">${c.status === 'pending' ? `<button class="btn btn-sm btn-primary" data-com="${c.id}" data-act="paid">Marcar como pago</button><button class="btn btn-sm btn-ghost" data-com="${c.id}" data-act="cancel">Cancelar</button>`
+                : `<button class="btn btn-sm btn-ghost" data-com="${c.id}" data-act="pending">Voltar para pendente</button>`}</td></tr>`).join('')}
+          </tbody></table>` : '<div class="card-pad muted">Nenhuma comissão ainda.</div>'}
+        </div>`;
+    }
+
     const ajustes = () => {
       const s = d.settings;
       return `<form class="card card-pad" id="setForm" style="max-width:720px">
@@ -306,6 +346,20 @@ export default {
         return draw();
       }
       try {
+        const affB = e.target.closest('[data-aff]');
+        if (affB) {
+          affB.disabled = true;
+          await api(`/admin/affiliates/${affB.dataset.aff}`, { method: 'POST', body: { action: affB.dataset.act } });
+          toast(affB.dataset.act === 'approve' ? 'Parceiro aprovado. O link já aparece para ele.' : 'Feito.');
+          return loadAff();
+        }
+        const comB = e.target.closest('[data-com]');
+        if (comB) {
+          comB.disabled = true;
+          await api(`/admin/commissions/${comB.dataset.com}`, { method: 'POST', body: { action: comB.dataset.act } });
+          toast(comB.dataset.act === 'paid' ? 'Comissão marcada como paga.' : 'Feito.');
+          return loadAff();
+        }
         if (e.target.closest('[data-mmbal]')) {
           return modal({
             title: 'Saldo da MiniMax',
@@ -419,6 +473,17 @@ export default {
         } catch (er) {
           toast(er.message, 'error');
           btn.disabled = false;
+        }
+        return;
+      }
+      if (e.target.id === 'affSet') {
+        e.preventDefault();
+        try {
+          await api('/admin/settings', { method: 'PUT', body: { aff_pct: e.target.pct.value } });
+          toast('Comissão salva.');
+          await loadAff();
+        } catch (er) {
+          toast(er.message, 'error');
         }
         return;
       }

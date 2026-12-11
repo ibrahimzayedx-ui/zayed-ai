@@ -1,6 +1,6 @@
 // Janela "Meta Ads": colar um token ou entrar com Facebook pelo seu app da Meta, e escolher as contas.
-import { api, apiUrl } from './api.js?v=202612110817';
-import { icon, esc, toast, confirmDialog } from './ui.js?v=202612110817';
+import { api, apiUrl } from './api.js?v=202612110846';
+import { icon, esc, toast, confirmDialog } from './ui.js?v=202612110846';
 
 const META_LOGO = '<svg class="meta-logo" viewBox="0 0 36 24" aria-hidden="true"><path d="M8.2 2C4 2 1 7.3 1 12.4 1 16.9 3.3 21 7.2 21c2.8 0 4.7-2.1 7.1-6.2l1.5-2.6c.4-.7.8-1.3 1.1-1.9.4.7.8 1.4 1.2 2.1l1.6 2.7C22.5 19.4 24.6 21 27.6 21c4.2 0 7.4-4 7.4-9 0-5.3-2.9-10-7.2-10-2.8 0-5 2.2-7.3 5.8L19 9.7l-1.1-1.8C15.4 3.9 12.9 2 8.2 2Zm-.3 4c2.1 0 3.7 1.6 5.9 5.2l.5.8-1.6 2.6C10.6 18 9.2 17 8 17c-1.9 0-3-2-3-4.8C5 8.9 6.4 6 7.9 6Zm19.9 0C29.7 6 31 9 31 12.3c0 2.8-1.2 4.7-3.2 4.7-1.4 0-2.6-.9-4.4-4l-1.8-3c1.9-2.9 3.9-4 6.2-4Z" fill="currentColor"/></svg>';
 

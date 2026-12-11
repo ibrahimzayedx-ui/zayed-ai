@@ -122,7 +122,9 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Custos reais da voz (em R$) e margem: com o preço automático, pacotes e clonagem são calculados a partir deles.
   cost_eleven_1k: 0, cost_minimax_1k: 0, cost_minimax_clone: 0, margin_pct: 40, auto_price: 0,
   // Saldo da MiniMax informado na última recarga (o sistema desconta o uso a partir daí) e limites dos avisos.
-  minimax_balance: 0, minimax_balance_at: '', minimax_low: 20, eleven_low_pct: 10 };
+  minimax_balance: 0, minimax_balance_at: '', minimax_low: 20, eleven_low_pct: 10,
+  // Programa de parceiros: % de comissão sobre a primeira assinatura paga do indicado.
+  aff_pct: 20 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -587,11 +589,37 @@ async function payByCard(pay, payer, card) {
 const sqlTime = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
 
 /** Marca como pago e libera o que foi comprado (uma vez só). */
+// ---------- comissões do programa de parceiros ----------
+db.exec(`CREATE TABLE IF NOT EXISTS commissions (
+  id           INTEGER PRIMARY KEY,
+  affiliate_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  referred_id  INTEGER NOT NULL UNIQUE,
+  payment_id   INTEGER NOT NULL,
+  base_cents   INTEGER NOT NULL,
+  pct          INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'pending',
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  paid_at      TEXT
+)`);
+/** Primeira assinatura paga de quem veio por um parceiro aprovado: gera a comissão (uma vez por indicado). */
+function commissionFor(p) {
+  const u = db.prepare('SELECT referred_by FROM users WHERE id = ?').get(p.user_id);
+  if (!u?.referred_by) return;
+  const aff = db.prepare("SELECT id FROM users WHERE id = ? AND aff_status = 'approved'").get(u.referred_by);
+  if (!aff) return;
+  const pct = platform().aff_pct;
+  if (!pct) return;
+  db.prepare('INSERT OR IGNORE INTO commissions (affiliate_id, referred_id, payment_id, base_cents, pct, amount_cents) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(aff.id, p.user_id, p.id, p.amount_cents, pct, Math.round((p.amount_cents * pct) / 100));
+}
+
 export function settlePayment(paymentId, how = 'pix') {
   const done = db.prepare("UPDATE payments SET status = 'paid', paid_at = datetime('now') WHERE id = ? AND status IN ('pending', 'expired')").run(paymentId);
   if (!done.changes) return false;
   const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   if (p.kind === 'plan') {
+    commissionFor(p);
     const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(p.item_id);
     const info = JSON.parse(p.payer || '{}');
     const annual = !!info.annual;
@@ -822,6 +850,7 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
     setPlatform('minimax_balance', dec(b.minimax_balance, 1e7));
     setPlatform('minimax_balance_at', new Date().toISOString().slice(0, 19).replace('T', ' '));
   }
+  if (b.aff_pct !== undefined) setPlatform('aff_pct', int(b.aff_pct, 0, 90));
   if (b.auto_price && !tokenPrice()) throw fail(400, 'Informe quanto você paga por 1.000 caracteres para o preço automático funcionar.');
   if (b.auto_price !== undefined) setPlatform('auto_price', b.auto_price ? 1 : 0);
   let priced = null;
@@ -829,6 +858,42 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
     priced = applyAutoPrice();
   }
   res.json({ ok: true, priced });
+}));
+
+// ---------- programa de parceiros (administração) ----------
+billingRouter.get('/admin/affiliates', superOnly, (req, res) => {
+  const rows = db.prepare(`SELECT u.id, u.name, u.email, u.aff_status, u.aff_pix, u.aff_requested_at, u.ref_code,
+      (SELECT COUNT(*) FROM users r WHERE r.referred_by = u.id) AS referred,
+      (SELECT COUNT(*) FROM commissions c WHERE c.affiliate_id = u.id) AS converted,
+      (SELECT COALESCE(SUM(amount_cents), 0) FROM commissions c WHERE c.affiliate_id = u.id AND c.status = 'pending') AS pending_cents,
+      (SELECT COALESCE(SUM(amount_cents), 0) FROM commissions c WHERE c.affiliate_id = u.id AND c.status = 'paid') AS paid_cents
+    FROM users u WHERE u.account_id IS NULL AND u.aff_status != '' ORDER BY (u.aff_status = 'pending') DESC, u.aff_requested_at DESC`).all();
+  const commissions = db.prepare(`SELECT c.*, a.name AS affiliate_name, a.aff_pix, r.name AS referred_name FROM commissions c
+    JOIN users a ON a.id = c.affiliate_id LEFT JOIN users r ON r.id = c.referred_id ORDER BY (c.status = 'pending') DESC, c.id DESC LIMIT 200`).all();
+  res.json({ pct: platform().aff_pct, affiliates: rows, commissions });
+});
+billingRouter.post('/admin/affiliates/:id', superOnly, wrap(async (req, res) => {
+  const u = db.prepare("SELECT * FROM users WHERE id = ? AND account_id IS NULL AND aff_status != ''").get(req.params.id);
+  if (!u) throw fail(404, 'Pedido não encontrado.');
+  const action = req.body?.action;
+  if (action === 'approve') {
+    let code = u.ref_code;
+    if (!code) {
+      do code = crypto.randomBytes(4).toString('hex').toUpperCase();
+      while (db.prepare('SELECT 1 FROM users WHERE ref_code = ?').get(code));
+    }
+    db.prepare("UPDATE users SET aff_status = 'approved', ref_code = ? WHERE id = ?").run(code, u.id);
+  } else if (action === 'reject') {
+    db.prepare("UPDATE users SET aff_status = 'rejected' WHERE id = ?").run(u.id);
+  } else throw fail(400, 'Ação inválida.');
+  res.json({ ok: true });
+}));
+billingRouter.post('/admin/commissions/:id', superOnly, wrap(async (req, res) => {
+  const st = { paid: 'paid', pending: 'pending', cancel: 'canceled' }[req.body?.action];
+  if (!st) throw fail(400, 'Ação inválida.');
+  const r = db.prepare(`UPDATE commissions SET status = ?, paid_at = ${st === 'paid' ? "datetime('now')" : 'NULL'} WHERE id = ?`).run(st, req.params.id);
+  if (!r.changes) throw fail(404, 'Comissão não encontrada.');
+  res.json({ ok: true });
 }));
 
 // ---------- Mercado Pago colado no painel (só o administrador principal) ----------

@@ -298,6 +298,15 @@ addColumn('connections', 'connected_at TEXT');
 addColumn('connections', 'default_flow_id INTEGER'); // fluxo padrão deste número (Automações › Fluxos padrão)
 addColumn('users', 'ref_code TEXT');
 addColumn('users', 'referred_by INTEGER');
+// Programa de parceiros: a pessoa pede para participar e o administrador aprova (só então o link vale).
+{
+  const had = db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'aff_status');
+  addColumn('users', "aff_status TEXT NOT NULL DEFAULT ''"); // '' | pending | approved | rejected
+  addColumn('users', "aff_pix TEXT NOT NULL DEFAULT ''");
+  addColumn('users', 'aff_requested_at TEXT');
+  // Quem já tinha link de indicação antes do programa continua com ele valendo.
+  if (!had) db.exec("UPDATE users SET aff_status = 'approved' WHERE ref_code IS NOT NULL AND ref_code != ''");
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS connection_drops (
     id            INTEGER PRIMARY KEY,

@@ -1519,4 +1519,33 @@ a.fp-defaults { text-decoration: none; }
 .vz-bar span.low, .vz-low { color: var(--danger, #f87171); }
 .vz-bar span.low { background: var(--danger, #f87171); }
 .vz-ok { color: var(--success, #34d399); }
+/* Indique e Ganhe: programa de parceiros */
+.aff-card { max-width: 700px; margin: 24px auto; padding: 36px 40px; text-align: center; }
+.aff-ico { width: 72px; height: 72px; margin: 0 auto 18px; border-radius: 20px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-strong); box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.25); }
+.aff-ico svg { width: 34px; height: 34px; }
+.aff-ico.wait { color: var(--warn); background: var(--warn-soft); box-shadow: none; }
+.aff-ico.sm { width: 46px; height: 46px; margin: 0; border-radius: 14px; flex-shrink: 0; }
+.aff-ico.sm svg { width: 22px; height: 22px; }
+.aff-card h2 { font-size: 24px; margin: 0 0 10px; }
+.aff-sub { color: var(--muted); font-size: 15.5px; line-height: 1.6; margin: 0 auto 22px; max-width: 560px; }
+.aff-perks { list-style: none; padding: 0; margin: 0 0 24px; display: grid; gap: 12px; text-align: left; }
+.aff-perks li { display: flex; align-items: center; gap: 12px; font-size: 15px; }
+.aff-perks li svg { flex-shrink: 0; width: 22px; height: 22px; padding: 4px; border-radius: 50%; color: var(--accent-strong); background: var(--accent-soft); }
+.aff-card .field { text-align: left; }
+.aff-card .notice { text-align: left; margin-bottom: 16px; }
+.aff-btn { margin-top: 6px; padding: 12px 24px; font-size: 15px; box-shadow: var(--glow); }
+.aff-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; }
+.aff-head { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
+.aff-head h2 { margin: 0; }
+.aff-link-card .ref-link { margin: 6px 0 12px; }
+.aff-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.aff-kpis .card { margin: 0; }
+.aff-paid { color: var(--accent-strong); }
+.aff-pix { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; text-align: left; margin-top: 8px; }
+.aff-set { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; margin-bottom: 16px; }
+.aff-set h2 { margin: 0 0 4px; }
+.aff-set p { margin: 0; max-width: 560px; }
+.aff-set-row { display: flex; gap: 10px; align-items: flex-end; }
+#affBox > .card { margin-bottom: 16px; }
+@media (max-width: 900px) { .aff-grid { grid-template-columns: 1fr; } .aff-card { padding: 28px 20px; } }
 
