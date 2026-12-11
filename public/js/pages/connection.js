@@ -1,7 +1,8 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { api, url, apiUrl } from '../api.js?v=202612111728';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612111728';
-import { locale } from '../i18n.js?v=202612111728';
+import { openExtensionModal } from '../extension.js?v=202612111801';
+import { api, url, apiUrl } from '../api.js?v=202612111801';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612111801';
+import { locale } from '../i18n.js?v=202612111801';
 
 export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
@@ -17,6 +18,7 @@ const when = (s) => parseDate(s).toLocaleString(locale(), { day: '2-digit', mont
 
 export default {
   mount(root) {
+    setTimeout(() => { const b = root.querySelector('[data-ext]'); if (b) b.onclick = () => openExtensionModal(); }); // extensão do Chrome
     root.innerHTML = `
       <div class="page">
         <div class="page-head"><div><h1>Conexões</h1><p>Os números de WhatsApp ligados a esta conta.</p></div></div>
@@ -25,6 +27,7 @@ export default {
             <h2>Números registrados <span class="conn-count" id="usage"></span></h2>
             <a class="conn-upsell" id="upsell" href="/app/configuracoes/assinatura" data-link hidden>${icon('plus')} Quer mais números? Veja os planos</a>
           </div>
+          <button class="btn" data-ext>${icon('download')} Extensão do Chrome</button>
           <span id="addWrap" class="add-wrap"><button class="btn btn-primary" id="add">${icon('plus')} Conectar número</button></span>
         </div>
         <div class="conn-grid" id="list"><div class="loading">Carregando…</div></div>

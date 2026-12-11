@@ -411,6 +411,34 @@ api.get('/contacts', (req, res) => {
   res.json(rows);
 });
 
+// Extensão do Chrome: acha o cliente da conversa aberta no WhatsApp Web (pelo telefone ou, sem ele, pelo nome).
+api.get('/ext/lookup', (req, res) => {
+  const d = String(req.query.phone || '').replace(/\D/g, '');
+  const cand = new Set(d.length >= 8 ? [d] : []);
+  // Brasil: o mesmo celular pode aparecer com ou sem o 9 da frente.
+  if (/^55\d{11}$/.test(d) && d[4] === '9') cand.add(d.slice(0, 4) + d.slice(5));
+  if (/^55\d{10}$/.test(d) && /[6-9]/.test(d[4])) cand.add(d.slice(0, 4) + '9' + d.slice(4));
+  const list = [...cand];
+  let c = null;
+  if (list.length) {
+    const marks = list.map(() => '?').join(',');
+    c = db.prepare(`SELECT c.*, u.name AS assigned_name FROM contacts c LEFT JOIN users u ON u.id = c.assigned_to
+      WHERE c.user_id = ? AND c.is_test = 0 AND (c.phone IN (${marks}) OR c.wa_id IN (${list.map(() => '?').join(',')})) LIMIT 1`)
+      .get(req.user.id, ...list, ...list.map((x) => `${x}@c.us`));
+  }
+  const name = String(req.query.name || '').trim();
+  if (!c && name && !list.length) {
+    const rows = db.prepare(`SELECT c.*, u.name AS assigned_name FROM contacts c LEFT JOIN users u ON u.id = c.assigned_to
+      WHERE c.user_id = ? AND c.is_test = 0 AND lower(c.name) = lower(?) LIMIT 2`).all(req.user.id, name);
+    if (rows.length === 1) c = rows[0]; // nome repetido: melhor não adivinhar
+  }
+  if (c && !canSee(req, c)) c = null;
+  const orders = c ? db.prepare(`SELECT id, product, status, amount_cents, tracking_code, tracking_status, created_at FROM orders
+      WHERE user_id = ? AND (contact_id = ? OR customer_phone IN (${[c.phone, ...list].map(() => '?').join(',')})) ORDER BY id DESC LIMIT 5`)
+    .all(req.user.id, c.id, c.phone, ...list) : [];
+  res.json({ contact: c, orders });
+});
+
 api.post('/contacts', wrap(async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const phone = String(req.body?.phone || '').replace(/\D/g, '');

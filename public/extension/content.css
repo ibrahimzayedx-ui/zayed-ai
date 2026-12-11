@@ -1,0 +1,7 @@
+/* Zayed AI: painel na lateral do WhatsApp Web */
+#zayed-panel { position: fixed; top: 0; right: 0; width: 360px; height: 100vh; z-index: 2147483000; border: 0; border-left: 1px solid #1e2a44; background: #0b1220; box-shadow: -8px 0 24px rgba(0, 0, 0, .35); transform: translateX(100%); transition: transform .2s ease; }
+html.zayed-open #zayed-panel { transform: none; }
+html.zayed-open #app { width: calc(100vw - 360px) !important; }
+#zayed-tab { position: fixed; top: 50%; right: 0; transform: translateY(-50%); z-index: 2147483001; width: 34px; height: 56px; border: 0; border-radius: 12px 0 0 12px; background: linear-gradient(135deg, #60a5fa, #2563eb); cursor: pointer; box-shadow: -4px 0 14px rgba(37, 99, 235, .45); display: flex; align-items: center; justify-content: center; padding: 0; }
+#zayed-tab img { width: 22px; height: 22px; border-radius: 6px; }
+html.zayed-open #zayed-tab { right: 360px; }

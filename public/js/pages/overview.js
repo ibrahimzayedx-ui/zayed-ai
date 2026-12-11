@@ -1,8 +1,9 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { api, auth } from '../api.js?v=202612111728';
-import { icon, esc, timeLabel } from '../ui.js?v=202612111728';
-import { periodPicker, periodLabel } from '../period.js?v=202612111728';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612111728';
+import { openExtensionModal } from '../extension.js?v=202612111801';
+import { api, auth } from '../api.js?v=202612111801';
+import { icon, esc, timeLabel } from '../ui.js?v=202612111801';
+import { periodPicker, periodLabel } from '../period.js?v=202612111801';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612111801';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -27,6 +28,7 @@ function checklist(s) {
 
 export default {
   mount(root) {
+    setTimeout(() => { const b = root.querySelector('[data-ext]'); if (b) b.onclick = () => openExtensionModal(); }); // extensão do Chrome
     const first = (auth.user?.name || '').split(' ')[0];
     root.innerHTML = `
       <div class="page">
@@ -35,6 +37,7 @@ export default {
             <h1>Olá${first ? `, ${esc(first)}` : ''} 👋</h1>
             <p id="sub">O resumo do seu negócio.</p>
           </div>
+          <button class="btn" data-ext>${icon('download')} Extensão do Chrome</button>
           <a class="btn btn-primary" href="/app/automacoes" data-link>${icon('plus')} Nova automação</a>
         </div>
         <div id="period" class="period-row"></div>

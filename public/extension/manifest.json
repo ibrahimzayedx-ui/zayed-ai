@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Zayed AI para WhatsApp Web",
+  "version": "1.0.0",
+  "description": "Painel do Zayed AI ao lado das conversas do WhatsApp Web: dados do cliente, etiquetas, anotações, pedidos e respostas rápidas.",
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "permissions": ["storage"],
+  "host_permissions": ["https://web.whatsapp.com/*", "__ORIGIN__/*"],
+  "content_scripts": [
+    { "matches": ["https://web.whatsapp.com/*"], "js": ["content.js"], "css": ["content.css"], "run_at": "document_idle" }
+  ],
+  "web_accessible_resources": [{ "resources": ["panel.html", "icon48.png"], "matches": ["https://web.whatsapp.com/*"] }]
+}
