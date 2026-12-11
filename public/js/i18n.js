@@ -1,7 +1,7 @@
 // Idioma da tela: português (padrão) ou inglês. Em inglês, troca os textos da página pelo dicionário
 // (i18n-en.js) e continua trocando o que aparecer depois (telas novas, avisos, janelas).
 // O que o cliente escreveu (mensagens, nomes, notas) não é traduzido.
-import { EN } from './i18n-en.js?v=202612110134';
+import { EN } from './i18n-en.js?v=202612110612';
 
 const KEY = 'zayed_lang';
 export const LANGS = [['pt', 'Português'], ['en', 'English']];

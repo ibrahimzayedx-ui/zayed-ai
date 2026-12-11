@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110134';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110134';
-import { locale } from '../i18n.js?v=202612110134';
+import { api, url, query, apiUrl } from '../api.js?v=202612110612';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110612';
+import { locale } from '../i18n.js?v=202612110612';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -113,6 +113,9 @@ export default {
           <div class="field"><label>Tokens de voz no teste</label><input class="input" type="number" min="0" name="trial_tokens" value="${s.trial_tokens}" /></div>
           <div class="field"><label>Custo para clonar uma voz (tokens)</label><input class="input" type="number" min="0" name="clone_cost" value="${s.clone_cost}" /></div>
         </div>
+        <h2>Números de WhatsApp extras</h2>
+        <div class="field" style="max-width:320px"><label>Preço de cada número extra, por mês (R$)</label><input class="input" inputmode="decimal" name="extra_number_price" value="${(s.extra_number_cents / 100).toFixed(2).replace('.', ',')}" />
+          <span class="hint">Na Assinatura, o cliente escolhe quantos números quer em cada plano. Cada número além dos inclusos soma este valor por mês (×12 no plano anual). 0 = sem números extras.</span></div>
         <h2>Voz com IA (ElevenLabs)</h2>
         <p class="muted small">Uma chave só, da sua conta na ElevenLabs. Os clientes não colocam chave: eles gastam tokens comprados de você.</p>
         <div class="field"><label>Chave da API ${s.eleven_key_hint ? `(atual: ${esc(s.eleven_key_hint)})` : s.eleven_env ? '(usando a do .env)' : '(não configurada)'}</label>
@@ -271,7 +274,7 @@ export default {
       const f = e.target;
       try {
         await api('/admin/settings', { method: 'PUT', body: {
-          trial_hours: f.trial_hours.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value,
+          trial_hours: f.trial_hours.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value, extra_number_price: f.extra_number_price.value,
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
         } });
         toast('Ajustes salvos.');

@@ -88,6 +88,7 @@ addColumn('users', 'extra_tokens INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'unlimited INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'on_trial INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'platform_admin INTEGER NOT NULL DEFAULT 0'); // administrador da plataforma (acesso total)
+addColumn('users', 'extra_numbers INTEGER NOT NULL DEFAULT 0'); // números de WhatsApp comprados além dos do plano
 addColumn('plans', "features TEXT NOT NULL DEFAULT ''"); // funções mostradas no card, uma por linha
 const annualNew = addColumn('plans', 'annual_price_cents INTEGER NOT NULL DEFAULT 0'); // preço do plano anual (0 = sem opção anual)
 
@@ -115,7 +116,7 @@ const OLD_PACKS = '10000:1990,25000:4490,50000:8490,100000:15990,150000:22990,20
 }
 
 // ---------- configurações da plataforma ----------
-const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '' };
+const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000 };
 export function platform() {
   const out = { ...PLATFORM_DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM platform').all()) {
@@ -174,7 +175,7 @@ export function billingState(accountId) {
     : active
       ? {
         // No teste grátis só 1 número de WhatsApp: mais números só depois de assinar um plano que ofereça.
-        connections: a.on_trial ? Math.min(1, plan.max_connections) : plan.max_connections,
+        connections: a.on_trial ? Math.min(1, plan.max_connections) : plan.max_connections + (a.extra_numbers || 0),
         members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices,
       }
       : NO_PLAN_LIMITS;
@@ -188,6 +189,7 @@ export function billingState(accountId) {
     trial_ended: !!a.on_trial && !active,
     hours_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 3600000)) : null,
     plan: plan ? planOut(plan) : null,
+    extra_numbers: a.on_trial ? 0 : a.extra_numbers || 0,
     plan_until: a.plan_until,
     days_left: until && active && !free ? Math.max(0, Math.ceil((until - Date.now()) / 86400000)) : null,
     tokens: { plan: a.plan_tokens, extra: a.extra_tokens, total: a.plan_tokens + a.extra_tokens },
@@ -267,14 +269,14 @@ export function planGate(req, res, next) {
 }
 
 /** Plano pago (ou dado pelo administrador): soma os dias à validade atual e renova os tokens do plano. */
-function grantPlan(accountId, plan, days, note, tokensMult = 1) {
+function grantPlan(accountId, plan, days, note, tokensMult = 1, extraNumbers = null) {
   const tokens = plan.monthly_tokens * tokensMult;
   const a = accountRow(accountId);
   const until = parseUtc(a.plan_until);
   const keep = a.plan_id === plan.id && !a.on_trial && until && until > new Date(); // renovação do mesmo plano: soma
   const base = keep ? a.plan_until : null;
-  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(COALESCE(?, 'now'), ?), plan_tokens = ?, on_trial = 0 WHERE id = ?`)
-    .run(plan.id, base, `+${days} days`, tokens, accountId);
+  db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(COALESCE(?, 'now'), ?), plan_tokens = ?, on_trial = 0, extra_numbers = COALESCE(?, extra_numbers) WHERE id = ?`)
+    .run(plan.id, base, `+${days} days`, tokens, extraNumbers, accountId);
   if (tokens) ledger(accountId, tokens, 'plan', `${note} (tokens do plano renovados)`);
 }
 
@@ -509,8 +511,10 @@ export function settlePayment(paymentId, how = 'pix') {
   const p = db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId);
   if (p.kind === 'plan') {
     const plan = db.prepare('SELECT * FROM plans WHERE id = ?').get(p.item_id);
-    const annual = !!JSON.parse(p.payer || '{}').annual;
-    if (plan) grantPlan(p.user_id, plan, annual ? 365 : plan.days, `Plano ${plan.name}${annual ? ' anual' : ''} pago (${how})`, annual ? 12 : 1);
+    const info = JSON.parse(p.payer || '{}');
+    const annual = !!info.annual;
+    const extra = Math.max(0, Number(info.extra_numbers) || 0);
+    if (plan) grantPlan(p.user_id, plan, annual ? 365 : plan.days, `Plano ${plan.name}${annual ? ' anual' : ''}${extra ? ` + ${extra} número(s) extra(s)` : ''} pago (${how})`, annual ? 12 : 1, extra);
   } else {
     const pack = db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
     const tokens = pack?.tokens || Number(JSON.parse(p.payer || '{}').tokens) || 0;
@@ -558,6 +562,8 @@ billingRouter.get('/billing', (req, res) => {
     pay_fake: FAKE_PAY(),
     card_ready: cardReady(),
     mp_public_key: FAKE_PAY() ? '' : MP_PUBLIC_KEY(),
+    extra_number_cents: platform().extra_number_cents,
+    extra_number_price: reais(platform().extra_number_cents),
     plans: db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut),
     packs: db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
     usage: {
@@ -602,9 +608,15 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
 
   const annual = kind === 'plan' && b.period === 'anual';
   if (annual && !item.annual_price_cents) throw fail(400, 'Este plano não tem opção anual.');
-  const amount = annual ? item.annual_price_cents : item.price_cents;
-  const description = kind === 'plan' ? `Zayed AI · Plano ${item.name} (${annual ? 'anual, 365 dias' : `${item.days} dias`})` : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
-  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(annual ? { annual: true } : {}) };
+  // Números de WhatsApp a mais que os do plano: cada um custa o valor de "número extra" por mês (x12 no anual).
+  const numbers = kind === 'plan' ? Math.min(item.max_connections + 50, Math.max(item.max_connections, Math.round(Number(b.numbers) || item.max_connections))) : 0;
+  const extra = kind === 'plan' ? numbers - item.max_connections : 0;
+  const extraCents = extra * platform().extra_number_cents * (annual ? 12 : 1);
+  const amount = (annual ? item.annual_price_cents : item.price_cents) + extraCents;
+  const description = kind === 'plan'
+    ? `Zayed AI · Plano ${item.name} (${annual ? 'anual, 365 dias' : `${item.days} dias`})${extra ? ` + ${extra} ${extra === 1 ? 'número extra' : 'números extras'}` : ''}`
+    : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
+  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}) };
   const { lastInsertRowid } = db
     .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(req.user.id, kind, item.id, description, amount, 'pending', JSON.stringify(payer));
@@ -691,6 +703,7 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
     setPlatform('trial_plan_id', Number(b.trial_plan_id));
   }
   if (b.clone_cost !== undefined) setPlatform('clone_cost', int(b.clone_cost, 0, 1e7));
+  if (b.extra_number_price !== undefined) setPlatform('extra_number_cents', int(Number(String(b.extra_number_price).replace(',', '.')) * 100, 0, 1e7));
   if (b.eleven_key !== undefined) setPlatform('eleven_key', String(b.eleven_key).trim().slice(0, 200));
   res.json({ ok: true });
 }));

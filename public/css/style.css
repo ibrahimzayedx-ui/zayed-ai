@@ -1458,4 +1458,13 @@ body { background: radial-gradient(1200px 600px at 75% -10%, rgba(59,130,246,.10
 .co-brand img { width: 34px; height: 34px; }
 .co-brand b { color: var(--accent); }
 .co-other { display: block; text-align: center; margin-top: 10px; }
+/* Escolha da quantidade de números no card do plano */
+.num-pick { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; margin: 10px 0 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.num-pick > div:first-child { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.stepper { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.stepper button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: 17px; line-height: 1; cursor: pointer; }
+.stepper button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent-strong); }
+.stepper button:disabled { opacity: .4; cursor: not-allowed; }
+.stepper b { min-width: 26px; text-align: center; font-size: 15px; }
+.num-extra { color: var(--accent-strong); margin-bottom: 4px; }
 

@@ -1,7 +1,8 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110134';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612110134';
-import { locale } from '../i18n.js?v=202612110134';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612110612';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612110612';
+import { locale } from '../i18n.js?v=202612110612';
+const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1e6 ? `${num(Math.round(n / 1e5) / 10)}M` : n >= 1000 ? `${num(Math.round(n / 100) / 10)}k` : num(n)).replace(/[,.]0([kM])$/, '$1');
@@ -125,28 +126,43 @@ export const subscription = {
       const hasAnnual = b.plans.some((p) => p.annual_price_cents);
       let annual = hasAnnual && sessionStorage.getItem('zayed_periodo') === 'anual';
       const bestSave = Math.max(0, ...b.plans.map((p) => p.annual_save || 0));
+      // Quantos números de WhatsApp a pessoa quer em cada plano (começa nos inclusos; cada extra custa a mais).
+      const xc = b.extra_number_cents || 0;
+      const nums = {};
+      const numsOf = (p) => nums[p.id] ?? (p.id === cur ? p.max_connections + (b.extra_numbers || 0) : p.max_connections);
       const draw = () => {
       root.querySelector('#body').innerHTML = `${lock || statusCard(b)}
         ${hasAnnual ? `<div class="period-switch">
           <button type="button" class="${annual ? '' : 'on'}" data-period="mensal">Mensal</button>
           <button type="button" class="${annual ? 'on' : ''}" data-period="anual">Anual${bestSave ? ` <span class="period-save">até -${bestSave}%</span>` : ''}</button></div>` : ''}
-        <div class="plan-grid">${b.plans.map((p) => { const yr = annual && p.annual_price_cents; return `
+        <div class="plan-grid">${b.plans.map((p) => {
+          const yr = annual && p.annual_price_cents;
+          const n = numsOf(p);
+          const extra = n - p.max_connections;
+          const monthTotal = p.price_cents + extra * xc;
+          const yearTotal = p.annual_price_cents + extra * xc * 12;
+          return `
           <div class="card plan-card ${p.featured ? 'featured' : ''} ${p.id === cur ? 'current' : ''}">
             ${p.featured ? '<span class="plan-flag">mais escolhido</span>' : ''}
             <h3>${esc(p.name)}</h3>
             <p class="muted small">${esc(p.description)}</p>
-            ${yr ? `<div class="plan-price"><b>${p.annual_monthly}</b><span class="muted">/mês</span></div>
-              <div class="plan-billed">cobrado ${p.annual_price}/ano${p.annual_save ? ` <span class="plan-save">-${p.annual_save}%</span>` : ''}</div>`
-              : `<div class="plan-price"><b>${p.price}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
+            ${yr ? `<div class="plan-price"><b>${money(Math.round(yearTotal / 12))}</b><span class="muted">/mês</span></div>
+              <div class="plan-billed">cobrado ${money(yearTotal)}/ano${p.annual_save ? ` <span class="plan-save">-${p.annual_save}%</span>` : ''}</div>`
+              : `<div class="plan-price"><b>${money(monthTotal)}</b><span class="muted">/${p.days === 30 ? 'mês' : `${p.days} dias`}</span></div>
               ${annual ? '<div class="plan-annual-note muted">Este plano é só mensal</div>' : ''}`}
+            ${xc && !b.unlimited ? `<div class="num-pick">
+              <div><b>Números de WhatsApp</b><span class="muted small">${p.max_connections} ${p.max_connections === 1 ? 'incluso' : 'inclusos'} · +${money(xc)}/mês cada extra</span></div>
+              <div class="stepper"><button type="button" data-num="-1" data-p="${p.id}" ${n <= p.max_connections ? 'disabled' : ''} aria-label="Menos um número">−</button><b>${n}</b><button type="button" data-num="1" data-p="${p.id}" ${extra >= 50 ? 'disabled' : ''} aria-label="Mais um número">+</button></div>
+            </div>
+            ${extra ? `<div class="num-extra small">${yr ? p.annual_price : p.price} + ${extra} × ${money(xc)} ${extra === 1 ? 'número extra' : 'números extras'}${yr ? ' (×12 no anual)' : ''}</div>` : ''}` : ''}
             <ul class="plan-feats">
-              ${feat(true, `${p.max_connections} ${p.max_connections === 1 ? 'número' : 'números'} de WhatsApp`)}
+              ${feat(true, `${n} ${n === 1 ? 'número' : 'números'} de WhatsApp${extra ? ` (${extra} ${extra === 1 ? 'extra' : 'extras'})` : ''}`)}
               ${feat(true, `${p.max_members} ${p.max_members === 1 ? 'pessoa' : 'pessoas'} na equipe`)}
               ${feat(p.voice, p.voice ? `Voz com IA: até ${p.max_voices} ${p.max_voices === 1 ? 'voz clonada' : 'vozes clonadas'}` : 'Sem voz com IA')}
               ${feat(p.monthly_tokens > 0, p.monthly_tokens ? (yr ? `${num(p.monthly_tokens * 12)} tokens de voz no ano` : `${num(p.monthly_tokens)} tokens de voz por período`) : 'Sem tokens de voz incluídos')}
             </ul>
             ${b.unlimited ? '<button class="btn" disabled>Conta liberada</button>'
-              : `<button class="btn ${p.featured ? 'btn-primary' : ''}" data-plan="${p.id}" data-yr="${yr ? 1 : ''}">${p.id === cur ? 'Renovar' : b.active && !b.trial ? 'Mudar para este' : 'Assinar'}${yr ? ' por 1 ano' : ''}</button>`}
+              : `<button class="btn ${p.featured ? 'btn-primary' : ''}" data-plan="${p.id}" data-yr="${yr ? 1 : ''}" data-n="${n}">${p.id === cur ? 'Renovar' : b.active && !b.trial ? 'Mudar para este' : 'Assinar'}${yr ? ' por 1 ano' : ''}</button>`}
             ${(p.features || []).length ? `<div class="plan-funcs"><div class="plan-funcs-title">Funções:</div>
               <ul class="plan-feats">${p.features.map((t) => feat(true, esc(t))).join('')}</ul></div>` : ''}
           </div>`; }).join('')}</div>
@@ -157,7 +173,13 @@ export const subscription = {
       draw();
       root.querySelector('#body').onclick = (e) => {
         const btn = e.target.closest('[data-plan]');
-        if (btn) return ctx.navigate(`/app/checkout?tipo=plano&id=${btn.dataset.plan}${btn.dataset.yr ? '&periodo=anual' : ''}`);
+        if (btn) return ctx.navigate(`/app/checkout?tipo=plano&id=${btn.dataset.plan}${btn.dataset.yr ? '&periodo=anual' : ''}&numeros=${btn.dataset.n}`);
+        const st = e.target.closest('[data-num]');
+        if (st) {
+          const p = b.plans.find((x) => x.id === Number(st.dataset.p));
+          nums[p.id] = Math.min(p.max_connections + 50, Math.max(p.max_connections, numsOf(p) + Number(st.dataset.num)));
+          return draw();
+        }
         const sw = e.target.closest('[data-period]');
         if (sw) { annual = sw.dataset.period === 'anual'; sessionStorage.setItem('zayed_periodo', annual ? 'anual' : 'mensal'); draw(); }
       };
@@ -239,7 +261,13 @@ export const checkout = {
         return;
       }
       const yr = wantYear && !!item.annual_price_cents;
-      const price = yr ? item.annual_price : item.price;
+      const xc = b.extra_number_cents || 0;
+      const numbers = kind === 'plan' ? Math.min(item.max_connections + 50, Math.max(item.max_connections, Number(q.get('numeros')) || item.max_connections)) : 0;
+      const extra = kind === 'plan' && xc ? numbers - item.max_connections : 0;
+      const extraCents = extra * xc * (yr ? 12 : 1);
+      const totalCents = (yr ? item.annual_price_cents : item.price_cents) + extraCents;
+      const price = money(totalCents);
+      const basePrice = yr ? item.annual_price : item.price;
       const days = yr ? 365 : item.days;
       const tokens = yr ? item.monthly_tokens * 12 : item.monthly_tokens;
       const title = kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : `${num(item.tokens)} tokens`;
@@ -277,7 +305,8 @@ export const checkout = {
             <h2>Resumo</h2>
             <div class="co-item"><b>${title}</b><span class="badge">${kind === 'plan' ? (yr ? '1 ano' : `${days} dias`) : 'Pagamento único'}</span></div>
             <div class="muted small">${kind === 'plan' ? esc(item.description) : 'Tokens para gerar áudio com voz clonada'}</div>
-            <div class="co-line"><span>${kind === 'plan' ? (yr ? 'Assinatura anual' : 'Assinatura') : 'Pacote de tokens'}</span><b>${price}</b></div>
+            <div class="co-line"><span>${kind === 'plan' ? (yr ? 'Assinatura anual' : 'Assinatura') : 'Pacote de tokens'}${kind === 'plan' ? ` · ${item.max_connections} ${item.max_connections === 1 ? 'número' : 'números'}` : ''}</span><b>${basePrice}</b></div>
+            ${extra ? `<div class="co-line"><span>${extra} ${extra === 1 ? 'número extra' : 'números extras'} (${money(xc)}/mês${yr ? ' × 12' : ''})</span><b>${money(extraCents)}</b></div>` : ''}
             ${yr && item.annual_save ? `<div class="co-line"><span>Economia no anual</span><b class="ok-text">${item.annual_save}%</b></div>` : ''}
             <div class="co-total"><span>Total</span><b>${price}</b></div>
             <ul class="plan-feats">
@@ -292,8 +321,8 @@ export const checkout = {
       const f = page.querySelector('#coForm');
       f.doc.oninput = () => (f.doc.value = maskDoc(f.doc.value));
       f.phone.oninput = () => (f.phone.value = maskPhone(f.phone.value));
-      const base = () => ({ kind, item_id: id, period: yr ? 'anual' : 'mensal', name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value });
-      const amount = (yr ? item.annual_price_cents : item.price_cents) / 100;
+      const base = () => ({ kind, item_id: id, numbers, period: yr ? 'anual' : 'mensal', name: f.name.value, doc: f.doc.value, email: f.email.value, phone: f.phone.value });
+      const amount = totalCents / 100;
       let method = 'pix';
       let brick = null;
       const showErr = (m) => {

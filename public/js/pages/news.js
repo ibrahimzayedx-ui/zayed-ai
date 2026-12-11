@@ -1,5 +1,5 @@
 // Novidades: o que mudou no Zayed AI, da mais nova para a mais antiga.
-import { icon } from '../ui.js?v=202612110134';
+import { icon } from '../ui.js?v=202612110612';
 
 const NEWS = [
   { date: '10/12/2026', tag: 'Novo', title: 'Planos e tokens de voz', items: [
