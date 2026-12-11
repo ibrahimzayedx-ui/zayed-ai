@@ -8,6 +8,8 @@ import { parseGraph } from './flowEngine.js';
 import { STATUSES, upsertOrder, getOrder, findOrCreateContact, normalizePhone, processWebhook, parseOrder } from './sales.js';
 import { publish } from './events.js';
 import { processCustom } from './inHooks.js';
+import { isSuper } from './billing.js';
+import { validCode, checkOrder, eventsOf, markSeen, trackingReady, correiosInfo, setCredentials, testCredentials, TRACK_LABEL } from './tracking.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -224,6 +226,8 @@ const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_pho
 
 salesRouter.get('/orders', (req, res) => {
   const p = period(req.query);
+  // Um pedido só (ex.: aberto por um aviso de entrega, fora do período escolhido)
+  if (req.query.id) return res.json({ period: p, orders: db.prepare(`${ORDER_SELECT} WHERE o.user_id = ? AND o.id = ?`).all(req.user.id, Number(req.query.id) || 0) });
   const q = `%${String(req.query.q || '').trim()}%`;
   const rows = db
     .prepare(
@@ -277,6 +281,62 @@ salesRouter.patch('/orders/:id', wrap(async (req, res) => {
   const order = db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id);
   publish(req.user.id, 'order', { order });
   res.json(order);
+}));
+
+// ---------- rastreio dos Correios ----------
+salesRouter.get('/orders/:id/tracking', wrap(async (req, res) => {
+  const o = getOrder(req.user.id, req.params.id);
+  if (!o) throw fail(404, 'Pedido não encontrado.');
+  markSeen(req.user.id, o.id);
+  res.json({ code: o.tracking_code, status: o.tracking_status, label: TRACK_LABEL[o.tracking_status] || '', last: o.tracking_last, checked_at: o.tracking_checked_at,
+    error: o.tracking_error, ready: trackingReady(), events: eventsOf(o.id).map((e) => ({ ...e, label: TRACK_LABEL[e.status] })) });
+}));
+salesRouter.put('/orders/:id/tracking', wrap(async (req, res) => {
+  const o = getOrder(req.user.id, req.params.id);
+  if (!o) throw fail(404, 'Pedido não encontrado.');
+  const code = String(req.body?.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!validCode(code)) throw fail(400, 'Código de rastreio inválido. O dos Correios tem 13 caracteres, como AB123456789BR.');
+  if (!trackingReady()) throw fail(409, 'O rastreio dos Correios ainda não foi ativado nesta plataforma. Fale com o suporte.');
+  if (code !== o.tracking_code) {
+    db.prepare('DELETE FROM tracking_events WHERE order_id = ?').run(o.id);
+    db.prepare("UPDATE orders SET tracking_code = ?, tracking_status = '', tracking_last = '', tracking_error = NULL, tracking_checked_at = NULL, tracking_added_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").run(code, o.id);
+  }
+  let warn = null;
+  try {
+    await checkOrder(getOrder(req.user.id, o.id), { quiet: true });
+  } catch (e) {
+    warn = e.message; // código guardado mesmo assim: a conferência automática tenta de novo depois
+  }
+  const order = db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id);
+  publish(req.user.id, 'order', { order });
+  res.json({ order, warn });
+}));
+salesRouter.post('/orders/:id/tracking/refresh', wrap(async (req, res) => {
+  const o = getOrder(req.user.id, req.params.id);
+  if (!o?.tracking_code) throw fail(404, 'Este pedido não tem código de rastreio.');
+  const fresh = await checkOrder(o, { quiet: true });
+  res.json({ fresh, order: db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id) });
+}));
+salesRouter.delete('/orders/:id/tracking', wrap(async (req, res) => {
+  const o = getOrder(req.user.id, req.params.id);
+  if (!o) throw fail(404, 'Pedido não encontrado.');
+  db.prepare('DELETE FROM tracking_events WHERE order_id = ?').run(o.id);
+  db.prepare("UPDATE orders SET tracking_code = '', tracking_status = '', tracking_last = '', tracking_error = NULL, tracking_checked_at = NULL WHERE id = ?").run(o.id);
+  const order = db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id);
+  publish(req.user.id, 'order', { order });
+  res.json({ order });
+}));
+salesRouter.post('/tracking/seen', (req, res) => {
+  markSeen(req.user.id, Number(req.body?.order_id) || 0);
+  res.json({ ok: true });
+});
+// Credenciais dos Correios da plataforma (só o administrador da plataforma)
+const superOnly = (req, res, next) => (req.role !== 'agent' && req.member.id === req.user.id && isSuper(req.user) ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' }));
+salesRouter.get('/admin/correios', superOnly, (req, res) => res.json(correiosInfo()));
+salesRouter.put('/admin/correios', superOnly, wrap(async (req, res) => {
+  setCredentials(req.body || {});
+  if (!req.body?.remove) await testCredentials();
+  res.json(correiosInfo());
 }));
 
 salesRouter.delete('/orders/:id', wrap(async (req, res) => {

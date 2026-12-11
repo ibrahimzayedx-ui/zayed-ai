@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110856';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110856';
-import { locale } from '../i18n.js?v=202612110856';
+import { api, url, query, apiUrl } from '../api.js?v=202612110907';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110907';
+import { locale } from '../i18n.js?v=202612110907';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -40,6 +40,7 @@ export default {
       $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes, voz, parceiros }[tab]();
       if (tab === 'voz') loadVoz();
       if (tab === 'parceiros') loadAff();
+      if (tab === 'ajustes') loadCorreios();
     }
 
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
@@ -248,8 +249,32 @@ export default {
           ? `Mercado Pago ligado (Pix). ${d.payment.public_url.startsWith('https://') ? 'Avisos automáticos ativos.' : 'Defina PUBLIC_URL com https:// no .env para a confirmação chegar na hora; sem isso o sistema confere sozinho enquanto o cliente está na tela do Pix.'}`
           : d.payment.fake ? 'Modo de teste: os Pix são de mentira e podem ser simulados.' : 'Pagamento não configurado. Cole o Access Token do Mercado Pago na aba Pagamentos.'}</span></div>
         <button class="btn btn-primary" type="submit">Salvar ajustes</button>
+      </form>
+      <form class="card card-pad" id="correiosForm" style="max-width:720px;margin-top:16px">
+        <h2>Rastreio dos Correios</h2>
+        <p class="muted small">Acesso à API oficial dos Correios (precisa de contrato). Com ele, os clientes colocam o código de rastreio nos pedidos e o sistema acompanha a entrega sozinho, avisando a cada movimentação.</p>
+        <div id="correiosState" class="muted small">Carregando…</div>
+        <div class="grid-2">
+          <div class="field"><label>Usuário do Meu Correios</label><input class="input" name="user" autocomplete="off" placeholder="CPF/CNPJ ou usuário" /></div>
+          <div class="field"><label>Código de acesso à API</label><input class="input" type="password" name="key" autocomplete="off" placeholder="Gerado no CWS dos Correios" /></div>
+          <div class="field"><label>Cartão de postagem</label><input class="input" name="card" inputmode="numeric" autocomplete="off" placeholder="Número do cartão do contrato" /></div>
+        </div>
+        <span class="hint">Onde pegar: cws.correios.com.br › entre com o usuário do contrato › Gestão de acesso a APIs › gerar código de acesso. O acesso é testado ao salvar.</span>
+        <div style="display:flex;gap:8px;margin-top:12px"><button class="btn btn-primary" type="submit">Salvar e testar</button><button class="btn btn-ghost btn-danger" type="button" id="correiosOff" hidden>Desligar</button></div>
       </form>`;
     };
+    async function loadCorreios() {
+      const box = $('#correiosState');
+      if (!box) return;
+      try {
+        const c = await api('/admin/correios');
+        box.innerHTML = c.ready ? `<div class="notice">${icon('check')}<span>Correios ligado${c.user ? ` (usuário ${esc(c.user)}${c.card ? `, cartão ${esc(c.card)}` : ''})` : ''}${c.from_env ? ' pelo arquivo .env' : ''}.</span></div>`
+          : `<div class="notice">${icon('alert')}<span>${c.fake ? 'Modo de teste: o rastreio está sendo simulado. ' : ''}Rastreio desligado.</span></div>`;
+        $('#correiosOff').hidden = !c.ready || c.from_env;
+      } catch (er) {
+        box.textContent = er.message;
+      }
+    }
 
     // Aumentar os números do plano de um cliente: com cobrança proporcional (ele paga no painel) ou liberando na hora.
     function numbersModal(a) {
@@ -346,6 +371,11 @@ export default {
         return draw();
       }
       try {
+        if (e.target.id === 'correiosOff') {
+          await api('/admin/correios', { method: 'PUT', body: { remove: true } });
+          toast('Rastreio dos Correios desligado.');
+          return loadCorreios();
+        }
         const affB = e.target.closest('[data-aff]');
         if (affB) {
           affB.disabled = true;
@@ -474,6 +504,22 @@ export default {
           toast(er.message, 'error');
           btn.disabled = false;
         }
+        return;
+      }
+      if (e.target.id === 'correiosForm') {
+        e.preventDefault();
+        const f = e.target;
+        const b = f.querySelector('[type=submit]');
+        b.disabled = true;
+        try {
+          await api('/admin/correios', { method: 'PUT', body: { user: f.user.value, key: f.key.value, card: f.card.value } });
+          f.reset();
+          toast('Correios ligado. O rastreio já funciona nos pedidos.');
+          await loadCorreios();
+        } catch (er) {
+          toast(er.message, 'error');
+        }
+        b.disabled = false;
         return;
       }
       if (e.target.id === 'affSet') {

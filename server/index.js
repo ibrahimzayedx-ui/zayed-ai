@@ -22,6 +22,7 @@ const { billingRouter, billingPublic } = await import('./billing.js');
 const { adminRouter } = await import('./adminApi.js');
 const { metaRouter, metaPublic } = await import('./metaAds.js');
 const { inHookRouter } = await import('./inHooks.js');
+const { startTracking } = await import('./tracking.js');
 
 const app = express();
 app.disable('x-powered-by');
@@ -78,4 +79,5 @@ app.listen(PORT, () => {
   console.log(`Zayed AI rodando em http://localhost:${PORT}`);
   restoreSessions();
   startScheduler();
+  startTracking(); // confere os rastreios dos Correios de tempos em tempos
 });

@@ -1,21 +1,21 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612110856';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612110856';
-import { canUse, lockedFeature } from './plan.js?v=202612110856';
-import overview from './pages/overview.js?v=202612110856';
-import chats from './pages/chats.js?v=202612110856';
-import contacts from './pages/contacts.js?v=202612110856';
-import flows from './pages/flows.js?v=202612110856';
-import editor from './pages/editor.js?v=202612110856';
-import flowDefaults from './pages/flowDefaults.js?v=202612110856';
-import metrics from './pages/metrics.js?v=202612110856';
-import orders from './pages/orders.js?v=202612110856';
-import config from './pages/config.js?v=202612110856';
-import referral from './pages/referral.js?v=202612110856';
-import news from './pages/news.js?v=202612110856';
-import help from './pages/help.js?v=202612110856';
-import admin from './pages/admin.js?v=202612110856';
-import { checkout, lockedPage } from './pages/billing.js?v=202612110856';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612110907';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612110907';
+import { canUse, lockedFeature } from './plan.js?v=202612110907';
+import overview from './pages/overview.js?v=202612110907';
+import chats from './pages/chats.js?v=202612110907';
+import contacts from './pages/contacts.js?v=202612110907';
+import flows from './pages/flows.js?v=202612110907';
+import editor from './pages/editor.js?v=202612110907';
+import flowDefaults from './pages/flowDefaults.js?v=202612110907';
+import metrics from './pages/metrics.js?v=202612110907';
+import orders from './pages/orders.js?v=202612110907';
+import config from './pages/config.js?v=202612110907';
+import referral from './pages/referral.js?v=202612110907';
+import news from './pages/news.js?v=202612110907';
+import help from './pages/help.js?v=202612110907';
+import admin from './pages/admin.js?v=202612110907';
+import { checkout, lockedPage } from './pages/billing.js?v=202612110907';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -268,6 +268,9 @@ function boot() {
       return;
     }
     if (!bar || !e.target.closest('[data-close]')) return;
+    // Avisos que o servidor guarda (ex.: movimentação de entrega): fechar marca como visto de vez.
+    const dis = alertList.find((a) => a.id === bar.dataset.id)?.dismiss;
+    if (dis) api(dis.path, { method: 'POST', body: dis.body }).catch(() => {});
     sessionStorage.setItem(DISMISS_KEY, JSON.stringify([...closedAlerts(), bar.dataset.id]));
     bar.remove();
   });
@@ -291,6 +294,12 @@ function boot() {
     ack: (d) => current?.onEvent?.('ack', d),
     message_update: (d) => current?.onEvent?.('message_update', d),
     order: (d) => current?.onEvent?.('order', d),
+    // Nova movimentação de uma entrega (Correios): aviso rápido em qualquer tela e na barra de avisos.
+    tracking: (d) => {
+      current?.onEvent?.('tracking', d);
+      if (d.notify) toast(`📦 ${d.customer}: ${d.label || 'nova movimentação'}${d.event?.place ? ` · ${d.event.place}` : ''}`, d.status === 'issue' ? 'error' : 'ok');
+      refreshAlerts();
+    },
     webhook: (d) => current?.onEvent?.('webhook', d),
     wa: (d) => {
       state.wa = d;

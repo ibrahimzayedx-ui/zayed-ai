@@ -1548,4 +1548,24 @@ a.fp-defaults { text-decoration: none; }
 .aff-set-row { display: flex; gap: 10px; align-items: flex-end; }
 #affBox > .card { margin-bottom: 16px; }
 @media (max-width: 900px) { .aff-grid { grid-template-columns: 1fr; } .aff-card { padding: 28px 20px; } }
+/* Pedidos: rastreio dos Correios */
+.trk-badge { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; padding: 3px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 600; background: var(--accent-soft); color: var(--accent-strong); }
+.trk-badge .icon { width: 12px; height: 12px; }
+.trk-badge.trk-out, .trk-badge.trk-pickup { background: rgba(56, 189, 248, 0.15); color: #38bdf8; }
+.trk-badge.trk-done { background: rgba(52, 211, 153, 0.14); color: #34d399; }
+.trk-badge.trk-issue { background: var(--warn-soft); color: var(--warn); }
+.trk-box { margin-top: 16px; padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-2); }
+.trk-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.trk-head b { display: inline-flex; align-items: center; gap: 6px; }
+.trk-head .trk-badge { margin-top: 0; }
+.trk-add { display: flex; gap: 8px; }
+.trk-add .input { text-transform: uppercase; }
+.trk-line { list-style: none; margin: 0; padding: 0 0 0 18px; position: relative; display: grid; gap: 12px; max-height: 280px; overflow-y: auto; }
+.trk-line::before { content: ''; position: absolute; left: 5px; top: 6px; bottom: 6px; width: 2px; background: var(--border-strong); }
+.trk-line li { position: relative; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
+.trk-line li::before { content: ''; position: absolute; left: -17px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3, #24314f); border: 2px solid var(--bg-2); }
+.trk-line li.now::before { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.trk-line li.now.trk-done::before { background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.2); }
+.trk-line li.now.trk-issue::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.trk-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 

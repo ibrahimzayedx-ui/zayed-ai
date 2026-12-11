@@ -8,6 +8,7 @@ import { onPublish } from './events.js';
 import * as wa from './whatsapp.js';
 import { billingState, platform } from './billing.js';
 import { voiceBalanceAlerts } from './voice.js';
+import { trackingAlerts } from './tracking.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -131,6 +132,7 @@ configRouter.get('/alerts', (req, res) => {
     if (me?.aff_status === 'approved') alerts.push({ id: `aff-ok-${me.aff_decided_at}`, level: 'info', icon: 'gift', action: 'Ver meu link', href: '/app/indique',
       text: 'Seu pedido de parceria foi aprovado! Seu link de indicação já está liberado em Indique e Ganhe.' });
   }
+  alerts.push(...trackingAlerts(req.user.id)); // movimentações novas das entregas (Correios)
   if (!bill.active) alerts.splice(0, alerts.length, ...alerts.filter((a) => a.id === 'noplan')); // travada: só o aviso do plano
   res.json(req.role === 'agent' ? alerts.filter((a) => a.level !== 'info').map((a) => ({ ...a, action: null })) : alerts);
 });

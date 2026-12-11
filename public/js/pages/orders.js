@@ -1,8 +1,12 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api } from '../api.js?v=202612110856';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110856';
-import { periodPicker } from '../period.js?v=202612110856';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110856';
+import { api, query } from '../api.js?v=202612110907';
+
+// Situação da entrega (Correios)
+const TRK = { posted: ['Postado', 'trk-posted'], in_transit: ['Em trânsito', 'trk-transit'], out_for_delivery: ['Saiu para entrega', 'trk-out'], pickup: ['Aguardando retirada', 'trk-pickup'], delivered: ['Entregue', 'trk-done'], issue: ['Problema na entrega', 'trk-issue'], returned: ['Devolvido', 'trk-issue'] };
+const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110907';
+import { periodPicker } from '../period.js?v=202612110907';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110907';
 
 export default {
   mount(root) {
@@ -34,6 +38,7 @@ export default {
       return `<div class="ocard" draggable="true" data-id="${o.id}">
         <div class="ocard-top"><b>${esc(who)}</b><span class="oval">${money(o.amount_cents, o.currency)}</span></div>
         <div class="ocard-prod">${esc(o.product || '—')}</div>
+        ${trkBadge(o)}
         <div class="ocard-foot"><span class="badge">${esc(sourceLabel(o.source))}</span><span>${timeLabel(o.updated_at)}</span></div>
       </div>`;
     }
@@ -107,10 +112,82 @@ export default {
     });
 
     // Detalhes do pedido
-    $('#board').addEventListener('click', async (e) => {
+    $('#board').addEventListener('click', (e) => {
       const c = e.target.closest('.ocard');
-      if (!c) return;
-      const o = orders.find((x) => x.id === Number(c.dataset.id));
+      if (c) openOrder(Number(c.dataset.id));
+    });
+    // Rastreio dentro dos detalhes do pedido
+    async function drawTracking(box, o) {
+      box.innerHTML = '<div class="muted small">Carregando rastreio…</div>';
+      let t;
+      try {
+        t = await api(`/orders/${o.id}/tracking`);
+      } catch (er) {
+        box.innerHTML = `<div class="muted small">${esc(er.message)}</div>`;
+        return;
+      }
+      if (!t.code) {
+        box.innerHTML = `<div class="trk-head"><b>${icon('send')} Rastreio da entrega</b></div>
+          ${t.ready ? `<div class="trk-add"><input class="input" id="trkCode" maxlength="20" placeholder="Código dos Correios, ex.: AB123456789BR" /><button type="button" class="btn btn-primary" id="trkGo">Rastrear</button></div>
+          <div class="hint">O Zayed AI confere sozinho e avisa você a cada movimentação da encomenda.</div>` : '<div class="muted small">O rastreio dos Correios ainda não foi ativado nesta plataforma.</div>'}`;
+        const go = box.querySelector('#trkGo');
+        if (go) {
+          const send = async () => {
+            go.disabled = true;
+            go.innerHTML = '<span class="spinner sm"></span>';
+            try {
+              const r = await api(`/orders/${o.id}/tracking`, { method: 'PUT', body: { code: box.querySelector('#trkCode').value } });
+              Object.assign(o, r.order);
+              render();
+              if (r.warn) toast(`Código salvo. ${r.warn}`, 'error');
+              else toast('Rastreio ligado. Você será avisado a cada movimentação.');
+              drawTracking(box, o);
+            } catch (er) {
+              toast(er.message, 'error');
+              go.disabled = false;
+              go.textContent = 'Rastrear';
+            }
+          };
+          go.onclick = send;
+          box.querySelector('#trkCode').onkeydown = (ev) => ev.key === 'Enter' && (ev.preventDefault(), send());
+        }
+        return;
+      }
+      const st = TRK[t.status];
+      box.innerHTML = `<div class="trk-head"><b>${icon('send')} Rastreio <span class="mono">${esc(t.code)}</span></b>
+          <span class="trk-badge ${st?.[1] || ''}">${st?.[0] || 'Aguardando os Correios'}</span></div>
+        ${t.error ? `<div class="notice small">${icon('alert')}<span>${esc(t.error)}</span></div>` : ''}
+        ${t.events.length ? `<ol class="trk-line">${t.events.map((ev, i) => `<li class="${i === 0 ? 'now' : ''} ${TRK[ev.status]?.[1] || ''}"><b>${esc(ev.description)}</b>
+            ${ev.detail ? `<span class="muted small">${esc(ev.detail)}</span>` : ''}
+            <span class="muted small">${esc(ev.place)}${ev.place ? ' · ' : ''}${timeLabel(ev.happened_at)}</span></li>`).join('')}</ol>`
+          : '<div class="muted small">Nenhuma movimentação ainda. Assim que os Correios registrarem a postagem, ela aparece aqui.</div>'}
+        <div class="trk-foot"><span class="muted small">${t.checked_at ? `Conferido ${timeLabel(t.checked_at)} · confere sozinho a cada hora` : ''}</span>
+          <span><button type="button" class="btn btn-sm" id="trkRef">${icon('refresh')} Atualizar agora</button>
+          <button type="button" class="btn btn-sm btn-ghost" id="trkDel" title="Parar de rastrear">${icon('x')}</button></span></div>`;
+      box.querySelector('#trkRef').onclick = async (ev) => {
+        ev.currentTarget.disabled = true;
+        try {
+          const r = await api(`/orders/${o.id}/tracking/refresh`, { method: 'POST' });
+          Object.assign(o, r.order);
+          render();
+          toast(r.fresh ? `${r.fresh} movimentação(ões) nova(s).` : 'Sem novidades nos Correios.');
+        } catch (er) {
+          toast(er.message, 'error');
+        }
+        drawTracking(box, o);
+      };
+      box.querySelector('#trkDel').onclick = async () => {
+        if (!(await confirmDialog('Parar de rastrear?', 'O código e o histórico deste pedido são apagados.', 'Parar'))) return;
+        const r = await api(`/orders/${o.id}/tracking`, { method: 'DELETE' });
+        Object.assign(o, r.order);
+        render();
+        drawTracking(box, o);
+      };
+    }
+
+    async function openOrder(id) {
+      const o = orders.find((x) => x.id === id);
+      if (!o) return;
       const row = (k, v) => (v ? `<div class="kv"><span>${k}</span><b>${v}</b></div>` : '');
       const action = await new Promise((resolve) => {
         modal({
@@ -128,6 +205,7 @@ export default {
             ${row('Pago em', o.paid_at ? timeLabel(o.paid_at) : '')}
             ${o.checkout_url ? row('Link de pagamento', `<a href="${esc(o.checkout_url)}" target="_blank" rel="noopener">abrir</a>`) : ''}
           </div>
+          <div class="trk-box" id="trkBox"></div>
           <div class="modal-extra">
             ${o.contact_id ? `<a class="btn btn-sm" href="/app/conversas/${o.contact_id}" data-link data-go>${icon('chat')} Abrir conversa</a>` : ''}
             <button type="button" class="btn btn-sm btn-ghost btn-danger" data-delorder>${icon('trash')} Excluir pedido</button>
@@ -141,6 +219,8 @@ export default {
             resolve('delete');
           });
           back?.querySelector('[data-go]')?.addEventListener('click', () => back.remove());
+          const tb = back?.querySelector('#trkBox');
+          if (tb) drawTracking(tb, o);
         });
       });
       if (action !== 'delete') return;
@@ -153,7 +233,7 @@ export default {
       } catch (err) {
         toast(err.message, 'error');
       }
-    });
+    }
 
     $('#add').onclick = () =>
       modal({
@@ -181,7 +261,17 @@ export default {
       });
 
     $('#q').oninput = render;
-    load().catch(showError);
+    // Vindo de um aviso de entrega (?pedido=ID): abre o pedido direto.
+    const wanted = Number(query().get('pedido')) || 0;
+    load().then(async () => {
+      if (!wanted) return;
+      if (!orders.some((x) => x.id === wanted)) {
+        try {
+          orders.push(...(await api(`/orders?id=${wanted}`)).orders);
+        } catch {}
+      }
+      openOrder(wanted);
+    }).catch(showError);
 
     let t;
     return {
