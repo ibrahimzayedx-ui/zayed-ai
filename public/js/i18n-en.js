@@ -2057,4 +2057,10 @@ export const EN = {
   "Chave da API do 17TRACK": "17TRACK API key",
   "Tenho contrato com os Correios (opcional)": "I have a Correios contract (optional)",
   "recomendado": "recommended",
+  "Pedidos em trânsito": "Orders in transit",
+  "Rastrear código": "Track code",
+  "Rastrear código dos Correios": "Track a Correios code",
+  "Código de rastreio": "Tracking code",
+  "Aguardando os Correios": "Waiting for Correios",
+  "Acompanhamento automático dos Correios: cada movimentação atualiza aqui na hora e gera um aviso.": "Automatic Correios tracking: every movement updates here instantly and creates an alert.",
 };

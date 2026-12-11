@@ -1,12 +1,12 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api, query } from '../api.js?v=202612110917';
+import { api, query } from '../api.js?v=202612110925';
 
 // Situação da entrega (Correios)
 const TRK = { posted: ['Postado', 'trk-posted'], in_transit: ['Em trânsito', 'trk-transit'], out_for_delivery: ['Saiu para entrega', 'trk-out'], pickup: ['Aguardando retirada', 'trk-pickup'], delivered: ['Entregue', 'trk-done'], issue: ['Problema na entrega', 'trk-issue'], returned: ['Devolvido', 'trk-issue'] };
 const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110917';
-import { periodPicker } from '../period.js?v=202612110917';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110917';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612110925';
+import { periodPicker } from '../period.js?v=202612110925';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612110925';
 
 export default {
   mount(root) {
@@ -20,14 +20,79 @@ export default {
           <div class="toolbar">
             <div class="search" style="width:240px">${icon('search')}<input class="input" id="q" placeholder="Cliente, produto, e-mail…" /></div>
             <a class="btn" href="/app/configuracoes/integracoes" data-link>${icon("link")} Integrações</a>
+            <button class="btn" id="trkNew">${icon('send')} Rastrear código</button>
             <button class="btn btn-primary" id="add">${icon('plus')} Lançar venda</button>
           </div>
         </div>
+        <section class="transit card" id="transit"></section>
         <div id="period" class="period-row"></div>
         <div id="board" class="board"><div class="loading">Carregando…</div></div>
       </div>`;
     const $ = (s) => root.querySelector(s);
     let orders = [];
+    let transit = [];
+    let trkReady = true;
+    // Bloco "Pedidos em trânsito": cada entrega com a etapa em que está, atualizado em tempo real.
+    const STEPS = [['posted', 'Postado'], ['in_transit', 'Em trânsito'], ['out_for_delivery', 'Saiu para entrega'], ['delivered', 'Entregue']];
+    const stepIdx = (st) => ({ posted: 0, in_transit: 1, out_for_delivery: 2, pickup: 2, delivered: 3 })[st] ?? (st ? 1 : -1);
+    function transitItem(o) {
+      const who = o.customer_name || o.contact_name || formatPhone(o.customer_phone) || 'Cliente';
+      const at = stepIdx(o.tracking_status);
+      const bad = o.tracking_status === 'issue' || o.tracking_status === 'returned';
+      const steps = STEPS.map(([k, label], i) => {
+        const name = i === 2 && o.tracking_status === 'pickup' ? 'Aguardando retirada' : label;
+        return `<li class="${i < at ? 'done' : i === at ? 'now' : ''}"><span></span><em>${name}</em></li>`;
+      }).join('');
+      return `<div class="tr-item ${bad ? 'bad' : ''} ${o.tracking_status === 'delivered' ? 'ok' : ''}" data-open="${o.id}">
+        <div class="tr-top"><div><b>${esc(who)}</b><span class="muted small"> · ${esc(o.product || 'Encomenda')}</span></div>
+          <span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}">${TRK[o.tracking_status]?.[0] || 'Aguardando os Correios'}</span></div>
+        <ol class="tr-steps">${steps}</ol>
+        <div class="tr-last small"><span class="mono">${esc(o.tracking_code)}</span>${o.tracking_last ? ` · ${esc(o.tracking_last)}` : ''}${o.tracking_error ? ` · <span class="warn-t">${esc(o.tracking_error)}</span>` : ''}</div>
+      </div>`;
+    }
+    function renderTransit() {
+      const box = $('#transit');
+      const moving = transit.filter((o) => !['delivered', 'returned'].includes(o.tracking_status)).length;
+      box.innerHTML = `<div class="tr-head"><div><h2>${icon('send')} Pedidos em trânsito <span class="count-pill">${moving}</span></h2>
+          <p class="muted small">Acompanhamento automático dos Correios: cada movimentação atualiza aqui na hora e gera um aviso.</p></div>
+          <button class="btn btn-sm" data-trk-new>${icon('plus')} Rastrear código</button></div>
+        ${transit.length ? `<div class="tr-list">${transit.map(transitItem).join('')}</div>`
+          : `<div class="tr-empty muted small">${trkReady ? 'Nenhuma entrega sendo acompanhada. Clique em <b>Rastrear código</b> e cole o código dos Correios que você recebeu.' : 'O rastreio ainda não foi ativado nesta plataforma (Administração › Ajustes › Rastreio de encomendas).'}</div>`}`;
+    }
+    async function loadTransit() {
+      const r = await api('/tracking/active');
+      transit = r.orders;
+      trkReady = r.ready;
+      renderTransit();
+    }
+    function newTracking() {
+      modal({
+        title: 'Rastrear código dos Correios',
+        text: 'Cole o código que você recebeu (do produtor ou da loja). O sistema acompanha sozinho e avisa a cada movimentação.',
+        body: `
+          <div class="field"><label>Código de rastreio</label><input class="input mono" name="code" maxlength="20" placeholder="AB123456789BR" style="text-transform:uppercase" /></div>
+          <div class="field"><label>Produto</label><input class="input" name="product" maxlength="200" placeholder="ex.: Kit Skincare" /></div>
+          <div class="row-2">
+            <div class="field"><label>Nome do cliente</label><input class="input" name="customer_name" maxlength="120" /></div>
+            <div class="field"><label>WhatsApp do cliente</label><input class="input" name="customer_phone" placeholder="(71) 99999-0000" /></div>
+          </div>`,
+        confirm: 'Rastrear',
+        onConfirm: async (f) => {
+          const code = f.code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+          if (!/^[A-Z]{2}\d{9}[A-Z]{2}$/.test(code)) throw new Error('Código inválido. O dos Correios tem 13 caracteres, como AB123456789BR.');
+          const o = await api('/orders', { method: 'POST', body: { product: f.product.value || 'Encomenda', status: 'paid', customer_name: f.customer_name.value, customer_phone: f.customer_phone.value } });
+          const r = await api(`/orders/${o.id}/tracking`, { method: 'PUT', body: { code } });
+          if (r.warn) toast(`Código salvo. ${r.warn}`, 'error');
+          else toast('Rastreio ligado. Você será avisado a cada movimentação.');
+          await Promise.all([load(), loadTransit()]);
+        },
+      });
+    }
+    root.addEventListener('click', (e) => {
+      if (e.target.closest('#trkNew, [data-trk-new]')) return newTracking();
+      const it = e.target.closest('[data-open]');
+      if (it) openOrder(Number(it.dataset.open));
+    });
     let range = periodPicker($('#period'), (r) => {
       range = r;
       load().catch(showError);
@@ -186,6 +251,10 @@ export default {
     }
 
     async function openOrder(id) {
+      if (!orders.some((x) => x.id === id)) {
+        const t = transit.find((x) => x.id === id);
+        if (t) orders.push(t);
+      }
       const o = orders.find((x) => x.id === id);
       if (!o) return;
       const row = (k, v) => (v ? `<div class="kv"><span>${k}</span><b>${v}</b></div>` : '');
@@ -263,6 +332,7 @@ export default {
     $('#q').oninput = render;
     // Vindo de um aviso de entrega (?pedido=ID): abre o pedido direto.
     const wanted = Number(query().get('pedido')) || 0;
+    loadTransit().catch(() => {});
     load().then(async () => {
       if (!wanted) return;
       if (!orders.some((x) => x.id === wanted)) {
@@ -274,8 +344,13 @@ export default {
     }).catch(showError);
 
     let t;
+    let tt;
     return {
       onEvent(name, d) {
+        if (name === 'tracking' || name === 'order') {
+          clearTimeout(tt);
+          tt = setTimeout(() => loadTransit().catch(() => {}), 300);
+        }
         if (name !== 'order') return;
         const i = orders.findIndex((o) => o.id === d.order.id);
         if (i >= 0) {

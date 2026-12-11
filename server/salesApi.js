@@ -328,6 +328,13 @@ salesRouter.delete('/orders/:id/tracking', wrap(async (req, res) => {
   publish(req.user.id, 'order', { order });
   res.json({ order });
 }));
+// Entregas em andamento (qualquer período) e as entregues nos últimos 3 dias, para o bloco "Pedidos em trânsito"
+salesRouter.get('/tracking/active', (req, res) => {
+  const orders = db.prepare(`${ORDER_SELECT} WHERE o.user_id = ? AND o.tracking_code != ''
+      AND (o.tracking_status NOT IN ('delivered', 'returned') OR o.updated_at > datetime('now', '-3 days'))
+    ORDER BY CASE WHEN o.tracking_status IN ('delivered', 'returned') THEN 1 ELSE 0 END, o.updated_at DESC LIMIT 100`).all(req.user.id);
+  res.json({ orders, ready: trackingReady() });
+});
 salesRouter.post('/tracking/seen', (req, res) => {
   markSeen(req.user.id, Number(req.body?.order_id) || 0);
   res.json({ ok: true });
