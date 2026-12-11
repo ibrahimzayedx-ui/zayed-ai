@@ -1,8 +1,8 @@
 // Painel de automações (coluna ao lado do menu): busca, adicionar, importar, fluxos padrão e pastas.
 // Usado na lista de automações e no editor, como nos dois prints.
-import { api } from '../api.js?v=202612110658';
-import { icon, esc, toast, modal } from '../ui.js?v=202612110658';
-import { locale } from '../i18n.js?v=202612110658';
+import { api } from '../api.js?v=202612110710';
+import { icon, esc, toast, modal } from '../ui.js?v=202612110710';
+import { locale } from '../i18n.js?v=202612110710';
 
 const KEY = 'zayed_flow_panel';
 const prefs = () => {
@@ -81,7 +81,7 @@ export async function importFlow(ctx, flows, reload) {
  * Monta o painel em `el`. opts: { ctx, activeId, onFilter(), onChange(flows) }.
  * Devolve { reload(), flows() }.
  */
-export function mountPanel(el, { ctx, activeId = null, onFilter, onChange } = {}) {
+export function mountPanel(el, { ctx, activeId = null, onFilter, onChange, defaultsPage = false } = {}) {
   let flows = [];
   const p = prefs();
   el.classList.toggle('collapsed', !!p.panelClosed);
@@ -102,7 +102,7 @@ export function mountPanel(el, { ctx, activeId = null, onFilter, onChange } = {}
           <button class="fp-power ${panelState.onlyActive ? 'on' : ''}" data-only-active title="${panelState.onlyActive ? 'Mostrando só as ativas' : 'Mostrar só as ativas'}">${icon('power')}</button></div>
         <button class="btn btn-primary btn-block fp-add" data-add>${icon('plus')} Adicionar automação</button>
         <button class="btn btn-block fp-import" data-import>${icon('download')} Importar fluxo</button>
-        <button class="fp-defaults ${panelState.onlyDefault ? 'on' : ''}" data-only-default>${icon('star')} <span>Fluxos padrão</span></button>
+        <a class="fp-defaults ${defaultsPage ? 'on' : ''}" href="/app/automacoes/padrao" data-link>${icon('star')} <span>Fluxos padrão</span></a>
         <div class="fp-tree">
           ${groups.map((g) => {
             const closed = p.closed[g];

@@ -295,6 +295,7 @@ export function getSecret() {
 addColumn('connections', 'color TEXT');
 addColumn('connections', 'paused INTEGER NOT NULL DEFAULT 0'); // robô desligado neste número
 addColumn('connections', 'connected_at TEXT');
+addColumn('connections', 'default_flow_id INTEGER'); // fluxo padrão deste número (Automações › Fluxos padrão)
 addColumn('users', 'ref_code TEXT');
 addColumn('users', 'referred_by INTEGER');
 db.exec(`

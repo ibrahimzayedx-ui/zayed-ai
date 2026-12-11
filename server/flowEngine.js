@@ -120,7 +120,13 @@ function pickFlow(userId, text, { exactOnly = false, isNew = false, connectionId
   }
   const hit = byKeyword.find((x) => matchesStart(x.start, text));
   if (hit) return hit.flow;
-  // Cada número tem seu fluxo padrão; um padrão de "todos os números" cobre os que não têm.
+  // Fluxo padrão escolhido para este número em Automações › Fluxos padrão (o mesmo fluxo pode atender vários números).
+  if (connectionId) {
+    const chosen = db.prepare('SELECT default_flow_id FROM connections WHERE id = ? AND user_id = ?').get(connectionId, userId)?.default_flow_id;
+    const f = chosen && activeFlows(userId).find((x) => x.id === chosen);
+    if (f && trigger(startNode(parseGraph(f))) !== 'manual') return f;
+  }
+  // Sem escolha: o fluxo com estrela do número; um padrão de "todos os números" cobre os que não têm.
   const defaults = flows.filter((x) => x.flow.is_default && trigger(x.start) !== 'manual');
   return (defaults.find((x) => connectionId && Number(x.start.data?.connection_id) === connectionId) || defaults.find((x) => !Number(x.start.data?.connection_id)))?.flow || null;
 }

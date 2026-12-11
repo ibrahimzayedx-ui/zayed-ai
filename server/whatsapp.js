@@ -116,7 +116,7 @@ export function listConnections(userId) {
 }
 
 function connStatus(row) {
-  const extra = { color: row.color || null, paused: !!row.paused, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
+  const extra = { color: row.color || null, paused: !!row.paused, default_flow_id: row.default_flow_id || null, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
   if (FAKE) return { id: row.id, name: row.name, status: 'connected', qr: null, phone: row.phone || `55000000000${row.id}`, error: null, fake: true, ...extra };
   const s = state(row.id);
   return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, note: s.status === 'starting' ? s.note || null : null, ...extra };

@@ -1,8 +1,8 @@
 // Automações: painel de fluxos ao lado e a lista em linhas (arrastar para ordenar, estrela = padrão do número).
-import { api, query } from '../api.js?v=202612110658';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612110658';
-import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612110658';
-import { locale } from '../i18n.js?v=202612110658';
+import { api, query } from '../api.js?v=202612110710';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612110710';
+import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612110710';
+import { locale } from '../i18n.js?v=202612110710';
 
 export default {
   mount(root, params, ctx) {
@@ -19,7 +19,7 @@ export default {
             ${showArchived ? '' : `<div class="tip-card">
               ${icon('star')}
               <div><b>Cada número tem um fluxo padrão.</b>
-              <div>O padrão responde tudo que nenhuma palavra-chave pegou, então dois fluxos sem palavra-chave nunca brigam pela mesma mensagem. O primeiro fluxo ativado num número vira o padrão dele; para trocar, marque a estrela de outro.</div></div>
+              <div>O padrão responde tudo que nenhuma palavra-chave pegou. Escolha qual fluxo atende cada número em <a href="/app/automacoes/padrao" data-link>Fluxos padrão</a>; o mesmo fluxo pode atender vários números.</div></div>
             </div>`}
             <div class="auto-bar"><span class="muted" id="count"></span>
               ${showArchived ? '' : `<button class="btn btn-primary" id="new">${icon('plus')} Novo fluxo</button>`}</div>

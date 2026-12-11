@@ -1479,4 +1479,21 @@ body { background: radial-gradient(1200px 600px at 75% -10%, rgba(59,130,246,.10
 .attach-menu button svg:last-child:not(.am-ico svg) { width: 13px; height: 13px; margin-left: auto; opacity: .7; }
 .feat-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 2px 12px; }
 .nq-box { margin: 8px 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--text); font-size: 13px; line-height: 1.5; }
+/* Automações › Fluxos padrão */
+a.fp-defaults { text-decoration: none; }
+.fd-count { padding: 7px 14px; border: 1px solid var(--border-strong); border-radius: 999px; font-weight: 600; font-size: 13px; white-space: nowrap; align-self: flex-start; }
+.fd-row { display: flex; align-items: center; gap: 14px; padding: 16px 18px; margin-bottom: 12px; flex-wrap: wrap; }
+.fd-wa { position: relative; width: 48px; height: 48px; border-radius: 12px; display: grid; place-items: center; background: #25d366; color: #fff; flex-shrink: 0; }
+.fd-wa svg { width: 26px; height: 26px; }
+.fd-wa.on::after { content: ''; position: absolute; right: -3px; bottom: -3px; width: 13px; height: 13px; border-radius: 50%; background: #22c55e; border: 2px solid var(--surface); }
+.fd-info { display: flex; flex-direction: column; gap: 2px; min-width: 140px; flex: 1; }
+.fd-info b { font-size: 15px; }
+.fd-info span { font-size: 13px; letter-spacing: .3px; }
+.fd-status { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+.fd-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.fd-dot.ok { background: #22c55e; } .fd-dot.warn { background: #f59e0b; } .fd-dot.danger { background: #ef4444; }
+.fd-st.ok { color: #22c55e; } .fd-st.warn { color: #f59e0b; } .fd-st.danger { color: #ef4444; }
+.fd-select { width: 210px; }
+.fd-note { margin-top: 6px; }
+@media (max-width: 760px) { .fd-select { width: 100%; flex: 1 1 100%; } .fd-ok { flex: 1; } }
 

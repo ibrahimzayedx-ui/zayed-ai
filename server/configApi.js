@@ -57,8 +57,9 @@ const startOf = (graph) => {
 configRouter.get('/alerts', (req, res) => {
   const conns = wa.listConnections(req.user.id);
   const flows = db.prepare('SELECT graph FROM flows WHERE user_id = ? AND active = 1 AND archived = 0').all(req.user.id);
+  const chosen = Object.fromEntries(db.prepare('SELECT c.id, c.default_flow_id FROM connections c JOIN flows f ON f.id = c.default_flow_id AND f.active = 1 AND f.archived = 0 WHERE c.user_id = ?').all(req.user.id).map((r) => [r.id, r.default_flow_id]));
   const covers = (cid) =>
-    flows.some((f) => {
+    !!chosen[cid] || flows.some((f) => {
       const st = startOf(f.graph);
       const fc = Number(st?.data?.connection_id) || 0;
       return st && st.data?.trigger !== 'manual' && (!fc || fc === cid);
@@ -67,7 +68,7 @@ configRouter.get('/alerts', (req, res) => {
   const noFlow = conns.filter((c) => c.status === 'connected' && !c.paused && !covers(c.id));
   if (noFlow.length) {
     alerts.push({
-      id: `noflow-${noFlow.map((c) => c.id).join('-')}`, level: 'warn', action: 'Escolher fluxo', href: '/app/automacoes',
+      id: `noflow-${noFlow.map((c) => c.id).join('-')}`, level: 'warn', action: 'Escolher fluxo', href: '/app/automacoes/padrao',
       text: `${noFlow.length === 1 ? 'O número' : `${noFlow.length} números`} ${noFlow.map((c) => c.name).join(', ')} ${noFlow.length === 1 ? 'está conectado' : 'estão conectados'} sem nenhuma automação ativa. Quem mandar mensagem não recebe resposta automática.`,
     });
   }

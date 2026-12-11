@@ -549,6 +549,31 @@ function insertFlow(userId, name, graph, folder = '') {
 
 const cleanFolder = (s) => String(s || '').trim().replace(/\s+/g, ' ').slice(0, 40);
 
+// ---------- fluxos padrão: qual fluxo atende cada número ----------
+api.get('/flow-defaults', (req, res) => {
+  const flows = db.prepare('SELECT id, name, active FROM flows WHERE user_id = ? AND archived = 0 ORDER BY name COLLATE NOCASE').all(req.user.id);
+  res.json({ connections: wa.listConnections(req.user.id).map((c) => ({ id: c.id, name: c.name, phone: c.phone, status: c.status, paused: c.paused, color: c.color, default_flow_id: c.default_flow_id })),
+    flows: flows.map((f) => ({ ...f, active: !!f.active })) });
+});
+api.put('/flow-defaults/:connectionId', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'flows');
+  const conn = db.prepare('SELECT id FROM connections WHERE id = ? AND user_id = ?').get(req.params.connectionId, req.user.id);
+  if (!conn) throw fail(404, 'Número não encontrado.');
+  const flowId = Number(req.body?.flow_id) || null;
+  let activated = false;
+  if (flowId) {
+    const f = db.prepare('SELECT * FROM flows WHERE id = ? AND user_id = ? AND archived = 0').get(flowId, req.user.id);
+    if (!f) throw fail(404, 'Fluxo não encontrado.');
+    // Escolher um rascunho como padrão já liga o fluxo, senão o número ficaria sem resposta.
+    if (!f.active) {
+      db.prepare("UPDATE flows SET active = 1, updated_at = datetime('now') WHERE id = ?").run(f.id);
+      activated = true;
+    }
+  }
+  db.prepare('UPDATE connections SET default_flow_id = ? WHERE id = ?').run(flowId, conn.id);
+  res.json({ ok: true, activated });
+}));
+
 api.get('/flows', (req, res) => {
   const rows = db.prepare('SELECT * FROM flows WHERE user_id = ? ORDER BY position, updated_at DESC, id DESC').all(req.user.id);
   res.json(rows.map(flowSummary));
@@ -621,6 +646,7 @@ api.put('/flows/:id', wrap(async (req, res) => {
 api.delete('/flows/:id', wrap(async (req, res) => {
   getFlow(req.user.id, req.params.id);
   db.prepare('DELETE FROM flows WHERE id = ?').run(req.params.id);
+  db.prepare('UPDATE connections SET default_flow_id = NULL WHERE user_id = ? AND default_flow_id = ?').run(req.user.id, Number(req.params.id));
   res.json({ ok: true });
 }));
 
