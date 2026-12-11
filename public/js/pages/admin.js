@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612110114';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110114';
-import { locale } from '../i18n.js?v=202612110114';
+import { api, url, query, apiUrl } from '../api.js?v=202612110126';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612110126';
+import { locale } from '../i18n.js?v=202612110126';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -89,6 +89,7 @@ export default {
           <div class="field"><label>Access Token de produção</label><input class="input mono" type="password" name="token" autocomplete="off" spellcheck="false" placeholder="${m.source === 'painel' ? 'Deixe vazio para manter o atual' : 'APP_USR-...'}" /></div>
           <p class="hint">O token fica guardado só no servidor e não aparece de novo nesta tela. Não mande ele por chat nem e-mail.</p>
           <div class="field"><label>Public Key de produção (para cartão)</label><input class="input mono" name="public_key" autocomplete="off" spellcheck="false" value="${esc(m.public_key || '')}" placeholder="APP_USR-xxxxxxxx-xxxx-..." /></div>
+          ${m.card === undefined ? `<div class="alert">${icon('alert')} <span>O programa do servidor ainda está na versão antiga: ele não guarda a Public Key, por isso o cartão não liga. Peça para atualizar pelo GitHub <b>e reiniciar o Zayed AI no servidor</b>. Depois, cole a Public Key de novo e salve.</span></div>` : ''}
           <p class="hint">${m.card ? `${icon('check', 'mini')} Cartão ligado no checkout.` : 'Sem a Public Key, o checkout aceita só Pix.'} A Public Key não é segredo: ela serve para mostrar o formulário de cartão do Mercado Pago.</p>
           <div class="mp-actions"><button class="btn btn-primary" type="submit">${m.source === 'painel' ? 'Trocar token' : 'Conferir e salvar'}</button>
             ${m.source === 'painel' ? '<button class="btn btn-ghost btn-danger" type="button" data-mpdel>Remover token</button>' : ''}</div>

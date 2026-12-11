@@ -1894,4 +1894,7 @@ export const EN = {
   "Finalizar assinatura": "Complete subscription",
   "Finalizar compra": "Complete purchase",
   "Voltar ao painel": "Back to panel",
+  "O programa do servidor ainda está na versão antiga: ele não guarda a Public Key, por isso o cartão não liga. Peça para atualizar pelo GitHub": "The server program is still the old version: it does not store the Public Key, so cards stay off. Ask for a GitHub update",
+  "e reiniciar o Zayed AI no servidor": "and a restart of Zayed AI on the server",
+  ". Depois, cole a Public Key de novo e salve.": ". Then paste the Public Key again and save.",
 };
