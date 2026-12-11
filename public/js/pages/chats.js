@@ -1,7 +1,7 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612102301';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102301';
-import { dispatchFlow } from '../dispatch.js?v=202612102301';
+import { api, auth, apiUrl, url } from '../api.js?v=202612102310';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612102310';
+import { dispatchFlow } from '../dispatch.js?v=202612102310';
 
 const TABS = [
   ['all', 'Todas'],
@@ -126,36 +126,63 @@ export default {
         return { mode: 'return', muted: false };
       }
     })();
+    // O som só pode ser ligado quando há aviso ("quando o lead voltar" ou "a cada mensagem").
     const paintNotify = () => {
+      const off = np.mode === 'none';
+      const silent = off || np.muted;
       $('#notifyMode').value = np.mode;
-      $('#mute').innerHTML = icon(np.muted ? 'bellOff' : 'bell');
-      $('#mute').classList.toggle('on', np.muted);
-      $('#mute').title = np.muted ? 'Som desligado (clique para ligar)' : 'Som ligado (clique para silenciar)';
+      $('#mute').innerHTML = icon(silent ? 'bellOff' : 'bell');
+      $('#mute').classList.toggle('on', silent);
+      $('#mute').disabled = off;
+      $('#mute').title = off ? 'Escolha quando avisar para poder ligar o som'
+        : np.muted ? 'Som desligado (clique para ligar)' : 'Som ligado (clique para silenciar)';
       localStorage.setItem(NKEY, JSON.stringify(np));
     };
     paintNotify();
     $('#notifyMode').onchange = (e) => {
       np.mode = e.target.value;
       paintNotify();
+      if (np.mode !== 'none' && !np.muted) beep();
       if (np.mode !== 'none' && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
     };
     $('#mute').onclick = () => {
+      if (np.mode === 'none') return;
       np.muted = !np.muted;
       paintNotify();
+      if (!np.muted) beep(); // ligou: toca uma vez para a pessoa ouvir como é
     };
     let actx = null;
+    // O navegador só deixa tocar som depois de um clique na página: prepara o áudio no primeiro clique.
+    const unlock = () => {
+      try { actx ||= new AudioContext(); actx.resume?.(); } catch {}
+    };
+    document.addEventListener('pointerdown', unlock, { once: true });
+    // Aviso curto em duas notas ("ding-dong"), no estilo do aviso de chegada do metrô.
     function beep() {
       try {
         actx ||= new AudioContext();
-        const o = actx.createOscillator();
-        const g = actx.createGain();
-        o.frequency.value = 880;
-        g.gain.setValueAtTime(0.0001, actx.currentTime);
-        g.gain.exponentialRampToValueAtTime(0.2, actx.currentTime + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, actx.currentTime + 0.35);
-        o.connect(g).connect(actx.destination);
-        o.start();
-        o.stop(actx.currentTime + 0.4);
+        if (actx.state === 'suspended') actx.resume?.();
+        const t0 = actx.currentTime + 0.02;
+        const out = actx.createGain();
+        out.gain.value = 0.22;
+        out.connect(actx.destination);
+        const bell = (freq, at, len) => {
+          // Som de sino: a nota mais dois harmônicos fracos, ataque rápido e queda suave.
+          for (const [mult, vol] of [[1, 1], [2, 0.28], [3.01, 0.08]]) {
+            const o = actx.createOscillator();
+            const g = actx.createGain();
+            o.type = 'sine';
+            o.frequency.value = freq * mult;
+            g.gain.setValueAtTime(0.0001, at);
+            g.gain.exponentialRampToValueAtTime(vol, at + 0.015);
+            g.gain.exponentialRampToValueAtTime(0.0001, at + len);
+            o.connect(g).connect(out);
+            o.start(at);
+            o.stop(at + len + 0.05);
+          }
+        };
+        bell(659.25, t0, 0.55); // mi
+        bell(523.25, t0 + 0.26, 0.75); // dó
       } catch {}
     }
     // "Quando o lead voltar": conversa nova ou que estava parada há mais de 1 hora.

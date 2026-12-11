@@ -1592,4 +1592,5 @@ export const EN = {
   "{0} de {1} número do seu plano": "{0} of {1} number on your plan",
   "{0} de {1} números do seu plano": "{0} of {1} numbers on your plan",
   "O teste grátis permite 1 número. Assine um plano com mais números para conectar outro.": "The free trial allows 1 number. Subscribe to a plan with more numbers to connect another.",
+  "Escolha quando avisar para poder ligar o som": "Choose when to notify to turn the sound on",
 };
