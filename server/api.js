@@ -313,7 +313,7 @@ api.get('/quick-replies', (req, res) => {
 });
 
 function checkQuickReply(req, { shortcut, body, mediaId, profileId }, id = 0) {
-  if (!body.trim() && !mediaId) throw fail(400, 'Escreva o texto ou escolha um arquivo.');
+  if (!body.trim() && !mediaId) throw fail(400, 'Escreva a mensagem do atalho no campo Conteúdo.');
   if (mediaId && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(mediaId, req.user.id)) throw fail(400, 'Arquivo não encontrado.');
   if (profileId) ownProfile(req.user.id, profileId);
   if (db.prepare('SELECT 1 FROM quick_replies WHERE user_id = ? AND shortcut = ? AND id != ?').get(req.user.id, shortcut, id)) {

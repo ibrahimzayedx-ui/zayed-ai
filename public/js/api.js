@@ -1,5 +1,5 @@
 // Acesso à API do Zayed AI.
-import './i18n.js?v=202612102310';
+import './i18n.js?v=202612102316';
 const TOKEN_KEY = 'zayed_token';
 const USER_KEY = 'zayed_user';
 

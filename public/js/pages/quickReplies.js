@@ -1,7 +1,7 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612102310';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102310';
+import { api, auth, apiUrl } from '../api.js?v=202612102316';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612102316';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
@@ -208,7 +208,8 @@ export default {
       <div class="field"><label>Conteúdo</label>
         <textarea class="textarea" name="body" rows="6" placeholder="Digite a mensagem aqui...">${esc(r.body || '')}</textarea>
         <div class="var-chips">${VARS.map((v) => `<button type="button" class="chip" data-var="${v}">{{${v}}}</button>`).join('')}</div>
-        <span class="hint">As variáveis são trocadas pelos dados do contato.</span></div>`}
+        <span class="hint">As variáveis são trocadas pelos dados do contato.</span>
+        <span class="hint">Para um atalho com arquivo, use as abas <b>Áudios</b>, <b>Fotos e vídeos</b> ou <b>Documentos</b>.</span></div>`}
       <div class="field"><label>Perfil</label>
         <select class="select" name="profile_id">${profiles.map((p) => `<option value="${p.id}" ${p.id === (r.profile_id || current()?.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
     };
@@ -270,7 +271,9 @@ export default {
         body: form(r, t),
         confirm: r ? 'Salvar' : 'Adicionar',
         onConfirm: async (f) => {
-          if (t !== 'text' && !f.media_id.value) throw new Error('Escolha um arquivo.');
+          if (!slug(f.shortcut.value)) { f.shortcut.focus(); throw new Error('Dê um título ao atalho.'); }
+          if (t === 'text' && !f.body.value.trim()) { f.body.focus(); throw new Error('Escreva a mensagem do atalho no campo Conteúdo.'); }
+          if (t !== 'text' && !f.media_id.value) throw new Error('Clique na caixa acima para escolher o arquivo.');
           const body = { shortcut: f.shortcut.value, body: t === 'text' ? f.body.value : (r?.body || ''), media_id: f.media_id?.value ? Number(f.media_id.value) : null, profile_id: Number(f.profile_id.value) };
           await api(r ? `/quick-replies/${r.id}` : '/quick-replies', { method: r ? 'PATCH' : 'POST', body });
           profileId = body.profile_id;
