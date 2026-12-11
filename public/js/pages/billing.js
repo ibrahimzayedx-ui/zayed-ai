@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102243';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612102243';
-import { locale } from '../i18n.js?v=202612102243';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612102246';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612102246';
+import { locale } from '../i18n.js?v=202612102246';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const short = (n) => (n >= 1e6 ? `${num(Math.round(n / 1e5) / 10)}M` : n >= 1000 ? `${num(Math.round(n / 100) / 10)}k` : num(n)).replace(/[,.]0([kM])$/, '$1');
@@ -30,31 +30,82 @@ function statusCard(b) {
 // ---------- Meu plano ----------
 export const myPlan = {
   mount(root) {
-    root.innerHTML = `<div class="page">${head('Meu plano', 'Sua assinatura, o que está usando e quantos tokens de voz restam.')}
+    root.innerHTML = `<div class="page">${head('Meu plano', 'Sua assinatura, o que a conta está usando e os pagamentos feitos.')}
       <div id="body"><div class="loading">Carregando…</div></div></div>`;
-    api('/billing').then((b) => {
+    Promise.all([api('/billing'), api('/billing/payments').catch(() => [])]).then(([b, pays]) => {
       const L = b.limits;
-      const lim = (v) => (v >= 9999 ? 'sem limite' : num(v));
-      const bar = (label, ic, used, max, note) => `
-        <div class="card card-pad usage">
-          <div class="u-top">${icon(ic)}<span>${label}</span></div>
-          <div class="u-num"><b>${num(used)}</b> <span class="muted">de ${lim(max)}</span></div>
-          ${max < 9999 ? `<div class="u-bar"><span style="width:${max ? Math.min(100, (used / max) * 100) : 100}%"></span></div>` : ''}
-          <div class="muted small">${note}</div>
+      const U = b.usage;
+      const paid = pays.filter((p) => p.status === 'paid');
+      const last = paid[0];
+      const total = paid.reduce((n, p) => n + (p.amount_cents || 0), 0);
+      const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
+      const longDate = (s) => parseDate(s).toLocaleDateString(locale(), { day: 'numeric', month: 'short', year: 'numeric' });
+
+      // Situação do plano: o selo e o quanto falta.
+      const badge = b.unlimited ? ['ok', 'sparkle', 'Sem limites']
+        : !b.active ? ['danger', 'alert', b.trial_ended ? 'Teste encerrado' : 'Vencido']
+        : b.days_left <= 3 ? ['warn', 'alert', 'Vence em breve']
+        : ['ok', 'check', b.trial ? 'Em teste' : 'Ativo'];
+      const name = b.unlimited ? (b.principal ? 'Administrador principal' : b.super ? 'Administrador da plataforma' : 'Conta liberada')
+        : b.trial ? 'Teste grátis' : b.plan ? esc(b.plan.name) : 'Sem plano';
+      const left = !b.active || b.unlimited ? '' : b.hours_left <= 24 ? `Faltam ${b.hours_left} ${b.hours_left === 1 ? 'hora' : 'horas'}` : `Faltam ${b.days_left} ${b.days_left === 1 ? 'dia' : 'dias'}`;
+      const price = b.unlimited || b.trial || !b.plan ? '—' : `${b.plan.price}<span>/mês</span>`;
+
+      const tile = (ic, label, value, max, note) => `
+        <div class="mp-tile">
+          <div class="mp-tile-top"><span class="mp-tile-ico">${icon(ic)}</span><span>${label}</span></div>
+          <div class="mp-tile-num"><b>${value}</b>${max != null ? `<span>/ ${max >= 9999 ? '∞' : num(max)}</span>` : ''}</div>
+          ${max != null && max < 9999 ? `<div class="u-bar ${Number(String(value).replace(/\D/g, '')) >= max ? 'full' : ''}"><span style="width:${max ? Math.min(100, (Number(String(value).replace(/\D/g, '')) / max) * 100) : 100}%"></span></div>` : ''}
+          <div class="mp-tile-note">${note}</div>
         </div>`;
-      root.querySelector('#body').innerHTML = `${statusCard(b)}
-        <div class="usage-grid">
-          ${bar('Números de WhatsApp', 'whatsapp', b.usage.connections, L.connections, 'Conectados nesta conta.')}
-          ${bar('Pessoas na equipe', 'headset', b.usage.members, L.members, 'Contando você.')}
-          ${bar('Vozes clonadas', 'mic', b.usage.voices, L.voice ? L.voices : 0, L.voice ? 'Agentes de voz.' : 'Seu plano não inclui voz.')}
-          <div class="card card-pad usage">
-            <div class="u-top">${icon('sparkle')}<span>Tokens de voz</span></div>
-            <div class="u-num"><b>${b.unlimited ? '∞' : num(b.tokens.total)}</b></div>
-            <div class="muted small">${b.unlimited ? 'Sem gasto de tokens.' : `${num(b.tokens.plan)} do plano + ${num(b.tokens.extra)} extras`}</div>
-            ${b.unlimited ? '' : '<a class="btn btn-sm" style="margin-top:10px" href="/app/configuracoes/creditos" data-link>Comprar tokens</a>'}
+      const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+
+      root.querySelector('#body').innerHTML = `
+        <div class="card mp-hero">
+          <div class="mp-hero-top">
+            <div>
+              <div class="mp-kicker">Seu plano</div>
+              <h2 class="mp-name">${name}</h2>
+              <span class="badge ${badge[0]} mp-badge">${icon(badge[1], 'mini')} ${badge[2]}</span>
+            </div>
+            <div class="mp-price">
+              <div class="mp-price-val">${price}</div>
+              <div class="muted small">último pagamento</div>
+              <div class="mp-last">${last ? `${brl(last.amount_cents)} em ${date(last.paid_at || last.created_at)}` : 'sem cobrança registrada'}</div>
+            </div>
+          </div>
+          ${b.unlimited ? '' : `<div class="mp-renew">
+            <div><div class="muted">${b.active ? (b.trial ? 'O teste termina em' : 'Renova em') : 'Venceu em'}</div><div class="muted small">${left}</div></div>
+            <b>${b.plan_until ? longDate(b.plan_until) : '—'}</b>
+          </div>`}
+          <div class="mp-actions">
+            <a class="btn btn-primary" href="/app/configuracoes/assinatura" data-link>${icon('trend')} Ver planos e assinatura</a>
+            ${b.unlimited ? '' : `<a class="btn" href="/app/configuracoes/assinatura" data-link>${icon('plus')} Comprar mais números</a>`}
           </div>
         </div>
-        <p class="muted small">1 token = 1 caractere transformado em áudio. Clonar uma voz custa ${num(b.clone_cost)} tokens. Áudios com texto repetido não gastam de novo.</p>`;
+
+        <div class="card card-pad">
+          <h2 class="mp-h">${icon('chart')} Uso da conta</h2>
+          <div class="mp-tiles">
+            ${tile('wifi', 'Números conectados', num(U.connections), L.connections,
+              !U.connections ? 'nenhum número ainda' : U.connected === U.connections ? 'todos conectados' : `${num(U.connected)} de ${num(U.connections)} conectados`)}
+            ${tile('flow', 'Automações ativas', num(U.flows_active), null, plural(U.flows, 'automação criada', 'automações criadas'))}
+            ${tile('contact', 'Contatos', num(U.contacts), null, plural(U.tags, 'etiqueta criada', 'etiquetas criadas'))}
+            ${tile('mic', 'Tokens de áudio', b.unlimited ? '∞' : short(b.tokens.total), null,
+              b.unlimited ? 'sem gasto de tokens' : b.tokens.extra ? `${short(b.tokens.plan)} do plano + ${short(b.tokens.extra)} comprados` : 'incluídos no plano')}
+          </div>
+          ${b.unlimited ? '' : '<a class="btn btn-sm mp-buy-tokens" href="/app/configuracoes/creditos" data-link>Comprar tokens de áudio</a>'}
+        </div>
+
+        <div class="card card-pad">
+          <div class="mp-pay-head">
+            <h2 class="mp-h">${icon('list')} Pagamentos</h2>
+            <div class="mp-totals"><div><span>Total pago</span><b>${brl(total)}</b></div><div><span>Compras</span><b>${num(paid.length)}</b></div></div>
+          </div>
+          ${pays.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Data</th><th>Descrição</th><th>Valor</th><th>Situação</th></tr></thead><tbody>
+            ${pays.map((p) => `<tr><td>${date(p.created_at)}</td><td>${esc(p.description)}</td><td>${p.amount}</td><td>${payBadge(p)}</td></tr>`).join('')}</tbody></table></div>`
+            : `<div class="empty"><div><div class="icon-wrap">${icon('list')}</div><h3>Nenhum pagamento ainda</h3><div class="small">Quando você assinar um plano ou comprar tokens, aparece aqui.</div></div></div>`}
+        </div>`;
     }).catch((e) => (root.querySelector('#body').textContent = e.message));
   },
 };

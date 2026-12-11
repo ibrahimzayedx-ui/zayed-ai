@@ -448,6 +448,11 @@ billingRouter.get('/billing', (req, res) => {
       connections: db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(req.user.id).n,
       members: 1 + db.prepare('SELECT COUNT(*) AS n FROM users WHERE account_id = ?').get(req.user.id).n,
       voices: db.prepare('SELECT COUNT(*) AS n FROM voices WHERE user_id = ?').get(req.user.id)?.n || 0,
+      connected: db.prepare("SELECT COUNT(*) AS n FROM connections WHERE user_id = ? AND status = 'connected'").get(req.user.id).n,
+      flows: db.prepare('SELECT COUNT(*) AS n FROM flows WHERE user_id = ? AND archived = 0').get(req.user.id).n,
+      flows_active: db.prepare('SELECT COUNT(*) AS n FROM flows WHERE user_id = ? AND archived = 0 AND active = 1').get(req.user.id).n,
+      contacts: db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE user_id = ?').get(req.user.id).n,
+      tags: db.prepare('SELECT COUNT(*) AS n FROM tags WHERE user_id = ?').get(req.user.id).n,
     },
   });
 });
