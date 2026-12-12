@@ -342,13 +342,11 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
     acc.push(...(a.data || []).map(metrics));
     const p = await cachedGraph(r.token, `${uid}|${src}|${prevFrom}|${prevTo}|acc`, `/${src}/insights`, { ...lvl, fields: FIELDS, time_range: { since: prevFrom, until: prevTo }, _prev: 1 }).catch(() => ({ data: [] }));
     prev.push(...(p.data || []).map(metrics));
-    const d = await cachedGraph(r.token, `${k}|day`, `/${src}/insights`, { ...lvl, fields: 'spend,impressions,clicks,inline_link_clicks,actions', time_range: range, time_increment: '1', limit: '400' });
+    const d = await cachedGraph(r.token, `${k}|day2`, `/${src}/insights`, { ...lvl, fields: 'spend,impressions,reach,clicks,inline_link_clicks,actions', time_range: range, time_increment: '1', limit: '400' });
     for (const x of d.data || []) {
       const m = metrics(x);
-      const cur = daily.get(x.date_start) || { day: x.date_start, spend: 0, conversations: 0, leads: 0, clicks: 0 };
-      cur.spend += m.spend;
-      cur.conversations += m.conversations;
-      cur.leads += m.leads;
+      const cur = daily.get(x.date_start) || { day: x.date_start, spend: 0, impressions: 0, reach: 0, conversations: 0, leads: 0, clicks: 0, link_clicks: 0, engagement: 0, purchases: 0, qualified: 0, sales: 0, revenue: 0 };
+      for (const f of ['spend', 'impressions', 'reach', 'conversations', 'leads', 'link_clicks', 'engagement', 'purchases']) cur[f] += m[f];
       cur.clicks += m.link_clicks || m.clicks;
       daily.set(x.date_start, cur);
     }
@@ -365,9 +363,9 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
   }
 
   // O que aconteceu no Zayed AI: leads qualificados (marcados como lead) e vendas pagas, por anúncio.
-  const contactsAll = db.prepare(`SELECT id, ad_id, is_lead FROM contacts WHERE user_id = ? AND ad_id IS NOT NULL AND date(ad_at, ?) BETWEEN ? AND ?`).all(uid, mod, from, to);
-  const orders = db.prepare(`SELECT o.amount_cents, o.utm_campaign, o.utm_content, o.utm_term, c.ad_id FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id
-    WHERE o.user_id = ? AND o.status = 'paid' AND date(o.paid_at, ?) BETWEEN ? AND ?`).all(uid, mod, from, to);
+  const contactsAll = db.prepare(`SELECT id, ad_id, is_lead, date(ad_at, ?) AS day FROM contacts WHERE user_id = ? AND ad_id IS NOT NULL AND date(ad_at, ?) BETWEEN ? AND ?`).all(mod, uid, mod, from, to);
+  const orders = db.prepare(`SELECT o.amount_cents, date(o.paid_at, ?) AS day, o.utm_campaign, o.utm_content, o.utm_term, c.ad_id FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id
+    WHERE o.user_id = ? AND o.status = 'paid' AND date(o.paid_at, ?) BETWEEN ? AND ?`).all(mod, uid, mod, from, to);
   for (const a of all) Object.assign(a, { qualified: 0, from_ads: 0, sales: 0, revenue: 0 });
   const byId = new Map(all.map((a) => [a.id, a]));
   const contacts = [];
@@ -375,6 +373,7 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
     const a = byId.get(String(c.ad_id));
     if (target && !(a && inScope(a))) continue;
     contacts.push(c);
+    if (c.is_lead && daily.get(c.day)) daily.get(c.day).qualified++;
     if (!a) continue;
     a.from_ads++;
     if (c.is_lead) a.qualified++;
@@ -385,7 +384,12 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
     const a = (o.ad_id && byId.get(String(o.ad_id))) || (tags.length ? all.find((x) => tags.some((t) => String(t).includes(x.id) || (norm(x.name).length > 3 && norm(t) === norm(x.name)))) : null);
     if (a) { a.sales++; a.revenue += o.amount_cents; }
     const fromAds = target ? a && inScope(a) : a || o.ad_id || tags.some((t) => /fb|facebook|insta|meta|\d{8,}/i.test(t));
-    if (fromAds) { sales++; revenue += o.amount_cents; }
+    if (fromAds) {
+      sales++;
+      revenue += o.amount_cents;
+      const dd = daily.get(o.day);
+      if (dd) { dd.sales++; dd.revenue += o.amount_cents; }
+    }
   }
 
   // Árvore campanha › conjunto › anúncio (sempre da conta toda, para escolher o que analisar).
@@ -427,7 +431,7 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
   return {
     connected: true,
     totals: total, previous: before,
-    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)).map((x) => kpis({ ...x, frequency: undefined })),
     creatives,
     tips: tips.slice(0, 8),
     tree,

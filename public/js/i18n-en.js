@@ -2143,4 +2143,12 @@ export const EN = {
   "Conjunto": "Ad set",
   "Anúncio": "Ad",
   "Custo/conversa": "Cost/conversation",
+  "Dia a dia": "Day by day",
+  "Melhor dia": "Best day",
+  "Resultado mais barato": "Cheapest result",
+  "Melhor dia da semana": "Best weekday",
+  "Dia mais caro": "Most expensive day",
+  "Por dia da semana": "By weekday",
+  "Melhor dia em:": "Best day by:",
+  "Impressões": "Impressions",
 };

@@ -1,10 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openMetaAds } from '../metaAds.js?v=202612120933';
-import { openExtensionModal } from '../extension.js?v=202612120933';
-import { api, auth, query } from '../api.js?v=202612120933';
-import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120933';
-import { periodPicker, periodLabel } from '../period.js?v=202612120933';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120933';
+import { openMetaAds } from '../metaAds.js?v=202612120940';
+import { openExtensionModal } from '../extension.js?v=202612120940';
+import { api, auth, query } from '../api.js?v=202612120940';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120940';
+import { periodPicker, periodLabel } from '../period.js?v=202612120940';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120940';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -135,6 +135,61 @@ export default {
     try { scope = JSON.parse(sessionStorage.getItem('zTrafScope') || 'null'); } catch { scope = null; }
     const saveScope = (v) => { scope = v; v ? sessionStorage.setItem('zTrafScope', JSON.stringify(v)) : sessionStorage.removeItem('zTrafScope'); };
     const open = new Set();
+    let sub = 'metricas'; // aba dentro do tráfego: métricas ou dia a dia
+    let dayKey = 'conversations';
+    let daySort = { k: 'day', dir: -1 };
+    const WD = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+    const WDF = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+    const RES = {
+      conversations: { label: 'Conversas', cost: 'cost_conversation' },
+      leads: { label: 'Leads', cost: 'cpl' },
+      clicks: { label: 'Cliques no link', cost: 'cpc' },
+      qualified: { label: 'Leads qualificados', cost: 'cost_qualified' },
+      sales: { label: 'Vendas', cost: 'cpa' },
+    };
+    const wdOf = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+    const dLabel = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+    function daysHtml(t) {
+      const rows = t.daily.filter((d) => d.spend || d.impressions);
+      if (!rows.length) return '<div class="card card-pad"><div class="empty small"><div>Sem veiculação no período.</div></div></div>';
+      const R = RES[dayKey];
+      const val = (d) => Number(d[dayKey] || 0);
+      const costOf = (d) => (val(d) ? d.spend / val(d) : null);
+      const withRes = rows.filter((d) => val(d) > 0);
+      const best = [...rows].sort((a, b) => val(b) - val(a) || a.spend - b.spend)[0];
+      const cheap = [...withRes].sort((a, b) => costOf(a) - costOf(b))[0];
+      const worst = rows.filter((d) => d.spend > 0).sort((a, b) => (costOf(b) ?? Infinity) - (costOf(a) ?? Infinity))[0];
+      const top3 = new Set([...withRes].sort((a, b) => val(b) - val(a)).slice(0, 3).map((d) => d.day));
+      // Dias da semana: média por dia.
+      const wd = WD.map((_, i) => ({ i, n: 0, spend: 0, res: 0 }));
+      for (const d of rows) { const w = wd[wdOf(d.day)]; w.n++; w.spend += d.spend; w.res += val(d); }
+      const wdUsed = wd.filter((w) => w.n);
+      const bestWd = [...wdUsed].sort((a, b) => b.res / b.n - a.res / a.n)[0];
+      const maxWd = Math.max(1, ...wdUsed.map((w) => w.res / w.n));
+      const cols = [['day', 'Dia'], ['spend', 'Gasto'], ['impressions', 'Impressões'], ['clicks', 'Cliques'], ['ctr', 'CTR'], ['cpc', 'CPC'], ['cpm', 'CPM'], ['conversations', 'Conversas'], ['cost_conversation', 'Custo/conversa'], ['leads', 'Leads'], ['qualified', 'Qualificados'], ['sales', 'Vendas']];
+      const sorted = [...rows].sort((a, b) => {
+        const k = daySort.k;
+        if (k === 'day') return daySort.dir * a.day.localeCompare(b.day);
+        return daySort.dir * ((a[k] ?? -Infinity) - (b[k] ?? -Infinity));
+      });
+      const fmt = (k, v) => (['spend'].includes(k) ? money(v) : ['cpc', 'cpm', 'cost_conversation'].includes(k) ? cost(v) : k === 'ctr' ? pctf(v) : num(v));
+      return `
+        <div class="seg-row"><span class="muted small">Melhor dia em:</span><div id="dayKey">${Object.entries(RES).map(([k, x]) => `<button type="button" data-daykey="${k}" class="${k === dayKey ? 'on' : ''}">${x.label}</button>`).join('')}</div></div>
+        <div class="stats">
+          ${tcard('Melhor dia', best && val(best) ? `${dLabel(best.day)} <small class="muted">${WD[wdOf(best.day)]}</small>` : '—', best && val(best) ? `${num(val(best))} ${R.label.toLowerCase()} · ${money(best.spend)}` : `nenhum dia com ${R.label.toLowerCase()}`)}
+          ${tcard('Resultado mais barato', cheap ? `${dLabel(cheap.day)} <small class="muted">${WD[wdOf(cheap.day)]}</small>` : '—', cheap ? `${cost(costOf(cheap))} por ${R.label.toLowerCase().replace(/s$/, '')}` : 'sem resultado no período')}
+          ${tcard('Melhor dia da semana', bestWd && bestWd.res ? WDF[bestWd.i] : '—', bestWd && bestWd.res ? `média de ${dec(bestWd.res / bestWd.n, 1)} ${R.label.toLowerCase()} por dia` : 'sem resultado no período')}
+          ${tcard('Dia mais caro', worst ? `${dLabel(worst.day)} <small class="muted">${WD[wdOf(worst.day)]}</small>` : '—', worst ? (val(worst) ? `${cost(costOf(worst))} por resultado` : `${money(worst.spend)} gastos sem ${R.label.toLowerCase()}`) : '—')}
+        </div>
+        <div class="grid-2 grid-wide">
+          <div class="card card-pad"><h2>${esc(R.label)} por dia</h2>${dayBars(daysOf(t.period.from, t.period.to, t.daily), [{ key: dayKey, label: R.label, color: SERIES.green }], dayKey === 'sales' ? {} : {})}</div>
+          <div class="card card-pad"><h2>Por dia da semana</h2><p class="card-sub">Média de ${esc(R.label.toLowerCase())} por dia.</p>
+            <div class="wd-list">${wd.map((w) => `<div class="wd-row ${bestWd && w.i === bestWd.i && w.res ? 'best' : ''}"><span>${WD[w.i]}</span><div class="wd-bar"><i style="width:${w.n ? Math.round(((w.res / w.n) / maxWd) * 100) : 0}%"></i></div><b>${w.n ? dec(w.res / w.n, 1) : '—'}</b><small class="muted">${w.n ? `${cost(w.res ? w.spend / w.res : null)} cada` : 'sem veiculação'}</small></div>`).join('')}</div></div>
+        </div>
+        <div class="card card-pad"><h2>Dia a dia</h2><p class="card-sub">Clique no nome da coluna para ordenar. ${icon('star')} = os 3 dias com mais ${esc(R.label.toLowerCase())}.</p>
+          <div class="table-wrap"><table class="table day-table"><thead><tr>${cols.map(([k, l]) => `<th data-dsort="${k}" class="${daySort.k === k ? 'on' : ''}">${l}${daySort.k === k ? (daySort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+          <tbody>${sorted.map((d) => `<tr class="${top3.has(d.day) ? 'top' : ''} ${d.spend > 0 && !val(d) ? 'zero' : ''}">${cols.map(([k]) => k === 'day' ? `<td>${top3.has(d.day) ? icon('star') : ''}<b>${dLabel(d.day)}</b> <small class="muted">${WD[wdOf(d.day)]}</small></td>` : `<td class="${k === dayKey ? 'hl' : ''}">${fmt(k, d[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+    }
     const LVL = { campaign: 'Campanha', adset: 'Conjunto', ad: 'Anúncio' };
     function treeHtml(tree, campSales) {
       if (!tree.length) return '<div class="empty small"><div>Nenhuma campanha com veiculação no período.</div></div>';
@@ -197,6 +252,9 @@ export default {
             ${S && S.level !== 'campaign' ? `<span class="muted small">${esc(S.campaign || '')}${S.level === 'ad' ? ` › ${esc(S.adset || '')}` : ''}</span>` : ''}</div></div>
           <div class="scope-act">${S ? '<button type="button" class="btn btn-sm" data-scope-all>Ver a conta toda</button>' : ''}<button type="button" class="btn btn-sm btn-primary" data-pickscope>${icon('filter')} Escolher campanha, conjunto ou anúncio</button></div>
         </div>
+        <div class="sub-tabs" id="trSub"><button type="button" data-sub="metricas" class="${sub === 'metricas' ? 'on' : ''}">${icon('chart')} Métricas</button><button type="button" data-sub="dias" class="${sub === 'dias' ? 'on' : ''}">${icon('calendar')} Dia a dia</button></div>
+        <div id="trDays" ${sub === 'dias' ? '' : 'hidden'}>${sub === 'dias' ? daysHtml(t) : ''}</div>
+        <div id="trMet" ${sub === 'metricas' ? '' : 'hidden'}>
         ${t.tips.length ? `<div class="card card-pad tips"><h2>${icon('zap')} O que fazer agora</h2><ul>${t.tips.map((x) => `<li class="tip-${x.level}">${esc(x.text)}</li>`).join('')}</ul></div>` : ''}
         <h3 class="sec-title">Investimento e entrega</h3>
         <div class="stats">
@@ -234,7 +292,26 @@ export default {
           <div id="treeBox">${treeHtml(t.tree, campSales)}</div></div>
         <div class="card card-pad"><h2>Criativos${S ? ` <span class="muted small">· ${esc(S.name || '')}</span>` : ''}</h2><p class="card-sub">Quais anúncios estão funcionando melhor. Qualificados e vendas vêm do Zayed AI (contato que chegou pelo anúncio ou venda com a UTM dele).</p>
           <div id="crBox">${creativesHtml(t.creatives)}</div></div>
-        <p class="hint">Para a venda contar na campanha e no anúncio, use <b>utm_campaign={{campaign.name}}&amp;utm_content={{ad.id}}</b> nos links dos anúncios.</p>`;
+        <p class="hint">Para a venda contar na campanha e no anúncio, use <b>utm_campaign={{campaign.name}}&amp;utm_content={{ad.id}}</b> nos links dos anúncios.</p>
+        </div>`;
+      const showSub = (v) => {
+        sub = v;
+        root.querySelectorAll('#trSub [data-sub]').forEach((b) => b.classList.toggle('on', b.dataset.sub === v));
+        $('#trMet').hidden = v !== 'metricas';
+        $('#trDays').hidden = v !== 'dias';
+        if (v === 'dias') $('#trDays').innerHTML = daysHtml(t);
+      };
+      $('#trSub').onclick = (e) => { const b = e.target.closest('[data-sub]'); if (b) showSub(b.dataset.sub); };
+      $('#trDays').onclick = (e) => {
+        const k = e.target.closest('[data-daykey]');
+        if (k) { dayKey = k.dataset.daykey; return showSub('dias'); }
+        const h = e.target.closest('[data-dsort]');
+        if (h) {
+          const key = h.dataset.dsort;
+          daySort = daySort.k === key ? { k: key, dir: -daySort.dir } : { k: key, dir: key === 'day' || /^c(pc|pm|ost)/.test(key) ? 1 : -1 };
+          showSub('dias');
+        }
+      };
       $('#treeBox').onclick = (e) => {
         const tg = e.target.closest('[data-tog]');
         if (tg) {
@@ -252,7 +329,7 @@ export default {
         b.textContent = 'Carregando…';
         load().catch(showError);
       };
-      $('[data-pickscope]').onclick = () => $('#treeCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('[data-pickscope]').onclick = () => { showSub('metricas'); $('#treeCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
       const all = $('[data-scope-all]');
       if (all) all.onclick = () => { saveScope(null); load().catch(showError); };
       $('#crBox').onclick = (e) => {

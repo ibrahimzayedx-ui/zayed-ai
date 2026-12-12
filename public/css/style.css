@@ -1718,3 +1718,30 @@ a.fp-defaults { text-decoration: none; }
 .tr-dot { width: 24px; flex-shrink: 0; }
 
 .tree-table tr.sel td:first-child { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface); }
+/* Tráfego pago: abas Métricas / Dia a dia */
+.sub-tabs { display: flex; gap: 6px; margin: 0 0 14px; }
+.sub-tabs button { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px; border-radius: 10px; border: 1px solid transparent; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
+.sub-tabs button:hover { background: var(--surface); color: var(--text); }
+.sub-tabs button.on { background: var(--accent-soft); color: var(--text); border-color: rgba(59,130,246,.35); }
+.sub-tabs button .icon { width: 17px; height: 17px; }
+.sub-tabs button.on .icon { color: var(--accent-strong); }
+.seg-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+#dayKey { display: flex; flex-wrap: wrap; gap: 6px; }
+#dayKey button { padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border); background: var(--bg-2); color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+#dayKey button.on { background: var(--accent-soft); color: var(--accent-strong); border-color: var(--accent); }
+.wd-list { display: grid; gap: 8px; margin-top: 8px; }
+.wd-row { display: grid; grid-template-columns: 38px 1fr 44px 110px; align-items: center; gap: 10px; font-size: 13.5px; padding: 4px 6px; border-radius: 8px; }
+.wd-row.best { background: rgba(52, 211, 153, .1); }
+.wd-bar { height: 10px; border-radius: 99px; background: var(--bg-2); overflow: hidden; }
+.wd-bar i { display: block; height: 100%; border-radius: 99px; background: var(--accent); }
+.wd-row.best .wd-bar i { background: #34d399; }
+.wd-row b { text-align: right; }
+.day-table th { cursor: pointer; white-space: nowrap; user-select: none; }
+.day-table th.on { color: var(--accent-strong); }
+.day-table td { white-space: nowrap; }
+.day-table td.hl { font-weight: 700; color: var(--text); }
+.day-table tr.top td { background: rgba(52, 211, 153, .08); }
+.day-table tr.top td .icon { width: 14px; height: 14px; color: #fbbf24; margin-right: 4px; vertical-align: -2px; }
+.day-table tr.zero td.hl { color: var(--danger); }
+.tstat .value small { font-size: 13px; font-weight: 600; }
+
