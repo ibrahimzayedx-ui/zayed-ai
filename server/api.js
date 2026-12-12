@@ -128,7 +128,14 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
   const rows = db
     .prepare('SELECT * FROM messages WHERE contact_id = ? AND id < ? ORDER BY id DESC LIMIT 100')
     .all(contact.id, before);
-  res.json({ contact, messages: decorate(rows.reverse()), window: contact.is_test ? null : wa.cloudWindow(req.user.id, contact) });
+  // Registros da equipe (transferências) do mesmo trecho da conversa.
+  const list = rows.reverse();
+  const from = list.length === 100 ? list[0].created_at : '0000'; // ainda há mensagens mais antigas: só deste trecho
+  const until = req.query.before ? db.prepare('SELECT created_at FROM messages WHERE id = ?').get(before)?.created_at || '9999' : '9999';
+  const who = db.prepare('SELECT name FROM users WHERE id = ?');
+  const events = db.prepare('SELECT * FROM contact_events WHERE contact_id = ? AND created_at >= ? AND created_at < ? ORDER BY id')
+    .all(contact.id, from, until).map((e) => ({ ...e, by_name: e.by_user ? who.get(e.by_user)?.name || null : null }));
+  res.json({ contact, messages: decorate(list), events, window: contact.is_test ? null : wa.cloudWindow(req.user.id, contact) });
   queueAvatars([contact]);
   wa.watchPresence(req.user.id, [contact], contact).catch(() => {});
 }));
@@ -203,7 +210,7 @@ api.post('/chats/:id/assign', wrap(async (req, res) => {
   if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
   if (req.role === 'agent' && c.assigned_to && c.assigned_to !== req.member.id) throw fail(403, 'Esta conversa é de outra pessoa da equipe.');
   const member = req.body?.member_id === 'me' ? req.member.id : Number(req.body?.member_id) || null;
-  res.json(assignContact(req.user.id, c.id, member));
+  res.json(assignContact(req.user.id, c.id, member, { by: req.member.id, note: req.body?.note }));
 }));
 
 api.patch('/messages/:id', wrap(async (req, res) => res.json(await editMessage(req.user.id, Number(req.params.id), req.body?.body))));
@@ -874,6 +881,7 @@ api.get('/media/:id/file', wrap(async (req, res) => {
 }));
 
 api.delete('/media/:id', wrap(async (req, res) => {
+  if (req.role === 'agent') throw fail(403, 'Só administradores podem apagar arquivos e mídias.');
   const m = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(req.params.id, req.user.id);
   if (!m) throw fail(404, 'Arquivo não encontrado.');
   db.prepare('DELETE FROM media WHERE id = ?').run(m.id);

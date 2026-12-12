@@ -67,6 +67,7 @@ function recordMessage(userId, contact, direction, body, source, { mediaId = nul
       WHERE id = ?`
   ).run(body.slice(0, 200), direction, direction, contact.id);
 
+  if (sentBy) db.prepare('UPDATE contacts SET last_agent = ? WHERE id = ?').run(sentBy, contact.id);
   const message = messageById(lastInsertRowid);
   const updated = getContact(userId, contact.id);
   publish(userId, 'message', { message, contact: updated });
@@ -280,21 +281,39 @@ export function autoAssign(userId, contactId) {
     .prepare("SELECT * FROM users WHERE account_id = ? AND active = 1 AND role = 'agent' ORDER BY last_assigned_at IS NOT NULL, last_assigned_at, id LIMIT 1")
     .get(userId);
   if (!next) return null;
-  db.prepare('UPDATE contacts SET assigned_to = ? WHERE id = ?').run(next.id, c.id);
+  db.prepare('UPDATE contacts SET assigned_to = ?, last_agent = ? WHERE id = ?').run(next.id, next.id, c.id);
   db.prepare("UPDATE users SET last_assigned_at = datetime('now') WHERE id = ?").run(next.id);
   publish(userId, 'contact', { contact: getContact(userId, c.id) });
   return next;
 }
 
-/** Passa a conversa para alguém da equipe (ou tira o responsável, com memberId nulo). */
-export function assignContact(userId, contactId, memberId) {
+/** Registro na conversa (transferência etc.): aparece no meio das mensagens, só para a equipe. */
+export function addContactEvent(userId, contactId, kind, text, { note = null, by = null } = {}) {
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO contact_events (user_id, contact_id, kind, text, note, by_user) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, contactId, kind, text, note, by);
+  const event = db.prepare('SELECT * FROM contact_events WHERE id = ?').get(lastInsertRowid);
+  publish(userId, 'contact_event', { event });
+  return event;
+}
+
+/** Passa a conversa para alguém da equipe (ou tira o responsável, com memberId nulo). Todo o histórico vai junto. */
+export function assignContact(userId, contactId, memberId, { by = null, note = '' } = {}) {
   const c = getContact(userId, contactId);
   if (!c) throw err(404, 'Contato não encontrado.');
   if (memberId) {
     const ok = db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1 AND (id = ? OR account_id = ?)').get(memberId, userId, userId);
     if (!ok) throw err(400, 'Essa pessoa não faz parte da equipe.');
   }
-  db.prepare('UPDATE contacts SET assigned_to = ? WHERE id = ?').run(memberId || null, c.id);
+  db.prepare('UPDATE contacts SET assigned_to = ?, last_agent = COALESCE(?, last_agent) WHERE id = ?').run(memberId || null, memberId || null, c.id);
+  if ((memberId || null) !== (c.assigned_to || null)) {
+    const nameOf = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || 'alguém' : null);
+    const from = nameOf(c.assigned_to), to = nameOf(memberId), who = nameOf(by);
+    const text = to
+      ? `${who && by !== memberId ? `${who} transferiu` : 'Conversa transferida'}${from && c.assigned_to !== by ? ` de ${from}` : ''} para ${to}`
+      : `${who || 'Alguém'} devolveu a conversa para a fila${from ? ` (estava com ${from})` : ''}`;
+    addContactEvent(userId, c.id, 'transfer', text, { note: String(note || '').trim().slice(0, 500) || null, by });
+  }
   const updated = getContact(userId, c.id);
   publish(userId, 'contact', { contact: updated });
   return updated;
@@ -367,7 +386,7 @@ export function setService(userId, contactId, action, memberId = null) {
   if (!c) throw err(404, 'Contato não encontrado.');
   if (action === 'take') {
     // Assumir: o robô para e a conversa fica com quem assumiu.
-    db.prepare('UPDATE contacts SET in_service = 1, service_taken = 1, bot_paused = 1, archived = 0, assigned_to = COALESCE(?, assigned_to) WHERE id = ?').run(memberId, c.id);
+    db.prepare('UPDATE contacts SET in_service = 1, service_taken = 1, bot_paused = 1, archived = 0, assigned_to = COALESCE(?, assigned_to), last_agent = COALESCE(?, assigned_to, last_agent) WHERE id = ?').run(memberId, memberId, c.id);
     resetRun(c.id);
   } else if (action === 'finish') {
     // Finalizar: devolve a conversa ao robô.

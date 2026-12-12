@@ -251,6 +251,20 @@ addColumn('users', 'last_assigned_at TEXT'); // rodízio da fila de atendimento
 addColumn('contacts', 'assigned_to INTEGER'); // atendente responsável pela conversa
 addColumn('contacts', 'connection_id INTEGER'); // número do WhatsApp em que a conversa acontece
 addColumn('contacts', 'away_at TEXT'); // última mensagem de fora do horário enviada
+addColumn('contacts', 'last_agent INTEGER'); // última pessoa da equipe que atendeu (mostra "Atendido por")
+db.exec(`
+  CREATE TABLE IF NOT EXISTS contact_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    note       TEXT,
+    by_user    INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_contact_events ON contact_events (contact_id, id);
+`);
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
 db.exec(`
   CREATE TABLE IF NOT EXISTS invites (

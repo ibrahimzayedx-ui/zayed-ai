@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612121817';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121817';
-import { dispatchFlow } from '../dispatch.js?v=202612121817';
-import { openSendPicker } from '../sendPicker.js?v=202612121817';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121817';
+import { api, auth, apiUrl, url } from '../api.js?v=202612121849';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121849';
+import { dispatchFlow } from '../dispatch.js?v=202612121849';
+import { openSendPicker } from '../sendPicker.js?v=202612121849';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121849';
 
 const TABS = [
   ['all', 'Todas'],
@@ -105,10 +105,19 @@ export default {
     let numbers = []; // números de WhatsApp da conta
     const me = auth.user?.id;
     const memberName = (id) => (id === me ? 'Você' : team.find((m) => m.id === id)?.name || 'Alguém da equipe');
+    // Etiqueta de atendimento: quem está atendendo, quem atendeu ou "Cliente sem atendimento".
+    function svcTag(c, big = false) {
+      const cls = big ? 'svc-tag big' : 'svc-tag';
+      if (c.assigned_to === me) return `<span class="${cls} me">${icon('headset', 'mini')} Você está atendendo</span>`;
+      if (c.assigned_to) return `<span class="${cls} other">${icon('headset', 'mini')} ${esc(memberName(c.assigned_to))}</span>`;
+      if (c.last_agent && !(c.in_service && !c.service_taken)) return `<span class="${cls} done">${icon('check', 'mini')} Atendido por ${esc(c.last_agent === me ? 'você' : memberName(c.last_agent))}</span>`;
+      return `<span class="${cls} none">${icon('alert', 'mini')} Cliente sem atendimento</span>`;
+    }
     const numberName = (id) => (numbers.length > 1 ? numbers.find((n) => n.id === id)?.name || '' : '');
     let openId = params[0] ? Number(params[0]) : null;
     let contact = null;
     let messages = [];
+    let events = []; // registros da equipe na conversa (transferências)
     let hasOlder = false;
     const view = { q: '', tab: 'all', tag: '', period: '', num: Number(localStorage.getItem('zayed_chat_num')) || 0 };
     // Estado do campo de mensagem
@@ -287,7 +296,7 @@ export default {
       $('#items').innerHTML = rows.map((c) => {
         const st = stageOf(c);
         const chips =
-          (c.assigned_to ? `<span class="who-chip">${icon('headset', 'mini')} ${esc(memberName(c.assigned_to))}</span>` : '') +
+          svcTag(c) +
           (numberName(c.connection_id) ? `<span class="who-chip num" style="--nc:${numbers.find((n) => n.id === c.connection_id)?.color || '#10b981'}"><span class="dot"></span> ${esc(numberName(c.connection_id))}</span>` : '') +
           (c.tags ? `<div class="tags mini-tags">${tagChips(c.tags, tags)}</div>` : '');
         return `
@@ -297,7 +306,7 @@ export default {
             <div class="row"><span class="name">${esc(contactName(c))}</span><span class="time">${timeLabel(c.last_message_at)}</span></div>
             <div class="row"><span class="last">${/…$/.test(presenceOf(c)?.text || '') ? presenceHtml(c) : esc(c.last_message || '')}</span>${c.unread ? `<span class="unread">${c.unread}</span>` : ''}</div>
             ${presenceOf(c) && !/…$/.test(presenceOf(c).text) ? `<div class="row pres-row">${presenceHtml(c)}</div>` : ''}
-            ${STAGE_BADGE[st] || chips ? `<div class="row-badges">${STAGE_BADGE[st]}${chips}</div>` : ''}
+            <div class="row-badges">${st === 'paused' ? STAGE_BADGE[st] : ''}${chips}</div>
           </div>
         </div>`;
       }).join('');
@@ -398,12 +407,20 @@ export default {
     function messagesHtml() {
       let lastDay = '';
       const older = hasOlder ? '<button class="btn btn-sm btn-ghost older" id="older">Carregar mensagens anteriores</button>' : '';
+      const evs = [...events].sort((a, b) => a.id - b.id);
+      let k = 0;
+      const evHtml = (e) => `<div class="chat-event">${icon('users', 'mini')}<span>${esc(e.text)} · ${timeLabel(e.created_at)}</span>${e.note ? `<p>“${esc(e.note)}”</p>` : ''}</div>`;
+      const flush = (until) => {
+        let h = '';
+        while (k < evs.length && (until == null || evs[k].created_at < until)) h += evHtml(evs[k++]);
+        return h;
+      };
       return older + messages.map((m) => {
         const day = dayLabel(m.created_at);
         const sep = day !== lastDay ? `<div class="day-sep">${day}</div>` : '';
         lastDay = day;
-        return sep + messageHtml(m);
-      }).join('');
+        return flush(m.created_at) + sep + messageHtml(m);
+      }).join('') + flush(null);
     }
 
     function rerenderMessages(keepScroll = true) {
@@ -482,6 +499,8 @@ export default {
               changed = true;
             }
           }
+          const evIds = new Set(events.map((e) => e.id));
+          for (const e of data.events || []) if (!evIds.has(e.id)) { events.push(e); changed = true; }
           if (changed) {
             messages.sort((a, b) => a.id - b.id);
             rerenderMessages(!newOut);
@@ -563,7 +582,6 @@ export default {
       if (pres) parts.push(pres);
       if (numberName(contact.connection_id)) parts.push(esc(numberName(contact.connection_id)));
       parts.push(esc(formatPhone(contact.phone)));
-      if (contact.assigned_to) parts.push(`com ${esc(memberName(contact.assigned_to))}`);
       return parts.join(' · ');
     }
 
@@ -586,6 +604,8 @@ export default {
       if (sub) sub.innerHTML = headSub();
       const bar = $('#stageBar');
       if (bar) bar.innerHTML = stageBar();
+      const svc = $('#headSvc');
+      if (svc) svc.innerHTML = svcTag(contact, true);
     }
 
     // Fecha a conversa aberta e volta para a lista.
@@ -609,7 +629,7 @@ export default {
           <button class="btn btn-ghost btn-icon" id="back" aria-label="Voltar">${icon('arrowLeft')}</button>
           <div class="avatar chat-avatar" id="headAvatar">${esc(initials(contactName(contact)))}${avatarImg(contact)}${presenceOf(contact)?.on ? '<span class="online-dot"></span>' : ''}</div>
           <div class="meta">
-            <div class="name">${esc(contactName(contact))}</div>
+            <div class="name">${esc(contactName(contact))} <span id="headSvc">${svcTag(contact, true)}</span></div>
             <div class="small muted" id="headSub">${headSub()}</div>
           </div>
           <div class="actions">${headActions()}</div>
@@ -1042,7 +1062,7 @@ export default {
       if (i >= 0) chats[i] = { ...chats[i], ...c };
       else if (c.last_message_at && !c.is_test) chats.unshift(c);
       if (contact && contact.id === c.id) {
-        const before = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to]);
+        const before = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to, contact.last_agent]);
         const oldAvatar = `${contact.avatar}|${contact.avatar_at}`;
         contact = { ...contact, ...c };
         if (oldAvatar !== `${contact.avatar}|${contact.avatar_at}`) {
@@ -1052,9 +1072,9 @@ export default {
           if (!$('#info').hidden && !$('#info').contains(document.activeElement)) renderInfo();
           if (messages.some((m) => m.direction === 'in' && m.media?.mime?.startsWith('audio/'))) rerenderMessages(true);
         }
-        const after = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to]);
+        const after = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to, contact.last_agent]);
         const head = $('.chat-head .name');
-        if (head) head.textContent = contactName(contact);
+        if (head) head.innerHTML = `${esc(contactName(contact))} <span id="headSvc">${svcTag(contact, true)}</span>`;
         paintHeadStatus();
         if (before !== after) {
           renderHead();
@@ -1092,6 +1112,7 @@ export default {
         if (openId !== id) return;
         contact = data.contact;
         messages = data.messages;
+        events = data.events || [];
         win = data.window || null;
         hasOlder = messages.length >= 100;
         renderOpen();
@@ -1109,6 +1130,7 @@ export default {
       const fromBottom = box.scrollHeight - box.scrollTop;
       const data = await api(`/chats/${contact.id}/messages?before=${messages[0].id}`);
       messages = [...data.messages, ...messages];
+      events = [...(data.events || []), ...events.filter((e) => !(data.events || []).some((x) => x.id === e.id))];
       hasOlder = data.messages.length >= 100;
       box.innerHTML = messagesHtml();
       box.scrollTop = box.scrollHeight - fromBottom;
@@ -1225,13 +1247,15 @@ export default {
             const active = team.filter((m) => m.active);
             await modal({
               title: 'Transferir conversa',
-              text: 'A conversa passa a aparecer em "Minhas" para essa pessoa.',
+              text: 'A conversa vai com todo o histórico: quem receber vê tudo o que já foi falado, as mídias e os arquivos.',
               body: `<div class="field"><label>Para quem</label><select class="input" name="member">
                 <option value="">— ninguém (volta para a fila) —</option>
-                ${active.map((m) => `<option value="${m.id}" ${m.id === contact.assigned_to ? 'selected' : ''}>${esc(m.name)}${m.id === me ? ' (você)' : ''}</option>`).join('')}</select></div>`,
+                ${active.map((m) => `<option value="${m.id}" ${m.id === contact.assigned_to ? 'selected' : ''}>${esc(m.name)}${m.id === me ? ' (você)' : ''}</option>`).join('')}</select></div>
+                <div class="field"><label>Recado para quem vai receber <span class="hint">(opcional)</span></label><textarea class="textarea" name="note" rows="3" maxlength="500" placeholder="Ex.: cliente quer o kit azul, já mandei a tabela de preços."></textarea></div>`,
               confirm: 'Transferir',
               onConfirm: async (f) => {
-                applyContact(await api(`/chats/${contact.id}/assign`, { method: 'POST', body: { member_id: Number(f.member.value) || null } }));
+                applyContact(await api(`/chats/${contact.id}/assign`, { method: 'POST', body: { member_id: Number(f.member.value) || null, note: f.note.value } }));
+                syncOpen();
                 toast('Conversa transferida.');
               },
             });
@@ -1337,6 +1361,13 @@ export default {
       },
       onEvent(name, data) {
         if (name === 'contact') return applyContact(data.contact);
+        if (name === 'contact_event') {
+          if (contact && data.event.contact_id === contact.id && !events.some((e) => e.id === data.event.id)) {
+            events.push(data.event);
+            rerenderMessages(false);
+          }
+          return;
+        }
         if (name === 'ack') {
           const m = contact && data.contact_id === contact.id && messages.find((x) => x.id === data.id);
           if (m) {
