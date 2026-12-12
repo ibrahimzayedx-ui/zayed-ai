@@ -14,16 +14,16 @@
       window.ZHASH = /\.html$/.test(location.pathname) || base === '/zayed-app';
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612122007" />
-  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612122007" />
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612122012" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612122012" />
   <meta name="theme-color" content="#2563eb" />
-  <link rel="stylesheet" href="css/site.css?v=202612122007" />
+  <link rel="stylesheet" href="css/site.css?v=202612122012" />
 </head>
 <body>
   <a class="topbar" href="#trafego"><span>Novo: tráfego pago no painel, com custo por conversa e os criativos que estão escalando.</span> <b>Ver como funciona</b></a>
 
   <header class="nav" id="nav">
-    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612122007" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612122012" alt="" /> <span>Zayed <b>AI</b></span></a>
     <nav class="nav-links" id="navLinks" aria-label="Menu principal">
       <a href="#inicio">Início</a>
       <a href="#funcoes">Funções</a>
@@ -73,7 +73,7 @@
             <div class="xw-input"><span>Mensagem</span><i></i></div>
           </div>
           <aside class="xw-panel">
-            <div class="xw-p-head"><img src="img/logo-mark.svg?v=202612122007" alt="" /><div><b>Funil de venda</b><small>Escolha a etapa</small></div></div>
+            <div class="xw-p-head"><img src="img/logo-mark.svg?v=202612122012" alt="" /><div><b>Funil de venda</b><small>Escolha a etapa</small></div></div>
             <div class="xw-steps" id="xwSteps"></div>
             <div class="xw-p-foot" id="xwFoot"><span>Vendas hoje</span><b id="xwSales">R$ 0,00</b></div>
           </aside>
@@ -122,7 +122,7 @@
       </div>
       <div class="feat-grid">
         <article class="feat reveal"><div class="f-ico" data-ico="flow"></div><h3>Fluxos de automação</h3><p>Monte o caminho da conversa arrastando blocos: mensagens, perguntas, menus, esperas e condições.</p></article>
-        <article class="feat reveal"><div class="f-ico" data-ico="headset"></div><h3>Chat ao vivo com equipe</h3><p>Vários atendentes no mesmo número, com etiqueta de quem está atendendo, transferência com histórico e o nome do consultor em cada mensagem.</p></article>
+        <article class="feat reveal"><div class="f-ico" data-ico="headset"></div><h3>Chat ao vivo com equipe</h3><p>Vários atendentes no mesmo número, com etiqueta de quem está atendendo, transferência com aceite e histórico, e o nome e a foto do consultor para o cliente.</p></article>
         <article class="feat reveal"><div class="f-ico" data-ico="mic"></div><h3>Vozes com IA</h3><p>Transforme texto em áudio com vozes naturais ou clone a sua própria voz para mandar no automático.</p></article>
         <article class="feat reveal"><div class="f-ico" data-ico="tag"></div><h3>Funil e etiquetas</h3><p>Veja quem é novo, quem negociou e quem comprou. Cada etapa em uma coluna, fácil de acompanhar.</p></article>
         <article class="feat reveal"><div class="f-ico" data-ico="megaphone"></div><h3>Campanhas e envios</h3><p>Avise sua lista sobre promoções e novidades com envios programados e no ritmo certo.</p></article>
@@ -197,22 +197,27 @@
       <div class="split-text">
         <span class="kicker">Atendimento em equipe</span>
         <h2>Cada cliente sabe com quem fala, e sua equipe sabe quem está atendendo</h2>
-        <p>Vários atendentes no mesmo número, sem um passar por cima do outro. Todo lead novo chega marcado e, quando alguém assume, a etiqueta troca para o nome de quem está atendendo.</p>
+        <p>Enquanto o robô cuida do começo da conversa, a etiqueta mostra "Robô atendendo". Quando passa para uma pessoa, todo mundo vê quem pegou o cliente, e ninguém passa por cima de ninguém.</p>
         <ul class="checks">
-          <li>Etiqueta "Cliente sem atendimento" em todo lead novo</li>
-          <li>Veja na hora quem está atendendo cada conversa</li>
-          <li>O cliente recebe o nome do consultor embaixo de cada mensagem</li>
-          <li>Transferência com todo o histórico e um recado para o próximo atendente</li>
-          <li>Atendentes não apagam mensagens, mídias nem arquivos</li>
+          <li>Etiquetas na hora: "Robô atendendo", "Cliente sem atendimento" e o nome de quem está atendendo</li>
+          <li>Transferência com aceite: quem recebe ouve um aviso e escolhe aceitar ou recusar</li>
+          <li>A conversa vai com todo o histórico e um recado para o próximo atendente</li>
+          <li>Botão Histórico: veja todos que já atenderam aquele cliente</li>
+          <li>Assinatura "Consultor" ou "Consultora" e foto de quem está atendendo para o cliente</li>
+          <li>Quem entra na equipe começa com o chat limpo, e atendentes não apagam conversas</li>
         </ul>
       </div>
       <div class="split-art">
         <div class="mock-team">
-          <div class="mt-row"><span class="mt-av" style="--c1:#f59e0b;--c2:#f97316">L</span><div><b>Lucas Andrade</b><small>Oi, quanto custa o kit?</small></div><span class="mt-tag none">Cliente sem atendimento</span></div>
-          <div class="mt-row"><span class="mt-av" style="--c1:#22c55e;--c2:#0ea5e9">F</span><div><b>Fernanda Rocha</b><small>Pode mandar o Pix?</small></div><span class="mt-tag me">Você está atendendo</span></div>
-          <div class="mt-row"><span class="mt-av" style="--c1:#6366f1;--c2:#3b82f6">R</span><div><b>Ricardo Lima</b><small>Chega até sexta?</small></div><span class="mt-tag other">Paula</span></div>
-          <div class="mt-note"><span>Bruno transferiu para Paula · 14:32</span><i>“Ele quer o kit azul, já mandei a tabela.”</i></div>
-          <div class="mt-bubble">Claro! Sai hoje e chega até sexta. 😊<em>Consultor Paula</em></div>
+          <div class="mt-row"><span class="mt-av" style="--c1:#a78bfa;--c2:#6366f1">C</span><div><b>Camila Torres</b><small>Quero ver o catálogo</small></div><span class="mt-tag bot">Robô atendendo</span></div>
+          <div class="mt-row"><span class="mt-av" style="--c1:#f59e0b;--c2:#f97316">L</span><div><b>Lucas Andrade</b><small>Quero falar com alguém</small></div><span class="mt-tag none">Cliente sem atendimento</span></div>
+          <div class="mt-row"><span class="mt-av" style="--c1:#22c55e;--c2:#0ea5e9">F</span><div><b>Fernanda Rocha</b><small>Pode mandar o Pix?</small></div><span class="mt-tag me">Você está atendendo</span><span class="mt-hist">Histórico</span></div>
+          <div class="mt-pop">
+            <span class="mt-pop-ico">⇄</span>
+            <div><b>Transferência de contato</b><small>Bruno quer transferir o contato <b>Ricardo Lima</b> para você.</small><i>“Ele quer o kit azul, já mandei a tabela.”</i></div>
+            <div class="mt-pop-btns"><span>Recusar</span><span class="ok">Aceitar</span></div>
+          </div>
+          <div class="mt-bubble"><span class="mt-ph">P</span>Oi, Ricardo! A partir de agora quem vai te atender sou eu. 😊<em>Consultora Paula</em></div>
         </div>
       </div>
     </section>
@@ -276,6 +281,7 @@
         <details><summary>Preciso de cartão de crédito para testar?</summary><p>Não. Crie a conta, conecte seu número e use à vontade durante o teste grátis. Só paga se decidir continuar.</p></details>
         <details><summary>Como conecto o meu WhatsApp?</summary><p>No painel, em Conexões, aparece um QR Code. É só ler com o WhatsApp do celular, como no WhatsApp Web. Em menos de um minuto o número está ligado.</p></details>
         <details><summary>Posso usar o mesmo número com a minha equipe?</summary><p>Sim. Vários atendentes usam o mesmo número pelo painel, cada um com o seu acesso. Cada conversa mostra quem está atendendo, o cliente vê o nome do consultor nas mensagens, e só o administrador pode apagar o histórico.</p></details>
+        <details><summary>Como funciona a transferência entre atendentes?</summary><p>Quem transfere escolhe a pessoa e pode deixar um recado. Quem recebe ouve um aviso e vê um pedido na tela para aceitar ou recusar. Se aceitar, a conversa vai com todo o histórico; se recusar, ela continua com quem pediu. Tudo fica registrado no histórico de atendimento do cliente.</p></details>
         <details><summary>O robô substitui o atendimento humano?</summary><p>Ele cuida do que se repete: saudação, dúvidas comuns, catálogo, preços. Quando o cliente precisa de alguém, a conversa vai para a sua equipe com todo o histórico.</p></details>
         <details><summary>Como funcionam os áudios com voz de IA?</summary><p>Você escolhe uma voz pronta ou clona a sua, escreve o texto e o sistema gera o áudio. Cada caractere gera um custo em tokens, que vêm no plano ou em pacotes avulsos.</p></details>
         <details><summary>Como ligo minha conta de anúncios do Facebook?</summary><p>No painel, clique em "Entrar com o Facebook", autorize e escolha qual conta de anúncios quer acompanhar. O Zayed AI só lê os dados dos anúncios: não muda suas campanhas nem gasta seu dinheiro.</p></details>
@@ -293,11 +299,11 @@
   </main>
 
   <footer class="foot">
-    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612122007" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612122012" alt="" /> <span>Zayed <b>AI</b></span></a>
     <span class="foot-copy">© <span id="year"></span> Zayed AI. Todos os direitos reservados.</span>
     <nav><a href="#planos">Planos</a><a href="#duvidas">Dúvidas</a><a href="login.html" data-login>Entrar</a></nav>
   </footer>
 
-  <script type="module" src="js/site.js?v=202612122007"></script>
+  <script type="module" src="js/site.js?v=202612122012"></script>
 </body>
 </html>
