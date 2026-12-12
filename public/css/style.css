@@ -1933,4 +1933,15 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .ph-pick .ph-cam { position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; opacity: 0; transition: opacity .15s; }
 .ph-pick .ph-cam .icon { width: 11px; height: 11px; }
 .ph-pick:hover .ph-cam { opacity: 1; }
+/* Histórico de atendimento */
+.hist-btn { display: inline-flex; align-items: center; gap: 3px; font: inherit; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+.hist-btn:hover { color: var(--text); border-color: var(--accent); }
+.hist-btn .icon { width: 11px; height: 11px; }
+.hist-people { display: grid; gap: 8px; }
+.hist-p { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.hist-p.now { border-color: rgba(96, 165, 250, .6); background: rgba(96, 165, 250, .07); }
+.hist-p .avatar { position: relative; flex: none; }
+.hist-h { margin: 16px 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.hist-ev { display: grid; gap: 8px; font-size: 13.5px; max-height: 240px; overflow: auto; }
+.hist-ev i { display: block; color: var(--muted); margin-top: 2px; }
 

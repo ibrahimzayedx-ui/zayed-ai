@@ -54,6 +54,14 @@ export function upsertWaContact(userId, waId, pushName, realPhone = null, connec
 const chatIdOf = (contact) => contact.wa_id || `${contact.phone}@c.us`;
 
 function recordMessage(userId, contact, direction, body, source, { mediaId = null, waMsgId = null, quotedId = null, ack = 0, sentBy = null } = {}) {
+  // Quem da equipe responde passa a ser quem está atendendo agora (fica registrado se tirou de outra pessoa).
+  if (sentBy) {
+    const prev = db.prepare('SELECT assigned_to FROM contacts WHERE id = ?').get(contact.id)?.assigned_to || null;
+    if (prev && prev !== sentBy) {
+      const nm = (id) => db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || 'alguém';
+      addContactEvent(userId, contact.id, 'takeover', `${nm(sentBy)} assumiu o atendimento (estava com ${nm(prev)})`, { by: sentBy });
+    }
+  }
   const { lastInsertRowid } = db
     .prepare(
       'INSERT INTO messages (user_id, contact_id, direction, body, source, media_id, wa_msg_id, quoted_id, ack, sent_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -67,8 +75,7 @@ function recordMessage(userId, contact, direction, body, source, { mediaId = nul
       WHERE id = ?`
   ).run(body.slice(0, 200), direction, direction, contact.id);
 
-  // Quem da equipe responde fica como responsável se a conversa ainda não tinha ninguém (assim todos veem quem está atendendo).
-  if (sentBy) db.prepare('UPDATE contacts SET last_agent = ?, assigned_to = COALESCE(assigned_to, ?) WHERE id = ?').run(sentBy, sentBy, contact.id);
+  if (sentBy) db.prepare('UPDATE contacts SET last_agent = ?, assigned_to = ? WHERE id = ?').run(sentBy, sentBy, contact.id);
   const message = messageById(lastInsertRowid);
   const updated = getContact(userId, contact.id);
   publish(userId, 'message', { message, contact: updated });

@@ -220,6 +220,17 @@ api.post('/chats/:id/service', wrap(async (req, res) => {
   res.json(getContact(req.user.id, contactId) || c);
 }));
 
+// Histórico de atendimento: quem da equipe já atendeu este cliente, quando, e as passagens de uma pessoa para outra.
+api.get('/chats/:id/history', wrap(async (req, res) => {
+  const c = getContact(req.user.id, req.params.id);
+  if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
+  const people = db.prepare(`SELECT m.sent_by AS id, u.name, u.photo_media AS photo, COUNT(*) AS messages, MIN(m.created_at) AS first_at, MAX(m.created_at) AS last_at
+      FROM messages m LEFT JOIN users u ON u.id = m.sent_by
+     WHERE m.contact_id = ? AND m.sent_by IS NOT NULL GROUP BY m.sent_by ORDER BY last_at DESC`).all(c.id);
+  const events = db.prepare('SELECT id, kind, text, note, created_at FROM contact_events WHERE contact_id = ? ORDER BY id DESC LIMIT 60').all(c.id);
+  res.json({ current: c.assigned_to || null, people: people.map((p) => ({ ...p, name: p.name || 'Pessoa removida da equipe' })), events });
+}));
+
 // Transferir: passa a conversa para alguém da equipe (atendente só transfere a dele ou uma sem dono).
 api.post('/chats/:id/assign', wrap(async (req, res) => {
   const c = getContact(req.user.id, req.params.id);

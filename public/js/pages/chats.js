@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612121929';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121929';
-import { dispatchFlow } from '../dispatch.js?v=202612121929';
-import { openSendPicker } from '../sendPicker.js?v=202612121929';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121929';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612121943';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121943';
+import { dispatchFlow } from '../dispatch.js?v=202612121943';
+import { openSendPicker } from '../sendPicker.js?v=202612121943';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121943';
 
 const TABS = [
   ['all', 'Todas'],
@@ -105,6 +105,31 @@ export default {
     let numbers = []; // números de WhatsApp da conta
     const me = auth.user?.id;
     const memberName = (id) => (id === me ? 'Você' : team.find((m) => m.id === id)?.name || 'Alguém da equipe');
+    // Histórico de atendimento: quem já atendeu o cliente (quem está agora em destaque) e as passagens entre pessoas.
+    async function showHistory(id) {
+      try {
+        const h = await api(`/chats/${id}/history`);
+        const c = chats.find((x) => x.id === id) || contact;
+        const day = (d) => parseDate(d)?.toLocaleString([], { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' }) || '';
+        const pic = (p) => `<span class="avatar">${esc(initials(p.name))}${p.photo ? `<img class="av-img" src="${photoUrl(p.id, p.photo)}" alt="" />` : ''}</span>`;
+        await modal({
+          title: `Histórico de atendimento${c ? ` · ${contactName(c)}` : ''}`,
+          body: `
+            ${h.people.length ? `<div class="hist-people">${h.people.map((p) => `
+              <div class="hist-p ${p.id === h.current ? 'now' : ''}">${pic(p)}
+                <div><b>${esc(p.id === me ? `${p.name} (você)` : p.name)}</b>${p.id === h.current ? ' <span class="svc-tag other">Atendendo agora</span>' : ''}
+                <div class="muted small">${p.messages} mensage${p.messages === 1 ? 'm' : 'ns'} · de ${day(p.first_at)} até ${day(p.last_at)}</div></div>
+              </div>`).join('')}</div>` : '<p class="muted">Ninguém da equipe respondeu este cliente ainda.</p>'}
+            ${h.events.length ? `<h4 class="hist-h">Passagens de atendimento</h4><div class="hist-ev">${h.events.map((e) => `<div><span class="muted small">${day(e.created_at)}</span> ${esc(e.text)}${e.note ? `<i>“${esc(e.note)}”</i>` : ''}</div>`).join('')}</div>` : ''}`,
+          confirm: 'Fechar',
+          cancel: false,
+          onConfirm: () => {},
+        });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
     // Foto pequena da pessoa da equipe (ou o ícone, se ela não tiver foto).
     const memberPic = (id, fallback = 'headset') => {
       const m = team.find((x) => x.id === id);
@@ -314,7 +339,7 @@ export default {
             <div class="row"><span class="name">${esc(contactName(c))}</span><span class="time">${timeLabel(c.last_message_at)}</span></div>
             <div class="row"><span class="last">${/…$/.test(presenceOf(c)?.text || '') ? presenceHtml(c) : esc(c.last_message || '')}</span>${c.unread ? `<span class="unread">${c.unread}</span>` : ''}</div>
             ${presenceOf(c) && !/…$/.test(presenceOf(c).text) ? `<div class="row pres-row">${presenceHtml(c)}</div>` : ''}
-            <div class="row-badges">${st === 'paused' ? STAGE_BADGE[st] : ''}${chips}</div>
+            <div class="row-badges">${st === 'paused' ? STAGE_BADGE[st] : ''}${chips}${c.last_agent || c.assigned_to ? `<button type="button" class="hist-btn" data-hist="${c.id}" title="Histórico de atendimento: quem já atendeu este cliente">${icon('clock', 'mini')} Histórico</button>` : ''}</div>
           </div>
         </div>`;
       }).join('');
@@ -576,6 +601,7 @@ export default {
             </div>
             <button type="button" data-m="details">${icon('user')} ${infoOpen ? 'Ocultar detalhes do lead' : 'Ver detalhes do lead'}</button>
             <button type="button" data-m="flow">${icon('zap')} Disparar automação</button>
+            <button type="button" data-m="history">${icon('clock')} Histórico de atendimento</button>
             ${team.length > 1 ? `<button type="button" data-m="assign">${icon('users')} Transferir conversa</button>` : ''}
             <button type="button" data-m="unread">${icon('mail')} Marcar como não lida</button>
             <button type="button" data-m="archive">${icon('archive')} ${contact.archived ? 'Desarquivar conversa' : 'Arquivar conversa'}</button>
@@ -1184,6 +1210,8 @@ export default {
       renderList();
     };
     $('#items').addEventListener('click', (e) => {
+      const hb = e.target.closest('[data-hist]');
+      if (hb) return showHistory(Number(hb.dataset.hist));
       const item = e.target.closest('.chat-item');
       if (!item) return;
       const id = Number(item.dataset.id);
@@ -1227,6 +1255,7 @@ export default {
           if (mi.dataset.m === 'details') return setInfo(!infoOpen);
           if (mi.dataset.m === 'flow') return dispatchFlow(contact);
           if (mi.dataset.m === 'leave') return leaveChat();
+          if (mi.dataset.m === 'history') return showHistory(contact.id);
           if (mi.dataset.m === 'newtag') {
             return modal({
               title: 'Nova etiqueta',
