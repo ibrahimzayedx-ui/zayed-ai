@@ -1903,3 +1903,7 @@ a.fp-defaults { text-decoration: none; }
 [data-theme="light"] .q-ok { color: #047857; }
 [data-theme="light"] .stat-ico.green { color: #047857; }
 [data-theme="light"] .day-table tr.top td .icon { color: #b45309; }
+/* Logo da tela de entrar: volta para a página inicial */
+a.brand-home { color: inherit; text-decoration: none; cursor: pointer; transition: opacity .15s; }
+a.brand-home:hover { opacity: .85; text-decoration: none; }
+
