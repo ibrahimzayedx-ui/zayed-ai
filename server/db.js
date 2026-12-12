@@ -265,8 +265,10 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_contact_events ON contact_events (contact_id, id);
 `);
+addColumn('contact_events', 'after_msg INTEGER'); // última mensagem da conversa quando o registro foi feito (para ficar no lugar certo)
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
-addColumn('users', "sign_title TEXT"); // como assina no WhatsApp: Consultor, Consultora ou Atendente
+addColumn('users', "sign_title TEXT");
+addColumn('users', 'photo_media INTEGER'); // foto da pessoa da equipe (fica na biblioteca, escondida) // como assina no WhatsApp: Consultor, Consultora ou Atendente
 // Conversas de antes da etiqueta de atendimento: quem respondeu por último fica como responsável (se ainda em atendimento)
 // e como "atendido por". Só mexe onde está vazio.
 db.exec(`

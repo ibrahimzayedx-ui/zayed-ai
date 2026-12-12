@@ -46,6 +46,7 @@ export function getSettings(accountId) {
     // têm "signature: false" salvo de quando ela vinha desligada; só vale desligar de novo pela tela.
     signature: s.sign2 !== undefined ? !!s.sign2 : true,
     auto_assign: !!s.auto_assign,
+    intro_photo: !!s.intro_photo, // ao assumir/receber a conversa, manda ao cliente a foto e o nome de quem vai atender
     agents_see_all: s.agents_see_all !== false,
     hours: {
       enabled: !!s.hours?.enabled,
@@ -63,6 +64,7 @@ export function publicUser(u) {
     name: u.name,
     email: u.email,
     created_at: u.created_at,
+    photo: u.photo_media || null,
     sign_title: ['Consultor', 'Consultora', 'Atendente'].includes(u.sign_title) ? u.sign_title : 'Consultor',
     role: u.account_id ? u.role : 'owner',
     role_label: ROLE_LABEL[u.account_id ? u.role : 'owner'],
@@ -113,6 +115,8 @@ const AGENT_ALLOWED = [
   ['POST', /^\/(chats\/\d+\/(messages|media|read|unread|archive|service|assign)|media|contacts|flows\/\d+\/run|devices\/logout-others)$/],
   ['DELETE', /^\/devices\/\d+$/],
   ['PATCH', /^\/(contacts\/\d+|messages\/\d+|me)$/],
+  ['GET', /^\/team\/\d+\/photo$/], // foto de quem é da equipe
+  ['POST', /^\/me\/photo$/], ['DELETE', /^\/me\/photo$/], // a própria foto
   ['DELETE', /^\/messages\/\d+$/],
 ];
 

@@ -1,6 +1,6 @@
 // Equipe: quem acessa o painel, com que papel, e os convites esperando resposta.
-import { api, BASE, HASH } from '../api.js?v=202612121924';
-import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612121924';
+import { api, BASE, HASH, photoUrl, uploadPhoto } from '../api.js?v=202612121929';
+import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612121929';
 
 const ROLE = { owner: 'Dono', admin: 'Administrador', agent: 'Atendente' };
 const ROLE_HINT = {
@@ -32,8 +32,8 @@ export default {
           <thead><tr><th>Pessoa</th><th>Papel</th><th title="Como a pessoa aparece embaixo das mensagens no WhatsApp do cliente">Assina como</th><th class="num">Conversas com ela</th><th>Desde</th><th></th></tr></thead>
           <tbody>${members.map((m) => `
             <tr data-id="${m.id}" class="${m.active ? '' : 'inactive'}">
-              <td><div class="person"><span class="avatar">${esc(initials(m.name))}</span><div><b>${esc(m.name)}</b>${m.id === me ? ' <span class="muted small">(você)</span>' : ''}<div class="muted small">${esc(m.email)}</div></div></div></td>
-              <td>${m.role === 'owner' ? `<span class="badge badge-green">${ROLE.owner}</span>` : `<select class="input input-sm" data-role ${m.id === me ? 'disabled' : ''}><option value="agent" ${m.role === 'agent' ? 'selected' : ''}>Atendente</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Administrador</option></select>`}
+              <td><div class="person"><label class="avatar ph-pick" title="${m.photo ? 'Trocar a foto' : 'Enviar foto'}">${esc(initials(m.name))}${m.photo ? `<img class="av-img" src="${photoUrl(m.id, m.photo)}" alt="" />` : ''}<span class="ph-cam">${icon('camera', 'mini')}</span><input type="file" accept="image/*" data-photo hidden /></label><div><b>${esc(m.name)}</b>${m.id === me ? ' <span class="muted small">(você)</span>' : ''}<div class="muted small">${esc(m.email)}</div></div></div></td>
+              <td>${m.role === 'owner' ? `<span class="badge badge-green">${ROLE.owner}</span>` : `<select class="input input-sm" data-role style="min-width:140px" ${m.id === me ? 'disabled' : ''}><option value="agent" ${m.role === 'agent' ? 'selected' : ''}>Atendente</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Administrador</option></select>`}
                 ${m.active ? '' : ' <span class="badge badge-red">Desativado</span>'}</td>
               <td><select class="input input-sm" data-sign style="min-width:130px">${['Consultor', 'Consultora', 'Atendente'].map((t) => `<option ${m.sign_title === t ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
               <td class="num">${m.open_chats}</td>
@@ -83,6 +83,22 @@ export default {
       });
 
     $('#box').addEventListener('change', async (e) => {
+      const ph = e.target.closest('[data-photo]');
+      if (ph) {
+        // Foto da pessoa (você mesmo: pelo perfil também).
+        const id = Number(ph.closest('tr').dataset.id);
+        const f = ph.files[0];
+        ph.value = '';
+        if (!f) return;
+        try {
+          await uploadPhoto(id === data.me ? '/me/photo' : `/team/${id}/photo`, f);
+          toast('Foto salva.');
+          await load();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        return;
+      }
       const sg = e.target.closest('[data-sign]');
       if (sg) {
         // Como a pessoa assina no WhatsApp (você mesmo: pelo perfil).

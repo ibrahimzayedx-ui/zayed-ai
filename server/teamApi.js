@@ -6,6 +6,10 @@ import { db } from './db.js';
 import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
 import { publish } from './events.js';
 import { signTitle } from './chat.js';
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { MEDIA_DIR } from './db.js';
 import * as wa from './whatsapp.js';
 import { saveCloud, listTemplates } from './waCloud.js';
 import { limitsOf, billingState, planGate } from './billing.js';
@@ -33,6 +37,7 @@ const memberOut = (u) => ({
   active: !!u.active,
   created_at: u.created_at,
   sign_title: signTitle(u.sign_title),
+  photo: u.photo_media || null,
   open_chats: db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE assigned_to = ?').get(u.id).n,
 });
 
@@ -98,6 +103,54 @@ teamRouter.delete('/team/:id', adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- foto de cada pessoa da equipe ----------
+// Fica na biblioteca de mídias da conta (escondida), assim pode ser enviada ao cliente como imagem.
+const PHOTO_MIME = /^image\/(jpeg|png|webp)$/;
+function setPhoto(accountId, member, buf, mime) {
+  const old = member.photo_media && db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(member.photo_media, accountId);
+  let id = null;
+  if (buf) {
+    const ext = mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.jpg';
+    const file = `${accountId}-foto-${crypto.randomBytes(8).toString('hex')}${ext}`;
+    fs.writeFileSync(path.join(MEDIA_DIR, file), buf);
+    id = Number(db.prepare('INSERT INTO media (user_id, file, original_name, mime, size, hidden) VALUES (?, ?, ?, ?, ?, 1)')
+      .run(accountId, file, `foto-${member.id}${ext}`, mime, buf.length).lastInsertRowid);
+  }
+  db.prepare('UPDATE users SET photo_media = ? WHERE id = ?').run(id, member.id);
+  if (old) {
+    // A foto antiga só some da biblioteca se nenhuma mensagem a usa.
+    if (!db.prepare('SELECT 1 FROM messages WHERE media_id = ? LIMIT 1').get(old.id)) {
+      db.prepare('DELETE FROM media WHERE id = ?').run(old.id);
+      fs.rmSync(path.join(MEDIA_DIR, old.file), { force: true });
+    }
+  }
+  return db.prepare('SELECT * FROM users WHERE id = ?').get(member.id);
+}
+const photoBody = express.raw({ type: () => true, limit: 4 * 1024 * 1024 });
+function readPhoto(req) {
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!PHOTO_MIME.test(mime)) throw fail(415, 'Use uma foto JPG, PNG ou WEBP.');
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw fail(400, 'Arquivo vazio.');
+  return [req.body, mime];
+}
+const memberOf = (req, id) => (Number(id) === req.user.id ? db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id) : ownMember(req));
+teamRouter.post('/me/photo', photoBody, wrap(async (req, res) => {
+  const u = setPhoto(req.user.id, req.member, ...readPhoto(req));
+  res.json({ user: publicUser(u) });
+}));
+teamRouter.delete('/me/photo', wrap(async (req, res) => res.json({ user: publicUser(setPhoto(req.user.id, req.member, null)) })));
+teamRouter.post('/team/:id/photo', adminOnly, photoBody, wrap(async (req, res) => {
+  res.json(memberOut(setPhoto(req.user.id, memberOf(req, req.params.id), ...readPhoto(req))));
+}));
+teamRouter.delete('/team/:id/photo', adminOnly, wrap(async (req, res) => res.json(memberOut(setPhoto(req.user.id, memberOf(req, req.params.id), null)))));
+teamRouter.get('/team/:id/photo', wrap(async (req, res) => {
+  const u = db.prepare('SELECT photo_media FROM users WHERE id = ? AND (id = ? OR account_id = ?)').get(req.params.id, req.user.id, req.user.id);
+  const m = u?.photo_media && db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(u.photo_media, req.user.id);
+  if (!m) return res.status(404).end();
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.type(m.mime).sendFile(path.join(MEDIA_DIR, m.file));
+}));
+
 // ---------- perfil ----------
 teamRouter.get('/me', (req, res) => res.json({ user: publicUser(req.member) }));
 
@@ -136,6 +189,7 @@ teamRouter.patch('/settings', adminOnly, wrap(async (req, res) => {
     sign2: b.signature !== undefined ? !!b.signature : cur.signature,
     auto_assign: b.auto_assign !== undefined ? !!b.auto_assign : cur.auto_assign,
     agents_see_all: b.agents_see_all !== undefined ? !!b.agents_see_all : cur.agents_see_all,
+    intro_photo: b.intro_photo !== undefined ? !!b.intro_photo : cur.intro_photo,
     drop_minutes: [2, 5, 10, 15, 30, 60].includes(Number(b.drop_minutes)) ? Number(b.drop_minutes) : cur.drop_minutes,
     hours: cur.hours,
   };

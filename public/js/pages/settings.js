@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth } from '../api.js?v=202612121924';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612121924';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612121924';
+import { api, auth, photoUrl, uploadPhoto } from '../api.js?v=202612121929';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612121929';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612121929';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -33,7 +33,10 @@ export const profile = {
         <form class="card card-pad" id="me" novalidate>
           <h2>Meus dados</h2>
           <p class="card-sub">Seu nome aparece nas mensagens que você manda pelo chat.</p>
-          <div class="profile-row"><div class="avatar big" id="av"></div><div><b id="nm"></b><div class="muted small" id="rl"></div></div></div>
+          <div class="profile-row"><div class="avatar big" id="av"></div><div style="flex:1"><b id="nm"></b><div class="muted small" id="rl"></div>
+            <div class="photo-btns"><label class="btn btn-sm">${icon('camera')} <span id="phLbl">Enviar foto</span><input type="file" accept="image/*" id="phIn" hidden /></label>
+            <button type="button" class="btn btn-sm btn-ghost" id="phDel" hidden>${icon('trash')} Remover</button></div></div></div>
+          <p class="hint" style="margin-top:-8px">Sua foto aparece para a equipe no chat e, se a opção estiver ligada em Horário e fila, é enviada ao cliente quando você assume a conversa.</p>
           <div class="field"><label>Nome</label><input class="input" name="name" maxlength="80" /></div>
           <div class="field"><label>Assinar mensagens como</label><select class="input" name="sign_title"><option>Consultor</option><option>Consultora</option><option>Atendente</option></select>
             <p class="hint">O cliente vê isso e o seu nome embaixo das mensagens que você manda. Ex.: <i>Consultora Ana</i>.</p></div>
@@ -77,10 +80,37 @@ export const profile = {
       me.email.value = u.email;
       me.sign_title.value = u.sign_title || 'Consultor';
       $('#av').textContent = u.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+      if (u.photo) $('#av').insertAdjacentHTML('beforeend', `<img class="av-img" src="${photoUrl(u.id, u.photo)}" alt="" />`);
+      $('#phLbl').textContent = u.photo ? 'Trocar foto' : 'Enviar foto';
+      $('#phDel').hidden = !u.photo;
       $('#nm').textContent = u.name;
       $('#rl').textContent = `${u.role_label} · desde ${new Date(u.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(locale())}`;
     };
     api('/me').then(({ user }) => paint(user));
+    const savedUser = (user) => {
+      auth.save({ token: auth.token, user });
+      dispatchEvent(new Event('zayed:user'));
+      paint(user);
+    };
+    $('#phIn').onchange = async (e) => {
+      const f = e.target.files[0];
+      e.target.value = '';
+      if (!f) return;
+      try {
+        savedUser((await uploadPhoto('/me/photo', f)).user);
+        toast('Foto salva.');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
+    $('#phDel').onclick = async () => {
+      try {
+        savedUser((await api('/me/photo', { method: 'DELETE' })).user);
+        toast('Foto removida.');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    };
     me.onsubmit = async (e) => {
       e.preventDefault();
       me.querySelector('.alert').hidden = true;
@@ -214,6 +244,7 @@ export const service = {
         <h2>Atendimento em equipe</h2>
         <p class="card-sub">Vale para todos que atendem nesta conta.</p>
         ${toggleRow('signature', 'Assinar as mensagens', 'Embaixo de cada mensagem da equipe, o cliente vê "Consultor" ou "Consultora" (cada pessoa escolhe em Equipe ou no Perfil) e o nome de quem está atendendo.', s.signature)}
+        ${toggleRow('intro_photo', 'Apresentar quem vai atender', 'Quando alguém assume a conversa (ou recebe uma transferência), o cliente recebe a foto dessa pessoa com "A partir de agora quem vai te atender é a Consultora Ana". Só para quem tem foto no perfil.', s.intro_photo)}
         ${toggleRow('auto_assign', 'Distribuir a fila automaticamente', 'Quando o robô chama um atendente, a conversa vai para quem recebeu conversa há mais tempo.', s.auto_assign)}
         ${toggleRow('agents_see_all', 'Atendentes veem todas as conversas', 'Desligado: cada atendente vê só as conversas dele e as que estão sem responsável.', s.agents_see_all)}
         <div class="alert" hidden></div>
@@ -254,7 +285,7 @@ export const service = {
       const f = e.target;
       f.querySelector('.alert').hidden = true;
       try {
-        s = await api('/settings', { method: 'PATCH', body: { signature: f.signature.checked, auto_assign: f.auto_assign.checked, agents_see_all: f.agents_see_all.checked } });
+        s = await api('/settings', { method: 'PATCH', body: { signature: f.signature.checked, intro_photo: f.intro_photo.checked, auto_assign: f.auto_assign.checked, agents_see_all: f.agents_see_all.checked } });
         toast('Configurações salvas.');
       } catch (err) {
         showErr(f, err);

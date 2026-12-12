@@ -1924,4 +1924,13 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .dd-theme > div { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--bg-2); border: 1px solid var(--border); }
 .dd-theme button { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
 .dd-theme button.on { background: var(--accent); color: #fff; }
+/* Foto de cada pessoa da equipe */
+.mini-ph { width: 15px; height: 15px; border-radius: 50%; object-fit: cover; vertical-align: -3px; flex: none; }
+.svc-tag.big .mini-ph { width: 17px; height: 17px; }
+.photo-btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.photo-btns label { cursor: pointer; }
+.ph-pick { position: relative; cursor: pointer; overflow: visible; }
+.ph-pick .ph-cam { position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; opacity: 0; transition: opacity .15s; }
+.ph-pick .ph-cam .icon { width: 11px; height: 11px; }
+.ph-pick:hover .ph-cam { opacity: 1; }
 

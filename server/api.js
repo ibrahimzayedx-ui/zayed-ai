@@ -6,7 +6,7 @@ import { db, MEDIA_DIR } from './db.js';
 import { requireAuth, roleGuard, getSettings } from './auth.js';
 import { subscribe, publish } from './events.js';
 import * as wa from './whatsapp.js';
-import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact } from './chat.js';
+import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact, introduceAgent } from './chat.js';
 import { resetRun, startFlow } from './flowEngine.js';
 import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
 import { recordTagSales } from './sales.js';
@@ -210,12 +210,14 @@ api.post('/chats/:id/service', wrap(async (req, res) => {
   const action = req.body?.action;
   const text = String(req.body?.message || '').trim();
   const contactId = Number(req.params.id);
-  if (!getContact(req.user.id, contactId)) throw fail(404, 'Conversa não encontrada.');
+  const before = getContact(req.user.id, contactId);
+  if (!before) throw fail(404, 'Conversa não encontrada.');
   // Ao assumir, a mensagem sai depois de pausar o robô; ao finalizar, antes de devolver a ele.
   if (action === 'finish' && text) await sendToContact(req.user.id, contactId, text, 'manual', { sentBy: req.member.id });
   const c = setService(req.user.id, contactId, action, req.member.id);
+  if (action === 'take' && before.assigned_to !== req.member.id) await introduceAgent(req.user.id, contactId, req.member.id);
   if (action === 'take' && text) await sendToContact(req.user.id, contactId, text, 'manual', { sentBy: req.member.id });
-  res.json(c);
+  res.json(getContact(req.user.id, contactId) || c);
 }));
 
 // Transferir: passa a conversa para alguém da equipe (atendente só transfere a dele ou uma sem dono).
@@ -224,7 +226,9 @@ api.post('/chats/:id/assign', wrap(async (req, res) => {
   if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
   if (req.role === 'agent' && c.assigned_to && c.assigned_to !== req.member.id) throw fail(403, 'Esta conversa é de outra pessoa da equipe.');
   const member = req.body?.member_id === 'me' ? req.member.id : Number(req.body?.member_id) || null;
-  res.json(assignContact(req.user.id, c.id, member, { by: req.member.id, note: req.body?.note }));
+  const out = assignContact(req.user.id, c.id, member, { by: req.member.id, note: req.body?.note });
+  if (member && member !== c.assigned_to) await introduceAgent(req.user.id, c.id, member);
+  res.json(getContact(req.user.id, c.id) || out);
 }));
 
 api.patch('/messages/:id', wrap(async (req, res) => res.json(await editMessage(req.user.id, Number(req.params.id), req.body?.body))));

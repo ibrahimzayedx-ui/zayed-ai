@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612121924';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121924';
-import { dispatchFlow } from '../dispatch.js?v=202612121924';
-import { openSendPicker } from '../sendPicker.js?v=202612121924';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121924';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612121929';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121929';
+import { dispatchFlow } from '../dispatch.js?v=202612121929';
+import { openSendPicker } from '../sendPicker.js?v=202612121929';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121929';
 
 const TABS = [
   ['all', 'Todas'],
@@ -105,13 +105,18 @@ export default {
     let numbers = []; // números de WhatsApp da conta
     const me = auth.user?.id;
     const memberName = (id) => (id === me ? 'Você' : team.find((m) => m.id === id)?.name || 'Alguém da equipe');
+    // Foto pequena da pessoa da equipe (ou o ícone, se ela não tiver foto).
+    const memberPic = (id, fallback = 'headset') => {
+      const m = team.find((x) => x.id === id);
+      return m?.photo ? `<img class="mini-ph" src="${photoUrl(m.id, m.photo)}" alt="" />` : icon(fallback, 'mini');
+    };
     // Etiqueta de atendimento: quem está atendendo, quem atendeu ou "Cliente sem atendimento".
     function svcTag(c, big = false) {
       const cls = big ? 'svc-tag big' : 'svc-tag';
       // Em atendimento sem responsável gravado (conversa antiga): vale quem respondeu por último.
       const who = c.assigned_to || (stageOf(c) === 'open' ? c.last_agent : null);
-      if (who === me) return `<span class="${cls} me">${icon('headset', 'mini')} Você está atendendo</span>`;
-      if (who) return `<span class="${cls} other">${icon('headset', 'mini')} ${esc(memberName(who))}</span>`;
+      if (who === me) return `<span class="${cls} me">${memberPic(who)} Você está atendendo</span>`;
+      if (who) return `<span class="${cls} other">${memberPic(who)} ${esc(memberName(who))}</span>`;
       if (stageOf(c) === 'open') return `<span class="${cls} other">${icon('headset', 'mini')} Em atendimento</span>`;
       if (c.last_agent && !(c.in_service && !c.service_taken)) return `<span class="${cls} done">${icon('check', 'mini')} Atendido por ${esc(c.last_agent === me ? 'você' : memberName(c.last_agent))}</span>`;
       return `<span class="${cls} none">${icon('alert', 'mini')} Cliente sem atendimento</span>`;
@@ -390,7 +395,7 @@ export default {
     }
 
     function messageHtml(m) {
-      const who = m.direction === 'out' ? (m.source === 'flow' ? `${icon('bot', 'mini')} robô · ` : m.sender_name ? `${esc(m.sender_name)} · ` : '') : '';
+      const who = m.direction === 'out' ? (m.source === 'flow' ? `${icon('bot', 'mini')} robô · ` : m.sender_name ? `${m.sent_by ? memberPic(m.sent_by, 'user') : ''} ${esc(m.sender_name)} · ` : '') : '';
       if (m.deleted) {
         return `<div class="msg ${m.direction} deleted" id="m${m.id}">${icon('ban', 'mini')} Mensagem apagada<div class="info">${clock(m.created_at)}</div></div>`;
       }
@@ -413,16 +418,17 @@ export default {
       const evs = [...events].sort((a, b) => a.id - b.id);
       let k = 0;
       const evHtml = (e) => `<div class="chat-event">${icon('users', 'mini')}<span>${esc(e.text)} · ${timeLabel(e.created_at)}</span>${e.note ? `<p>“${esc(e.note)}”</p>` : ''}</div>`;
-      const flush = (until) => {
+      // O registro entra logo depois da mensagem que era a última quando ele foi feito.
+      const flush = (m) => {
         let h = '';
-        while (k < evs.length && (until == null || evs[k].created_at < until)) h += evHtml(evs[k++]);
+        while (k < evs.length && (!m || (evs[k].after_msg != null ? evs[k].after_msg < m.id : evs[k].created_at < m.created_at))) h += evHtml(evs[k++]);
         return h;
       };
       return older + messages.map((m) => {
         const day = dayLabel(m.created_at);
         const sep = day !== lastDay ? `<div class="day-sep">${day}</div>` : '';
         lastDay = day;
-        return flush(m.created_at) + sep + messageHtml(m);
+        return flush(m) + sep + messageHtml(m);
       }).join('') + flush(null);
     }
 

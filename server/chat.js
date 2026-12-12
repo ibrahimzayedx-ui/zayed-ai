@@ -292,11 +292,31 @@ export function autoAssign(userId, contactId) {
   return next;
 }
 
+/**
+ * Apresenta ao cliente quem vai atender: manda a foto da pessoa com o nome (se a opção estiver ligada e ela tiver foto).
+ * Não atrapalha o atendimento se falhar (plano sem imagens, número desconectado etc.).
+ */
+export async function introduceAgent(userId, contactId, memberId) {
+  try {
+    if (!memberId || !getSettings(userId).intro_photo) return null;
+    const u = db.prepare('SELECT name, sign_title, photo_media FROM users WHERE id = ?').get(memberId);
+    if (!u?.photo_media) return null;
+    const first = String(u.name || '').trim();
+    return await sendMediaToContact(userId, contactId, u.photo_media, {
+      caption: `Oi! A partir de agora quem vai te atender é ${signTitle(u.sign_title) === 'Consultora' ? 'a' : 'o'} ${signTitle(u.sign_title)} ${first}. 😊`,
+      source: 'manual',
+      sentBy: memberId,
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Registro na conversa (transferência etc.): aparece no meio das mensagens, só para a equipe. */
 export function addContactEvent(userId, contactId, kind, text, { note = null, by = null } = {}) {
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO contact_events (user_id, contact_id, kind, text, note, by_user) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(userId, contactId, kind, text, note, by);
+    .prepare('INSERT INTO contact_events (user_id, contact_id, kind, text, note, by_user, after_msg) VALUES (?, ?, ?, ?, ?, ?, (SELECT MAX(id) FROM messages WHERE contact_id = ?))')
+    .run(userId, contactId, kind, text, note, by, contactId);
   const event = db.prepare('SELECT * FROM contact_events WHERE id = ?').get(lastInsertRowid);
   publish(userId, 'contact_event', { event });
   return event;

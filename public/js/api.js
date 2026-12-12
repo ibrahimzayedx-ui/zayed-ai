@@ -1,5 +1,5 @@
 // Acesso à API do Zayed AI.
-import './i18n.js?v=202612121924';
+import './i18n.js?v=202612121929';
 const TOKEN_KEY = 'zayed_token';
 const USER_KEY = 'zayed_user';
 
@@ -79,6 +79,30 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (res.status === 402 && data.locked) dispatchEvent(new CustomEvent('zayed:locked'));
   // Sem texto (ex.: a ponte PHP descartou a resposta): explica em vez de só mostrar o código.
   if (!res.ok) throw new Error(data.error || (res.status >= 500 ? `O servidor não respondeu direito agora (erro ${res.status}). Tente de novo em instantes.` : `Erro ${res.status}`));
+  return data;
+}
+
+/** Foto de uma pessoa da equipe (v = versão, para o navegador buscar a nova quando ela trocar). */
+export const photoUrl = (id, v) => apiUrl(`/api/team/${id}/photo?v=${encodeURIComponent(v || '')}&token=${encodeURIComponent(auth.token || '')}`);
+
+/** Envia uma foto de perfil: recorta em quadrado e reduz para 512 px (JPG) antes de mandar. */
+export async function uploadPhoto(path, file) {
+  if (!/^image\//.test(file?.type || '')) throw new Error('Escolha uma imagem (JPG, PNG ou WEBP).');
+  const img = await createImageBitmap(file).catch(() => null);
+  if (!img) throw new Error('Não consegui abrir essa imagem. Tente uma foto JPG ou PNG.');
+  const side = Math.min(img.width, img.height);
+  const size = Math.min(512, side);
+  const cv = Object.assign(document.createElement('canvas'), { width: size, height: size });
+  cv.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.88));
+  let res;
+  try {
+    res = await fetch(apiUrl(`/api${path}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${auth.token}` }, body: blob });
+  } catch {
+    throw new Error('Sem conexão com o servidor.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
   return data;
 }
 
