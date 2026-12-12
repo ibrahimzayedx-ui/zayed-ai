@@ -36,4 +36,7 @@ for (const file of files) {
     changed++;
   }
 }
+// inicio.html = cópia da página inicial. Serve para instalações em que o servidor troca o index.html da pasta
+// por um redirecionamento para o login: o login manda quem chegou assim para cá.
+fs.copyFileSync(path.join(PUB, 'index.html'), path.join(PUB, 'inicio.html'));
 console.log(`versão ${V} marcada em ${changed} arquivos`);

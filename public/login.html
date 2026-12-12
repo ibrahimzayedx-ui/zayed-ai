@@ -6,6 +6,18 @@
   <title>Entrar — Zayed AI</title>
   <meta name="description" content="Zayed AI: automatize o atendimento do seu WhatsApp." />
   <script>
+    // Quem abriu só o endereço da pasta (ex.: /zayed-app/) e foi mandado para cá por um redirecionamento
+    // do servidor vê a página inicial (inicio.html), e não a tela de entrar.
+    (function () {
+      try {
+        if (location.search || location.hash) return;
+        var r = document.referrer ? new URL(document.referrer) : null;
+        var here = location.pathname.replace(/[^/]*$/, '');
+        if (r && r.origin === location.origin && !r.search && (r.pathname === here || r.pathname === here + 'index.html' || r.pathname + '/' === here)) location.replace('inicio.html');
+      } catch (e) {}
+    })();
+  </script>
+  <script>
     // Endereços: na raiz do domínio (/app/...), numa pasta servida pelo Node (/pasta/app/...) ou como
     // arquivos .html numa pasta com uma ponte para o servidor (/zayed-app/app.html#/app/...).
     (function () {
@@ -21,8 +33,8 @@
       document.write('<base href="' + base + '/">');
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612120958" />
-  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612120958" />
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612121004" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612121004" />
   <meta name="theme-color" content="#2563eb" />
   <script>
     (function () {
@@ -31,12 +43,12 @@
       document.documentElement.setAttribute('data-theme', t);
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=202612120958" />
+  <link rel="stylesheet" href="css/style.css?v=202612121004" />
 </head>
 <body>
   <main class="auth-page">
     <div class="auth-box">
-      <div class="brand"><img src="img/logo-mark.svg?v=202612120958" alt="" /> <span>Zayed <b>AI</b></span></div>
+      <div class="brand"><img src="img/logo-mark.svg?v=202612121004" alt="" /> <span>Zayed <b>AI</b></span></div>
 
       <section class="card auth-card">
         <h1 id="title">Entre na sua conta</h1>
@@ -69,8 +81,8 @@
   </main>
 
   <script type="module">
-    import { api, auth } from './js/api.js?v=202612120958';
-    import { lang, setLang } from './js/i18n.js?v=202612120958';
+    import { api, auth } from './js/api.js?v=202612121004';
+    import { lang, setLang } from './js/i18n.js?v=202612121004';
     document.querySelectorAll('[data-lang]').forEach((b) => { b.classList.toggle('on', b.dataset.lang === lang()); b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang); });
 
     if (auth.token) location.replace(zgo('/app'));
