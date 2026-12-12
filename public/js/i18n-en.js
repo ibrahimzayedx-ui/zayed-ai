@@ -2151,4 +2151,9 @@ export const EN = {
   "Por dia da semana": "By weekday",
   "Melhor dia em:": "Best day by:",
   "Impressões": "Impressions",
+  "Conta de anúncios": "Ad account",
+  "Gerenciar conexão": "Manage connection",
+  "Qual conta de anúncios você quer analisar?": "Which ad account do you want to analyze?",
+  "Escolha a conta…": "Choose the account…",
+  "Carregando os dados da conta…": "Loading the account data…",
 };

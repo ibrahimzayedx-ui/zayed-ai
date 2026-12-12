@@ -1,10 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openMetaAds } from '../metaAds.js?v=202612120940';
-import { openExtensionModal } from '../extension.js?v=202612120940';
-import { api, auth, query } from '../api.js?v=202612120940';
-import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120940';
-import { periodPicker, periodLabel } from '../period.js?v=202612120940';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120940';
+import { openMetaAds } from '../metaAds.js?v=202612120946';
+import { openExtensionModal } from '../extension.js?v=202612120946';
+import { api, auth, query } from '../api.js?v=202612120946';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120946';
+import { periodPicker, periodLabel } from '../period.js?v=202612120946';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120946';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -219,9 +219,10 @@ export default {
 
     async function loadTraffic() {
       const sq = scope ? `&level=${scope.level}&id=${encodeURIComponent(scope.id)}` : '';
-      const [t, ads] = await Promise.all([
+      const [t, ads, meta] = await Promise.all([
         api(`/meta-ads/traffic?${range.qs}${sq}`).catch((e) => ({ connected: true, error: e.message })),
         api(`/meta-ads/report?${range.qs}`).catch(() => null),
+        api('/meta-ads').catch(() => null),
       ]);
       $('#sub').textContent = `Seu tráfego pago no Facebook e Instagram: ${periodLabel()}.`;
       if (!t.connected) {
@@ -229,6 +230,17 @@ export default {
           <p class="muted">Com a conta ligada, esta aba mostra investimento, CPM, CPC, CTR, custo por conversa, CPA e ROAS, e quais criativos trazem mais conversas, leads qualificados e vendas.</p>
           <button type="button" class="btn btn-fb" data-meta>${icon('facebook')} Entrar com o Facebook</button></div>`;
         $('[data-meta]').onclick = () => openMetaAds(() => load().catch(showError));
+        return;
+      }
+      if (t.error && (meta?.accounts || []).length && !(meta.accounts.some((x) => x.selected))) {
+        $('#ov').innerHTML = `<div class="card card-pad traffic-empty"><div class="icon-wrap">${icon('briefcase')}</div><h2>Qual conta de anúncios você quer analisar?</h2>
+          <p class="muted">Escolha a conta para puxar as campanhas e os resultados dela.</p>
+          <select id="accFirst" class="input" style="max-width:420px;margin:0 auto 14px"><option value="">Escolha a conta…</option>${meta.accounts.map((x) => `<option value="${esc(x.id)}">${esc(x.name)} · ${esc(x.id.replace('act_', ''))}</option>`).join('')}</select></div>`;
+        $('#accFirst').onchange = async (e) => {
+          if (!e.target.value) return;
+          await api('/meta-ads/accounts', { method: 'PUT', body: { ids: [e.target.value] } }).catch((er) => toast(er.message, 'error'));
+          load().catch(showError);
+        };
         return;
       }
       if (t.error) return void ($('#ov').innerHTML = `<div class="alert">${esc(t.error)}</div>`);
@@ -245,7 +257,20 @@ export default {
       }
       const campSales = Object.fromEntries((ads?.campaigns || []).map((c) => [c.id, c]));
       const S = t.scope;
+      // Conta de anúncios: escolhe aqui mesmo qual conta puxar (ou todas as marcadas).
+      const accs = meta?.accounts || [];
+      const chosen = accs.filter((a) => a.selected).map((a) => a.id);
+      const accValue = chosen.length === 1 ? chosen[0] : chosen.length > 1 ? '*' : '';
+      const accBar = `<div class="acc-bar card">
+          <div class="acc-pick">${icon('briefcase')}<label for="accSel">Conta de anúncios</label>
+            <select id="accSel" class="input">
+              ${accs.length > 1 ? `<option value="*" ${accValue === '*' ? 'selected' : ''}>Todas as contas (${accs.length})</option>` : ''}
+              ${accs.map((a) => `<option value="${esc(a.id)}" ${accValue === a.id ? 'selected' : ''}>${esc(a.name)} · ${esc(a.id.replace('act_', ''))}</option>`).join('')}
+            </select></div>
+          <div class="acc-who muted small">${meta?.name ? `Facebook: <b>${esc(meta.name)}</b>` : ''}<button type="button" class="btn btn-sm btn-ghost" data-meta-manage>${icon('gear')} Gerenciar conexão</button></div>
+        </div>`;
       $('#ov').innerHTML = `
+        ${accBar}
         <div class="scope-bar card">
           <div class="scope-txt">${icon('target')}<div><small>Analisando</small>
             <b>${S ? `${LVL[S.level]}: ${esc(S.name || '')}` : 'Conta de anúncios inteira'}</b>
@@ -329,6 +354,22 @@ export default {
         b.textContent = 'Carregando…';
         load().catch(showError);
       };
+      $('#accSel').onchange = async (e) => {
+        const v = e.target.value;
+        const ids = v === '*' ? accs.map((a) => a.id) : [v];
+        e.target.disabled = true;
+        try {
+          await api('/meta-ads/accounts', { method: 'PUT', body: { ids } });
+          saveScope(null); // a campanha escolhida era de outra conta
+          open.clear();
+          $('#ov').innerHTML = '<div class="loading">Carregando os dados da conta…</div>';
+          await load();
+        } catch (er) {
+          toast(er.message, 'error');
+          e.target.disabled = false;
+        }
+      };
+      $('[data-meta-manage]').onclick = () => openMetaAds(() => load().catch(showError));
       $('[data-pickscope]').onclick = () => { showSub('metricas'); $('#treeCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
       const all = $('[data-scope-all]');
       if (all) all.onclick = () => { saveScope(null); load().catch(showError); };
