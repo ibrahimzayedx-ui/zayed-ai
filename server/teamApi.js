@@ -125,6 +125,7 @@ teamRouter.patch('/settings', adminOnly, wrap(async (req, res) => {
   const next = {
     business_name: b.business_name !== undefined ? String(b.business_name).trim().slice(0, 80) : cur.business_name,
     signature: b.signature !== undefined ? !!b.signature : cur.signature,
+    sign2: b.signature !== undefined ? !!b.signature : cur.signature,
     auto_assign: b.auto_assign !== undefined ? !!b.auto_assign : cur.auto_assign,
     agents_see_all: b.agents_see_all !== undefined ? !!b.agents_see_all : cur.agents_see_all,
     drop_minutes: [2, 5, 10, 15, 30, 60].includes(Number(b.drop_minutes)) ? Number(b.drop_minutes) : cur.drop_minutes,

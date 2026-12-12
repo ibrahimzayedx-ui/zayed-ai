@@ -42,7 +42,9 @@ export function getSettings(accountId) {
   return {
     business_name: s.business_name ?? '',
     drop_minutes: [2, 5, 10, 15, 30, 60].includes(s.drop_minutes) ? s.drop_minutes : 10, // acima disso é queda
-    signature: s.signature !== false, // ligada por padrão: o cliente vê "Consultor Nome" embaixo da mensagem
+    // Assinatura "Consultor Nome" embaixo da mensagem: ligada por padrão. Guardada em sign2 porque contas antigas
+    // têm "signature: false" salvo de quando ela vinha desligada; só vale desligar de novo pela tela.
+    signature: s.sign2 !== undefined ? !!s.sign2 : true,
     auto_assign: !!s.auto_assign,
     agents_see_all: s.agents_see_all !== false,
     hours: {
