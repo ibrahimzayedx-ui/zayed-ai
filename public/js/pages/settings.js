@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth } from '../api.js?v=202612121921';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612121921';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612121921';
+import { api, auth } from '../api.js?v=202612121924';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612121924';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612121924';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -35,6 +35,8 @@ export const profile = {
           <p class="card-sub">Seu nome aparece nas mensagens que você manda pelo chat.</p>
           <div class="profile-row"><div class="avatar big" id="av"></div><div><b id="nm"></b><div class="muted small" id="rl"></div></div></div>
           <div class="field"><label>Nome</label><input class="input" name="name" maxlength="80" /></div>
+          <div class="field"><label>Assinar mensagens como</label><select class="input" name="sign_title"><option>Consultor</option><option>Consultora</option><option>Atendente</option></select>
+            <p class="hint">O cliente vê isso e o seu nome embaixo das mensagens que você manda. Ex.: <i>Consultora Ana</i>.</p></div>
           <div class="field"><label>E-mail de acesso</label><input class="input" name="email" type="email" /></div>
           <div class="field"><label>Senha atual <span class="hint">(só se for trocar o e-mail)</span></label><input class="input" name="current_password" type="password" autocomplete="current-password" /></div>
           <div class="alert" hidden></div>
@@ -73,6 +75,7 @@ export const profile = {
     const paint = (u) => {
       me.name.value = u.name;
       me.email.value = u.email;
+      me.sign_title.value = u.sign_title || 'Consultor';
       $('#av').textContent = u.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
       $('#nm').textContent = u.name;
       $('#rl').textContent = `${u.role_label} · desde ${new Date(u.created_at.replace(' ', 'T') + 'Z').toLocaleDateString(locale())}`;
@@ -82,7 +85,7 @@ export const profile = {
       e.preventDefault();
       me.querySelector('.alert').hidden = true;
       try {
-        const body = { name: me.name.value, email: me.email.value };
+        const body = { name: me.name.value, email: me.email.value, sign_title: me.sign_title.value };
         if (me.current_password.value) body.current_password = me.current_password.value;
         const { user } = await api('/me', { method: 'PATCH', body });
         auth.save({ token: auth.token, user });
@@ -210,7 +213,7 @@ export const service = {
       $('#account').innerHTML = `
         <h2>Atendimento em equipe</h2>
         <p class="card-sub">Vale para todos que atendem nesta conta.</p>
-        ${toggleRow('signature', 'Assinar as mensagens', 'Embaixo de cada mensagem da equipe, o cliente vê "Consultor" e o nome de quem está atendendo.', s.signature)}
+        ${toggleRow('signature', 'Assinar as mensagens', 'Embaixo de cada mensagem da equipe, o cliente vê "Consultor" ou "Consultora" (cada pessoa escolhe em Equipe ou no Perfil) e o nome de quem está atendendo.', s.signature)}
         ${toggleRow('auto_assign', 'Distribuir a fila automaticamente', 'Quando o robô chama um atendente, a conversa vai para quem recebeu conversa há mais tempo.', s.auto_assign)}
         ${toggleRow('agents_see_all', 'Atendentes veem todas as conversas', 'Desligado: cada atendente vê só as conversas dele e as que estão sem responsável.', s.agents_see_all)}
         <div class="alert" hidden></div>

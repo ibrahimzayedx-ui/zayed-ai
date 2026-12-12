@@ -63,6 +63,7 @@ export function publicUser(u) {
     name: u.name,
     email: u.email,
     created_at: u.created_at,
+    sign_title: ['Consultor', 'Consultora', 'Atendente'].includes(u.sign_title) ? u.sign_title : 'Consultor',
     role: u.account_id ? u.role : 'owner',
     role_label: ROLE_LABEL[u.account_id ? u.role : 'owner'],
     account_id: account.id,

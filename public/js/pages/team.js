@@ -1,6 +1,6 @@
 // Equipe: quem acessa o painel, com que papel, e os convites esperando resposta.
-import { api, BASE, HASH } from '../api.js?v=202612121921';
-import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612121921';
+import { api, BASE, HASH } from '../api.js?v=202612121924';
+import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612121924';
 
 const ROLE = { owner: 'Dono', admin: 'Administrador', agent: 'Atendente' };
 const ROLE_HINT = {
@@ -29,12 +29,13 @@ export default {
       const { members, invites, me } = data;
       $('#box').innerHTML = `
         <div class="card"><div class="table-wrap"><table class="table">
-          <thead><tr><th>Pessoa</th><th>Papel</th><th class="num">Conversas com ela</th><th>Desde</th><th></th></tr></thead>
+          <thead><tr><th>Pessoa</th><th>Papel</th><th title="Como a pessoa aparece embaixo das mensagens no WhatsApp do cliente">Assina como</th><th class="num">Conversas com ela</th><th>Desde</th><th></th></tr></thead>
           <tbody>${members.map((m) => `
             <tr data-id="${m.id}" class="${m.active ? '' : 'inactive'}">
               <td><div class="person"><span class="avatar">${esc(initials(m.name))}</span><div><b>${esc(m.name)}</b>${m.id === me ? ' <span class="muted small">(você)</span>' : ''}<div class="muted small">${esc(m.email)}</div></div></div></td>
               <td>${m.role === 'owner' ? `<span class="badge badge-green">${ROLE.owner}</span>` : `<select class="input input-sm" data-role ${m.id === me ? 'disabled' : ''}><option value="agent" ${m.role === 'agent' ? 'selected' : ''}>Atendente</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Administrador</option></select>`}
                 ${m.active ? '' : ' <span class="badge badge-red">Desativado</span>'}</td>
+              <td><select class="input input-sm" data-sign style="min-width:130px">${['Consultor', 'Consultora', 'Atendente'].map((t) => `<option ${m.sign_title === t ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
               <td class="num">${m.open_chats}</td>
               <td class="muted small">${timeLabel(m.created_at)}</td>
               <td style="text-align:right;white-space:nowrap">${m.role === 'owner' || m.id === me ? '' : `
@@ -82,6 +83,20 @@ export default {
       });
 
     $('#box').addEventListener('change', async (e) => {
+      const sg = e.target.closest('[data-sign]');
+      if (sg) {
+        // Como a pessoa assina no WhatsApp (você mesmo: pelo perfil).
+        const id = Number(sg.closest('tr').dataset.id);
+        try {
+          if (id === data.me) await api('/me', { method: 'PATCH', body: { sign_title: sg.value } });
+          else await api(`/team/${id}`, { method: 'PATCH', body: { sign_title: sg.value } });
+          toast(`Assinatura salva: ${sg.value}.`);
+        } catch (err) {
+          toast(err.message, 'error');
+          await load();
+        }
+        return;
+      }
       const sel = e.target.closest('[data-role]');
       if (!sel) return;
       const id = sel.closest('tr').dataset.id;

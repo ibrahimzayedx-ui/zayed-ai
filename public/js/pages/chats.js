@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612121921';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121921';
-import { dispatchFlow } from '../dispatch.js?v=202612121921';
-import { openSendPicker } from '../sendPicker.js?v=202612121921';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121921';
+import { api, auth, apiUrl, url } from '../api.js?v=202612121924';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121924';
+import { dispatchFlow } from '../dispatch.js?v=202612121924';
+import { openSendPicker } from '../sendPicker.js?v=202612121924';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121924';
 
 const TABS = [
   ['all', 'Todas'],
@@ -1296,7 +1296,7 @@ export default {
         } else if (act.dataset.act === 'edit') {
           editing = m;
           replyTo = attach = null;
-          ta.value = String(m.body || '').replace(/\n\n_Consultor [^\n]+_$/, '');
+          ta.value = String(m.body || '').replace(/\n\n_(?:Consultora?|Atendente) [^\n]+_$/, '');
           ta.dispatchEvent(new Event('input'));
           renderComposerBar();
           ta.focus();

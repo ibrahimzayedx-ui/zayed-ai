@@ -266,6 +266,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_contact_events ON contact_events (contact_id, id);
 `);
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
+addColumn('users', "sign_title TEXT"); // como assina no WhatsApp: Consultor, Consultora ou Atendente
 // Conversas de antes da etiqueta de atendimento: quem respondeu por último fica como responsável (se ainda em atendimento)
 // e como "atendido por". Só mexe onde está vazio.
 db.exec(`

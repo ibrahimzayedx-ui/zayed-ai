@@ -5,6 +5,7 @@ import bcrypt from 'bcryptjs';
 import { db } from './db.js';
 import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
 import { publish } from './events.js';
+import { signTitle } from './chat.js';
 import * as wa from './whatsapp.js';
 import { saveCloud, listTemplates } from './waCloud.js';
 import { limitsOf, billingState, planGate } from './billing.js';
@@ -31,6 +32,7 @@ const memberOut = (u) => ({
   role: u.account_id ? u.role : 'owner',
   active: !!u.active,
   created_at: u.created_at,
+  sign_title: signTitle(u.sign_title),
   open_chats: db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE assigned_to = ?').get(u.id).n,
 });
 
@@ -73,6 +75,11 @@ function ownMember(req) {
 
 teamRouter.patch('/team/:id', adminOnly, wrap(async (req, res) => {
   const m = ownMember(req);
+  if (req.body?.sign_title !== undefined) {
+    // Como a pessoa assina as mensagens (Consultor / Consultora / Atendente).
+    db.prepare('UPDATE users SET sign_title = ? WHERE id = ?').run(signTitle(req.body.sign_title), m.id);
+    if (req.body.role === undefined && req.body.active === undefined) return res.json(memberOut(db.prepare('SELECT * FROM users WHERE id = ?').get(m.id)));
+  }
   if (m.id === req.member.id) throw fail(400, 'Você não pode mudar o seu próprio acesso.');
   const role = req.body?.role !== undefined ? (req.body.role === 'admin' ? 'admin' : 'agent') : m.role;
   const active = req.body?.active !== undefined ? (req.body.active ? 1 : 0) : m.active;
@@ -111,7 +118,8 @@ teamRouter.patch('/me', wrap(async (req, res) => {
     if (String(b.new_password).length < 8) throw fail(400, 'A nova senha precisa ter pelo menos 8 caracteres.');
     hash = await bcrypt.hash(String(b.new_password), 10);
   }
-  db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ? WHERE id = ?').run(name, email, hash, me.id);
+  const title = b.sign_title !== undefined ? signTitle(b.sign_title) : me.sign_title;
+  db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ?, sign_title = ? WHERE id = ?').run(name, email, hash, title, me.id);
   res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id)) });
 }));
 
