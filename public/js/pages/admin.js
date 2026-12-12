@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612120835';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612120835';
-import { locale } from '../i18n.js?v=202612120835';
+import { api, url, query, apiUrl } from '../api.js?v=202612120841';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612120841';
+import { locale } from '../i18n.js?v=202612120841';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -306,6 +306,12 @@ export default {
         f.config_id.value = m.config_id || '';
         f.app_secret.placeholder = m.has_secret ? '•••••••• (guardada; deixe em branco para manter)' : 'Configurações › Básico';
         $('#metaAppOff').hidden = !m.ready || m.from_env;
+        if (query().get('meta_setup') && !m.ready) {
+          const card = box.closest('.card');
+          card.querySelector('details').open = true;
+          card.classList.add('flash');
+          card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
       } catch (er) {
         box.textContent = er.message;
       }

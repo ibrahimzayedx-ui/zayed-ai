@@ -1,5 +1,5 @@
 // Utilidades de interface: ícones, escape, avisos, modais e formatação.
-import { locale } from './i18n.js?v=202612120835';
+import { locale } from './i18n.js?v=202612120841';
 
 const PATHS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-6h4v6"/>',

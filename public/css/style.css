@@ -1694,4 +1694,5 @@ a.fp-defaults { text-decoration: none; }
 .meta-card.on .meta-radio { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--bg-2); }
 .btn-block { width: 100%; justify-content: center; }
 .meta-pick .btn-ghost { justify-self: center; }
-
+.card.flash { animation: flashCard 1.6s ease 2; }
+@keyframes flashCard { 0%,100% { box-shadow: none; } 40% { box-shadow: 0 0 0 3px var(--accent); } }
