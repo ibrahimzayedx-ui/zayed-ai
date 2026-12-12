@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612120841';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612120841';
-import { locale } from '../i18n.js?v=202612120841';
+import { api, url, query, apiUrl } from '../api.js?v=202612120911';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612120911';
+import { locale } from '../i18n.js?v=202612120911';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -14,7 +14,7 @@ const dec = (v) => String(v ?? 0).replace('.', ',');
 
 export default {
   mount(root) {
-    let tab = query().get('aba') || 'contas';
+    let tab = TABS.some(([k]) => k === query().get('aba')) ? query().get('aba') : 'contas'; // aba desconhecida no endereço: abre Clientes
     let d = null;
     root.innerHTML = `<div class="page">
       <div class="page-head"><div><h1>Administração</h1><p>Planos, tokens e clientes da sua plataforma. Só você vê esta tela.</p></div></div>
