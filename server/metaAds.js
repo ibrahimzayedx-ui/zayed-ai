@@ -50,11 +50,25 @@ const json = (s, d) => {
 
 // ---------- modo de teste (WA_FAKE=1 e token começando com TESTE) ----------
 const fake = (token) => process.env.WA_FAKE === '1' && String(token || '').startsWith('TESTE');
-function fakeGraph(pathname) {
+function fakeGraph(pathname, params = {}) {
   if (pathname.startsWith('/me/adaccounts')) {
     return { data: [{ id: 'act_111', name: 'Conta principal', currency: 'BRL', account_status: 1 }, { id: 'act_222', name: 'Conta de testes', currency: 'BRL', account_status: 1 }] };
   }
   if (pathname.startsWith('/me')) return { id: '999', name: 'Pessoa de Teste' };
+  if (pathname === '/') return Object.fromEntries(FAKE_ADS.map((a) => [a.ad_id, { id: a.ad_id, creative: { thumbnail_url: '', object_type: a.video ? 'VIDEO' : 'PHOTO', body: a.body } }]));
+  if (pathname.includes('/insights') && params?.level === 'ad') return { data: FAKE_ADS.map(fakeRow) };
+  if (pathname.includes('/insights') && params?.time_increment) {
+    const out = [];
+    for (let d = Date.parse(params.time_range.since); d <= Date.parse(params.time_range.until); d += 86400000) {
+      const k = 0.6 + ((d / 86400000) % 7) / 10;
+      out.push(fakeRow({ spend: 15 * k, impressions: 1900 * k, clicks: 44 * k, conv: 9 * k, leads: 3 * k, date_start: new Date(d).toISOString().slice(0, 10) }));
+    }
+    return { data: out };
+  }
+  if (pathname.includes('/insights') && params?.level === 'account') {
+    const prev = params.time_range.since < '2026-11-01' || params._prev;
+    return { data: [fakeRow({ spend: prev ? 420 : 470.4, impressions: prev ? 50000 : 57000, reach: prev ? 21000 : 23500, clicks: prev ? 1150 : 1310, conv: prev ? 230 : 268, leads: prev ? 70 : 84, engagement: 3900, video: 14000 })] };
+  }
   if (pathname.includes('/insights')) {
     return {
       data: [
@@ -66,11 +80,32 @@ function fakeGraph(pathname) {
   return {};
 }
 
+const FAKE_ADS = [
+  { ad_id: '23850001', ad_name: 'Vídeo depoimento - Carla', campaign_name: 'Black Friday - Conversão', spend: 180.5, impressions: 19000, reach: 9000, clicks: 520, conv: 120, leads: 38, engagement: 1900, video: 1, body: 'Eu não acreditava até testar…' },
+  { ad_id: '23850002', ad_name: 'Carrossel ofertas', campaign_name: 'Black Friday - Conversão', spend: 169.9, impressions: 23000, reach: 11000, clicks: 390, conv: 70, leads: 21, engagement: 900, body: '3 ofertas que acabam hoje' },
+  { ad_id: '23850003', ad_name: 'Imagem produto fundo branco', campaign_name: 'Remarketing WhatsApp', spend: 120, impressions: 15000, reach: 6000, clicks: 140, conv: 22, leads: 4, engagement: 260, body: 'Chama no WhatsApp' },
+];
+function fakeRow(a) {
+  const n = (v) => String(Math.round(Number(v || 0) * 100) / 100);
+  const imp = Number(a.impressions || 0);
+  const clk = Number(a.clicks || 0);
+  return {
+    ...a, spend: n(a.spend), impressions: n(imp), reach: n(a.reach || imp * 0.42), clicks: n(clk), inline_link_clicks: n(clk * 0.8),
+    frequency: n(imp / (a.reach || imp * 0.42)), ctr: n((clk / imp) * 100), cpc: n(a.spend / clk), cpm: n((a.spend / imp) * 1000),
+    actions: [
+      { action_type: 'onsite_conversion.messaging_conversation_started_7d', value: n(a.conv) },
+      { action_type: 'lead', value: n(a.leads) },
+      { action_type: 'post_engagement', value: n(a.engagement || clk * 3) },
+      ...(a.video ? [{ action_type: 'video_view', value: n(imp * (a.ad_id === '23850001' ? 0.38 : 0.2)) }] : []),
+    ],
+  };
+}
+
 /** Chamada à Graph API da Meta. */
 async function graph(token, pathname, params = {}) {
-  if (fake(token)) return fakeGraph(pathname);
+  if (fake(token)) return fakeGraph(pathname, params);
   const u = new URL(GRAPH + pathname);
-  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+  for (const [k, v] of Object.entries(params)) if (!k.startsWith('_')) u.searchParams.set(k, typeof v === 'string' ? v : JSON.stringify(v));
   u.searchParams.set('access_token', token);
   const r = await fetch(u, { signal: AbortSignal.timeout(20000) }).catch(() => null);
   if (!r) throw fail(422, 'Não foi possível falar com a Meta agora. Tente de novo.');
@@ -122,6 +157,7 @@ async function saveToken(uid, token, expires = null, accountId = '') {
     "UPDATE meta_ads SET token = ?, expires_at = ?, fb_name = ?, accounts = ?, selected = ?, updated_at = datetime('now') WHERE user_id = ?"
   ).run(lived.token, lived.expires, me.name || '', JSON.stringify(accounts), JSON.stringify(selected), uid);
   cache.clear();
+  tcache.clear();
 }
 
 function status(uid) {
@@ -185,6 +221,152 @@ export async function campaignReport(uid, from, to, mod) {
   return { connected: true, campaigns: report, totals: { spend, revenue, sales: report.reduce((s, c) => s + c.sales, 0) }, other: unmatched };
 }
 
+// ---------- painel de tráfego: métricas para decidir (CPA, CPC, CPM, criativos) ----------
+const num = (v) => Number(v || 0);
+const ACT = {
+  conversations: ['onsite_conversion.messaging_conversation_started_7d'],
+  leads: ['lead', 'onsite_conversion.lead_grouped', 'offsite_conversion.fb_pixel_lead'],
+  purchases: ['purchase', 'omni_purchase', 'offsite_conversion.fb_pixel_purchase'],
+  engagement: ['post_engagement'],
+  video3s: ['video_view'],
+};
+const pick = (actions, kind) => {
+  for (const t of ACT[kind]) {
+    const a = (actions || []).find((x) => x.action_type === t);
+    if (a) return num(a.value);
+  }
+  return 0;
+};
+/** Linha da Meta → números que o painel usa (dinheiro em centavos). */
+function metrics(x) {
+  return {
+    spend: Math.round(num(x.spend) * 100), impressions: num(x.impressions), reach: num(x.reach), clicks: num(x.clicks), link_clicks: num(x.inline_link_clicks),
+    conversations: pick(x.actions, 'conversations'), leads: pick(x.actions, 'leads'), purchases: pick(x.actions, 'purchases'),
+    engagement: pick(x.actions, 'engagement'), video3s: pick(x.actions, 'video3s'),
+  };
+}
+const sumUp = (list) => list.reduce((t, m) => {
+  for (const k of Object.keys(m)) if (typeof m[k] === 'number') t[k] = (t[k] || 0) + m[k];
+  return t;
+}, {});
+/** Indicadores calculados (custos em centavos, taxas em %). */
+function kpis(m) {
+  const div = (a, b) => (b ? a / b : null);
+  return {
+    ...m,
+    frequency: div(m.impressions, m.reach),
+    cpm: div(m.spend * 1000, m.impressions), cpc: div(m.spend, m.link_clicks || m.clicks), ctr: div((m.link_clicks || m.clicks) * 100, m.impressions),
+    cost_conversation: div(m.spend, m.conversations), cpl: div(m.spend, m.leads), cost_qualified: div(m.spend, m.qualified),
+    cpa: div(m.spend, m.sales), roas: div(m.revenue, m.spend), ticket: div(m.revenue, m.sales),
+    hook: m.video3s ? div(m.video3s * 100, m.impressions) : null, engagement_rate: div(m.engagement * 100, m.impressions),
+  };
+}
+
+const tcache = new Map();
+async function cachedGraph(token, key, pathname, params) {
+  const hit = tcache.get(key);
+  if (hit && hit.at > Date.now() - 10 * 60 * 1000) return hit.data;
+  const data = await graph(token, pathname, params);
+  tcache.set(key, { at: Date.now(), data });
+  return data;
+}
+
+export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod }) {
+  const r = rowOf(uid);
+  if (!r.token) return { connected: false };
+  const accounts = json(r.selected, []);
+  if (!accounts.length) return { connected: true, error: 'Escolha a conta de anúncios em Configurações › Integrações › Meta Ads.' };
+  const FIELDS = 'spend,impressions,reach,clicks,inline_link_clicks,actions';
+  const range = { since: from, until: to };
+  const acc = [], prev = [], daily = new Map(), ads = [];
+  for (const act of accounts) {
+    const k = `${uid}|${act}|${from}|${to}`;
+    const a = await cachedGraph(r.token, `${k}|acc`, `/${act}/insights`, { level: 'account', fields: FIELDS, time_range: range });
+    acc.push(...(a.data || []).map(metrics));
+    const p = await cachedGraph(r.token, `${uid}|${act}|${prevFrom}|${prevTo}|acc`, `/${act}/insights`, { level: 'account', fields: FIELDS, time_range: { since: prevFrom, until: prevTo }, _prev: 1 }).catch(() => ({ data: [] }));
+    prev.push(...(p.data || []).map(metrics));
+    const d = await cachedGraph(r.token, `${k}|day`, `/${act}/insights`, { level: 'account', fields: 'spend,impressions,clicks,inline_link_clicks,actions', time_range: range, time_increment: '1', limit: '400' });
+    for (const x of d.data || []) {
+      const m = metrics(x);
+      const cur = daily.get(x.date_start) || { day: x.date_start, spend: 0, conversations: 0, leads: 0, clicks: 0 };
+      cur.spend += m.spend;
+      cur.conversations += m.conversations;
+      cur.leads += m.leads;
+      cur.clicks += m.link_clicks || m.clicks;
+      daily.set(x.date_start, cur);
+    }
+    const ad = await cachedGraph(r.token, `${k}|ad`, `/${act}/insights`, { level: 'ad', fields: `ad_id,ad_name,campaign_name,${FIELDS}`, time_range: range, limit: '500' });
+    for (const x of ad.data || []) ads.push({ id: x.ad_id, name: x.ad_name, campaign: x.campaign_name, ...metrics(x) });
+  }
+  // Miniatura e texto de cada criativo (em lotes de 50).
+  const top = ads.sort((a, b) => b.spend - a.spend).slice(0, 60);
+  for (let i = 0; i < top.length; i += 50) {
+    const ids = top.slice(i, i + 50).map((a) => a.id).join(',');
+    const info = await cachedGraph(r.token, `${uid}|creative|${ids}`, '/', { ids, fields: 'creative{thumbnail_url,object_type,body,title}' }).catch(() => ({}));
+    for (const a of top.slice(i, i + 50)) {
+      const c = info[a.id]?.creative || {};
+      Object.assign(a, { thumb: c.thumbnail_url || '', video: c.object_type === 'VIDEO' || a.video3s > 0, text: c.body || c.title || '' });
+    }
+  }
+
+  // O que aconteceu no Zayed AI: leads qualificados (marcados como lead) e vendas pagas, por anúncio.
+  const contacts = db.prepare(`SELECT id, ad_id, is_lead FROM contacts WHERE user_id = ? AND ad_id IS NOT NULL AND date(ad_at, ?) BETWEEN ? AND ?`).all(uid, mod, from, to);
+  const orders = db.prepare(`SELECT o.amount_cents, o.utm_campaign, o.utm_content, o.utm_term, c.ad_id FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id
+    WHERE o.user_id = ? AND o.status = 'paid' AND date(o.paid_at, ?) BETWEEN ? AND ?`).all(uid, mod, from, to);
+  for (const a of top) Object.assign(a, { qualified: 0, from_ads: 0, sales: 0, revenue: 0 });
+  const byId = new Map(top.map((a) => [a.id, a]));
+  for (const c of contacts) {
+    const a = byId.get(String(c.ad_id));
+    if (!a) continue;
+    a.from_ads++;
+    if (c.is_lead) a.qualified++;
+  }
+  let sales = 0, revenue = 0;
+  for (const o of orders) {
+    const tags = [o.utm_content, o.utm_term, o.utm_campaign].filter(Boolean);
+    const a = (o.ad_id && byId.get(String(o.ad_id))) || (tags.length ? top.find((x) => tags.some((t) => String(t).includes(x.id) || (norm(x.name).length > 3 && norm(t) === norm(x.name)))) : null);
+    const fromAds = a || o.ad_id || tags.some((t) => /fb|facebook|insta|meta|\d{8,}/i.test(t));
+    if (a) { a.sales++; a.revenue += o.amount_cents; }
+    if (fromAds) { sales++; revenue += o.amount_cents; }
+  }
+  const qualified = contacts.filter((c) => c.is_lead).length;
+  const total = kpis({ ...sumUp(acc), qualified, sales, revenue });
+  const before = prev.length ? kpis(sumUp(prev)) : null;
+  const creatives = top.map((a) => kpis(a));
+
+  // Sinais para decidir: o que escalar, o que pausar, o que trocar.
+  const tips = [];
+  const best = creatives.filter((c) => c.sales).sort((a, b) => (b.roas || 0) - (a.roas || 0))[0];
+  if (best && best.roas >= 2) tips.push({ level: 'ok', text: `Escale "${best.name}": retorno de ${best.roas.toFixed(1).replace('.', ',')}x o investido (CPA ${(best.cpa / 100).toFixed(2).replace('.', ',')}).` });
+  const ref = total.cpa || total.cost_conversation * 8 || null;
+  for (const c of creatives) {
+    if (ref && !c.sales && c.spend > ref * 2) tips.push({ level: 'bad', text: `Avalie pausar "${c.name}": já gastou R$ ${(c.spend / 100).toFixed(2).replace('.', ',')} sem nenhuma venda.` });
+  }
+  const tired = creatives.filter((c) => c.frequency >= 3.5 && c.spend > 2000);
+  for (const c of tired.slice(0, 2)) tips.push({ level: 'warn', text: `"${c.name}" está com frequência ${c.frequency.toFixed(1).replace('.', ',')}: o público já viu muitas vezes. Hora de renovar o criativo.` });
+  const weak = creatives.filter((c) => c.ctr != null && c.ctr < 0.8 && c.impressions > 3000);
+  for (const c of weak.slice(0, 2)) tips.push({ level: 'warn', text: `"${c.name}" tem CTR de ${c.ctr.toFixed(2).replace('.', ',')}%: poucas pessoas clicam. Teste outro gancho ou imagem.` });
+  if (before?.cpm && total.cpm && total.cpm > before.cpm * 1.25) tips.push({ level: 'warn', text: `O CPM subiu ${Math.round((total.cpm / before.cpm - 1) * 100)}% em relação ao período anterior: o leilão ficou mais caro ou o público está saturando.` });
+  const hook = creatives.filter((c) => c.hook != null).sort((a, b) => b.hook - a.hook)[0];
+  if (hook && hook.hook >= 30) tips.push({ level: 'ok', text: `Melhor gancho de vídeo: "${hook.name}" prende ${Math.round(hook.hook)}% das pessoas nos 3 primeiros segundos. Use o mesmo início em novos vídeos.` });
+  if (!contacts.length && total.conversations) tips.push({ level: 'info', text: 'Ainda não há contatos ligados a anúncios aqui. Eles aparecem quando alguém chega pelo botão de WhatsApp de um anúncio; para as vendas, use utm_content={{ad.id}} nos links.' });
+
+  return {
+    connected: true,
+    totals: total, previous: before,
+    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    creatives,
+    tips: tips.slice(0, 8),
+  };
+}
+
+/** Guarda o anúncio que trouxe o contato (só o primeiro). */
+export function recordAdReferral(userId, contactId, adId, title) {
+  if (!adId) return;
+  db.prepare("UPDATE contacts SET ad_id = ?, ad_title = ?, ad_at = datetime('now') WHERE id = ? AND user_id = ? AND ad_id IS NULL")
+    .run(String(adId).slice(0, 40), String(title || '').slice(0, 200), contactId, userId);
+}
+
 // ---------- rotas ----------
 export const metaRouter = Router();
 export const metaPublic = Router();
@@ -222,6 +404,7 @@ metaRouter.put('/meta-ads/accounts', adminOnly, wrap(async (req, res) => {
   const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter((id) => valid.includes(id));
   db.prepare('UPDATE meta_ads SET selected = ? WHERE user_id = ?').run(JSON.stringify(ids), req.user.id);
   cache.clear();
+  tcache.clear();
   res.json(status(req.user.id));
 }));
 
@@ -233,6 +416,19 @@ metaRouter.get('/meta-ads/report', adminOnly, wrap(async (req, res) => {
   const to = ok(req.query.to) ? req.query.to : today;
   const from = ok(req.query.from) ? req.query.from : new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10);
   res.json(await campaignReport(req.user.id, from, to, `${-tz} minutes`));
+}));
+
+/** Painel de tráfego (aba da Visão geral). */
+metaRouter.get('/meta-ads/traffic', adminOnly, wrap(async (req, res) => {
+  const ok = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+  const tz = Math.max(-840, Math.min(840, Number(req.query.tz) || 0));
+  const today = new Date(Date.now() - tz * 60000).toISOString().slice(0, 10);
+  const to = ok(req.query.to) ? req.query.to : today;
+  const from = ok(req.query.from) ? req.query.from : new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10);
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+  const prevTo = new Date(Date.parse(from) - 86400000).toISOString().slice(0, 10);
+  const prevFrom = new Date(Date.parse(from) - days * 86400000).toISOString().slice(0, 10);
+  res.json({ period: { from, to, prevFrom, prevTo }, ...(await trafficReport(req.user.id, { from, to, prevFrom, prevTo, mod: `${-tz} minutes` })) });
 }));
 
 metaRouter.delete('/meta-ads', adminOnly, (req, res) => {

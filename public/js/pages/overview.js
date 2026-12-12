@@ -1,9 +1,9 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openExtensionModal } from '../extension.js?v=202612120809';
-import { api, auth } from '../api.js?v=202612120809';
-import { icon, esc, timeLabel } from '../ui.js?v=202612120809';
-import { periodPicker, periodLabel } from '../period.js?v=202612120809';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120809';
+import { openExtensionModal } from '../extension.js?v=202612120819';
+import { api, auth, query } from '../api.js?v=202612120819';
+import { icon, esc, timeLabel } from '../ui.js?v=202612120819';
+import { periodPicker, periodLabel } from '../period.js?v=202612120819';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120819';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -41,11 +41,26 @@ export default {
             <a class="btn btn-primary" href="/app/automacoes" data-link>${icon('plus')} Nova automação</a>
           </div>
         </div>
+        <div class="ov-tabs" id="ovTabs">
+          <button data-tab="resumo">${icon('chart')} Resumo</button>
+          <button data-tab="trafego">${icon('trend')} Tráfego pago · Facebook</button>
+        </div>
         <div id="period" class="period-row"></div>
         <div id="ov"><div class="loading">Carregando…</div></div>
       </div>`;
     const $ = (s) => root.querySelector(s);
     bindTips(root);
+    let tab = query().get('aba') === 'trafego' ? 'trafego' : 'resumo';
+    const paintTabs = () => root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    paintTabs();
+    root.querySelector('#ovTabs').onclick = (e) => {
+      const b = e.target.closest('[data-tab]');
+      if (!b || b.dataset.tab === tab) return;
+      tab = b.dataset.tab;
+      paintTabs();
+      $('#ov').innerHTML = '<div class="loading">Carregando…</div>';
+      load().catch(showError);
+    };
     let range = periodPicker($('#period'), (r) => {
       range = r;
       load().catch(showError);
@@ -80,9 +95,99 @@ export default {
       </div>`;
     }
 
+    // ---------- aba Tráfego pago (Meta Ads) ----------
+    const pctf = (v, d = 2) => (v == null ? '—' : `${v.toFixed(d).replace('.', ',')}%`);
+    const dec = (v, d = 2) => (v == null ? '—' : v.toFixed(d).replace('.', ','));
+    const cost = (v) => (v == null ? '—' : money(Math.round(v)));
+    const tcard = (label, value, foot, hint = '') => `<div class="card stat tstat" ${hint ? `title="${esc(hint)}"` : ''}><div class="label">${label}</div><div class="value">${value}</div><div class="foot">${foot}</div></div>`;
+    const cmp = (k, t, p, invert = false) => (p && p[k] != null && t[k] != null ? delta(Math.round(t[k] * 100), Math.round(p[k] * 100), { invert }) : '<span class="delta">sem comparação</span>');
+    let rank = 'sales';
+    const RANKS = {
+      sales: ['Mais vendas', (c) => c.sales * 1e9 + c.revenue],
+      qualified: ['Leads qualificados', (c) => c.qualified * 1e6 + c.leads],
+      conversations: ['Mais conversas', (c) => c.conversations],
+      engagement: ['Mais engajamento', (c) => c.engagement_rate || 0],
+      cpa: ['Menor CPA', (c) => (c.cpa == null ? -Infinity : -c.cpa)],
+      hook: ['Melhor gancho (vídeo)', (c) => (c.hook == null ? -Infinity : c.hook)],
+    };
+    function creativesHtml(list) {
+      const sorted = [...list].sort((a, b) => RANKS[rank][1](b) - RANKS[rank][1](a)).slice(0, 12);
+      return `<div id="rankSeg">${Object.entries(RANKS).map(([k, [l]]) => `<button data-rank="${k}" class="${k === rank ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="cr-list">${sorted.map((c, i) => `<div class="cr-item">
+          <div class="cr-pos">${i + 1}</div>
+          <div class="cr-thumb">${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : icon(c.video ? 'play' : 'image')}</div>
+          <div class="cr-main"><b>${esc(c.name)}</b><span class="muted small">${esc(c.campaign || '')}${c.text ? ` · “${esc(c.text.slice(0, 70))}”` : ''}</span>
+            <div class="cr-chips">
+              <span><em>Gasto</em>${money(c.spend)}</span><span><em>CTR</em>${pctf(c.ctr)}</span><span><em>CPC</em>${cost(c.cpc)}</span><span><em>CPM</em>${cost(c.cpm)}</span>
+              <span><em>Conversas</em>${num(c.conversations)}</span><span><em>Leads</em>${num(c.leads)}</span><span class="hl"><em>Qualificados</em>${num(c.qualified)}</span>
+              <span class="hl"><em>Vendas</em>${num(c.sales)}</span><span><em>CPA</em>${cost(c.cpa)}</span><span><em>ROAS</em>${c.roas == null ? '—' : dec(c.roas, 1) + 'x'}</span>
+              <span><em>Engajamento</em>${pctf(c.engagement_rate)}</span>${c.hook != null ? `<span><em>Gancho 3s</em>${pctf(c.hook, 0)}</span>` : ''}
+            </div></div></div>`).join('') || '<div class="empty small"><div>Nenhum anúncio com veiculação no período.</div></div>'}</div>`;
+    }
+    async function loadTraffic() {
+      const [t, ads] = await Promise.all([
+        api(`/meta-ads/traffic?${range.qs}`).catch((e) => ({ connected: true, error: e.message })),
+        api(`/meta-ads/report?${range.qs}`).catch(() => null),
+      ]);
+      $('#sub').textContent = `Seu tráfego pago no Facebook e Instagram: ${periodLabel()}.`;
+      if (!t.connected) {
+        $('#ov').innerHTML = `<div class="card card-pad traffic-empty"><div class="icon-wrap">${icon('trend')}</div><h2>Conecte sua conta do Meta Ads</h2>
+          <p class="muted">Com a conta ligada, esta aba mostra investimento, CPM, CPC, CTR, custo por conversa, CPA e ROAS, e quais criativos trazem mais conversas, leads qualificados e vendas.</p>
+          <a class="btn btn-primary" href="/app/configuracoes/integracoes" data-link>${icon('link')} Conectar Meta Ads</a></div>`;
+        return;
+      }
+      if (t.error) return void ($('#ov').innerHTML = `<div class="alert">${esc(t.error)}</div>`);
+      const T = t.totals;
+      const P = t.previous;
+      const days = daysOf(t.period.from, t.period.to, t.daily);
+      $('#ov').innerHTML = `
+        ${t.tips.length ? `<div class="card card-pad tips"><h2>${icon('zap')} O que fazer agora</h2><ul>${t.tips.map((x) => `<li class="tip-${x.level}">${esc(x.text)}</li>`).join('')}</ul></div>` : ''}
+        <h3 class="sec-title">Investimento e entrega</h3>
+        <div class="stats">
+          ${tcard('Investimento', money(T.spend), cmp('spend', T, P))}
+          ${tcard('CPM', cost(T.cpm), cmp('cpm', T, P, true), 'Custo para aparecer 1.000 vezes. Subiu muito? Leilão caro ou público saturado.')}
+          ${tcard('Alcance', num(T.reach), `${num(T.impressions)} impressões`)}
+          ${tcard('Frequência', dec(T.frequency), T.frequency >= 3.5 ? '<span class="delta down">público saturando</span>' : 'vezes que cada pessoa viu', 'Acima de 3 a 4, o público começa a cansar do anúncio.')}
+        </div>
+        <h3 class="sec-title">Cliques</h3>
+        <div class="stats">
+          ${tcard('Cliques no link', num(T.link_clicks || T.clicks), cmp('link_clicks', T, P))}
+          ${tcard('CTR', pctf(T.ctr), cmp('ctr', T, P), 'De cada 100 pessoas que viram, quantas clicaram. Abaixo de 1% costuma indicar criativo fraco.')}
+          ${tcard('CPC', cost(T.cpc), cmp('cpc', T, P, true), 'Quanto custa cada clique no link.')}
+          ${tcard('Engajamento', pctf(T.engagement_rate), `${num(T.engagement)} interações`)}
+        </div>
+        <h3 class="sec-title">Resultado</h3>
+        <div class="stats">
+          ${tcard('Conversas no WhatsApp', num(T.conversations), `custo por conversa ${cost(T.cost_conversation)}`)}
+          ${tcard('Leads', num(T.leads), `CPL ${cost(T.cpl)}`, 'Leads contados pela Meta (formulário ou pixel).')}
+          ${tcard('Leads qualificados', num(T.qualified), `custo ${cost(T.cost_qualified)}`, 'Contatos que chegaram por anúncio e foram marcados como lead no Zayed AI.')}
+          ${tcard('CPA', cost(T.cpa), `${num(T.sales)} venda(s) dos anúncios`, 'Custo por venda: investimento dividido pelas vendas pagas que vieram dos anúncios.')}
+        </div>
+        <div class="stats">
+          ${tcard('Receita dos anúncios', money(T.revenue), T.ticket ? `ticket médio ${money(Math.round(T.ticket))}` : 'sem vendas ligadas a anúncios')}
+          ${tcard('ROAS', T.roas == null ? '—' : `${dec(T.roas, 2)}x`, T.roas == null ? 'sem vendas ligadas' : T.roas >= 1 ? '<span class="delta up">dando lucro sobre a mídia</span>' : '<span class="delta down">abaixo do investido</span>', 'Receita dividida pelo investimento. 2x = cada R$ 1 voltou R$ 2.')}
+          ${tcard('Clique → conversa', T.link_clicks && T.conversations ? pctf((T.conversations / (T.link_clicks || T.clicks)) * 100, 0) : '—', 'dos cliques viraram conversa')}
+          ${tcard('Conversa → venda', T.conversations ? pctf((T.sales / T.conversations) * 100, 1) : '—', 'das conversas viraram venda')}
+        </div>
+        <div class="grid-2">
+          <div class="card card-pad"><h2>Investimento por dia</h2>${T.spend ? dayBars(days, [{ key: 'spend', label: 'Investimento', color: SERIES.green }], { format: money }) : '<div class="empty small"><div>Sem investimento no período.</div></div>'}</div>
+          <div class="card card-pad"><h2>Conversas e leads por dia</h2>${dayBars(days, [{ key: 'conversations', label: 'Conversas', color: SERIES.green }, { key: 'leads', label: 'Leads', color: SERIES.blue }])}</div>
+        </div>
+        <div class="card card-pad"><h2>Criativos</h2><p class="card-sub">Quais anúncios estão funcionando melhor. Qualificados e vendas vêm do Zayed AI (contato que chegou pelo anúncio ou venda com a UTM dele).</p>
+          <div id="crBox">${creativesHtml(t.creatives)}</div></div>
+        ${adsCard(ads)}`;
+      $('#crBox').onclick = (e) => {
+        const b = e.target.closest('[data-rank]');
+        if (!b) return;
+        rank = b.dataset.rank;
+        $('#crBox').innerHTML = creativesHtml(t.creatives);
+      };
+    }
+
     async function load() {
+      if (tab === 'trafego') return loadTraffic();
       const s = await api(`/stats/overview?${range.qs}`);
-      const ads = await api(`/meta-ads/report?${range.qs}`).catch((e) => ({ connected: true, error: e.message }));
+      const ads = null;
       const c = s.current;
       const p = s.previous;
       $('#sub').textContent = `O resumo do seu negócio: ${periodLabel()}.`;

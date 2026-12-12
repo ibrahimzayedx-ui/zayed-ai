@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { db } from './db.js';
 import { upsertWaContact, receive, saveIncomingMedia, applyAck } from './chat.js';
+import { recordAdReferral } from './metaAds.js';
 
 const GRAPH = () => process.env.WACLOUD_API || 'https://graph.facebook.com/v23.0';
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -226,6 +227,7 @@ async function handleMessage(row, m, profileName) {
     }
   } else text = '[mensagem que o painel ainda não mostra]';
   const contact = upsertWaContact(row.user_id, `${m.from}@c.us`, profileName, m.from, row.id);
+  if (m.referral?.source_type === 'ad') recordAdReferral(row.user_id, contact.id, m.referral.source_id, m.referral.headline);
   await receive(row.user_id, contact, text, { mediaId, waMsgId: m.id, quotedWaId: m.context?.id || null });
 }
 

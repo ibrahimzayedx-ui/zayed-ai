@@ -7,6 +7,7 @@ import { publish } from './events.js';
 import { limitsOf } from './billing.js';
 import { upsertWaContact, receive, saveIncomingMedia, applyAck, applyRemoteChange } from './chat.js';
 import { cloudClient, cloudPublic, checkCloud, windowOf } from './waCloud.js';
+import { recordAdReferral } from './metaAds.js';
 
 // WA_FAKE=1: modo de desenvolvimento sem WhatsApp de verdade. Os envios só são registrados e as
 // confirmações (entregue, lida) chegam sozinhas. Serve para testar o chat sem mandar nada a ninguém.
@@ -306,6 +307,9 @@ export async function connect(cid) {
           phone = String(pn?.user || pn?._serialized || pn?.id || pn || '').replace(/@.*/, '').replace(/\D/g, '') || null;
         }
         const contact = upsertWaContact(userId, msg.from, msg.sender?.pushname || msg.notifyName, phone, cid);
+        // Veio de um anúncio "clique para o WhatsApp": guarda qual anúncio (para o painel de tráfego).
+        const ctwa = msg.ctwaContext || msg.referral || null;
+        if (ctwa) recordAdReferral(userId, contact.id, ctwa.sourceId || ctwa.source_id || ctwa.adId, ctwa.title || ctwa.headline);
         await receive(userId, contact, text, {
           mediaId,
           waMsgId: idOf(msg.id),

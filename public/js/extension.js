@@ -1,6 +1,6 @@
 // Extensão do Chrome: monta o .zip já com o endereço deste servidor e mostra os passos de instalação.
-import { apiUrl, url } from './api.js?v=202612120809';
-import { icon, esc, toast, modal } from './ui.js?v=202612120809';
+import { apiUrl, url } from './api.js?v=202612120819';
+import { icon, esc, toast, modal } from './ui.js?v=202612120819';
 
 const FILES = ['manifest.json', 'config.js', 'content.js', 'content.css', 'panel.html', 'panel.css', 'panel.js', 'icon16.png', 'icon48.png', 'icon128.png'];
 const FOLDER = 'zayed-ai-extensao/';
