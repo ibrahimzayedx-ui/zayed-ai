@@ -42,7 +42,7 @@ export function getSettings(accountId) {
   return {
     business_name: s.business_name ?? '',
     drop_minutes: [2, 5, 10, 15, 30, 60].includes(s.drop_minutes) ? s.drop_minutes : 10, // acima disso é queda
-    signature: !!s.signature,
+    signature: s.signature !== false, // ligada por padrão: o cliente vê "Consultor Nome" embaixo da mensagem
     auto_assign: !!s.auto_assign,
     agents_see_all: s.agents_see_all !== false,
     hours: {

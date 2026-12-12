@@ -207,7 +207,11 @@ api.post('/chats/:id/assign', wrap(async (req, res) => {
 }));
 
 api.patch('/messages/:id', wrap(async (req, res) => res.json(await editMessage(req.user.id, Number(req.params.id), req.body?.body))));
-api.delete('/messages/:id', wrap(async (req, res) => res.json(await deleteMessage(req.user.id, Number(req.params.id)))));
+api.delete('/messages/:id', wrap(async (req, res) => {
+  // Histórico só o administrador apaga: atendentes não podem sumir com mensagens.
+  if (req.role === 'agent') throw fail(403, 'Só administradores podem apagar mensagens.');
+  res.json(await deleteMessage(req.user.id, Number(req.params.id)));
+}));
 
 // ---------- respostas prontas (atalhos com "/") ----------
 /** Perfil "Geral" da conta (criado na primeira vez) e respostas antigas sem perfil passam para ele. */
@@ -491,6 +495,7 @@ api.patch('/contacts/:id', wrap(async (req, res) => {
 }));
 
 api.delete('/contacts/:id', wrap(async (req, res) => {
+  if (req.role === 'agent') throw fail(403, 'Só administradores podem excluir contatos e o histórico de mensagens.');
   const r = db.prepare('DELETE FROM contacts WHERE id = ? AND user_id = ? AND is_test = 0').run(req.params.id, req.user.id);
   if (!r.changes) throw fail(404, 'Contato não encontrado.');
   res.json({ ok: true });

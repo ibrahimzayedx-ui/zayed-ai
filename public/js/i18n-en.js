@@ -2185,4 +2185,5 @@ export const EN = {
   "Claro": "Light",
   "Automático": "Automatic",
   "Automático segue o tema do seu computador ou celular. Vale para este navegador.": "Automatic follows your computer or phone theme. Applies to this browser.",
+  "Embaixo de cada mensagem da equipe, o cliente vê \"Consultor\" e o nome de quem está atendendo.": "Under each team message, the customer sees \"Consultor\" and the name of who is helping them.",
 };

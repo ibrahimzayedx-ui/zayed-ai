@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612121040';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121040';
-import { dispatchFlow } from '../dispatch.js?v=202612121040';
-import { openSendPicker } from '../sendPicker.js?v=202612121040';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121040';
+import { api, auth, apiUrl, url } from '../api.js?v=202612121817';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121817';
+import { dispatchFlow } from '../dispatch.js?v=202612121817';
+import { openSendPicker } from '../sendPicker.js?v=202612121817';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121817';
 
 const TABS = [
   ['all', 'Todas'],
@@ -388,7 +388,7 @@ export default {
         <div class="msg-actions">
           <button type="button" data-act="reply" title="Responder">${icon('reply')}</button>
           ${canEdit ? `<button type="button" data-act="edit" title="Editar">${icon('edit')}</button>` : ''}
-          ${m.direction === 'out' ? `<button type="button" data-act="delete" title="Apagar para todos">${icon('trash')}</button>` : ''}
+          ${m.direction === 'out' && auth.user?.role !== 'agent' ? `<button type="button" data-act="delete" title="Apagar para todos">${icon('trash')}</button>` : ''}
         </div>
         ${quoteHtml(m.quoted)}${mediaHtml(m)}${text ? `<div class="msg-text">${waFormat(text)}</div>` : ''}
         <div class="info">${who}${m.edited ? 'editada · ' : ''}${clock(m.created_at)}${ackIcon(m)}</div>
@@ -1267,7 +1267,7 @@ export default {
         } else if (act.dataset.act === 'edit') {
           editing = m;
           replyTo = attach = null;
-          ta.value = m.body;
+          ta.value = String(m.body || '').replace(/\n\n_Consultor [^\n]+_$/, '');
           ta.dispatchEvent(new Event('input'));
           renderComposerBar();
           ta.focus();

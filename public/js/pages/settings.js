@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth } from '../api.js?v=202612121040';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612121040';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612121040';
+import { api, auth } from '../api.js?v=202612121817';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612121817';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612121817';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -210,7 +210,7 @@ export const service = {
       $('#account').innerHTML = `
         <h2>Atendimento em equipe</h2>
         <p class="card-sub">Vale para todos que atendem nesta conta.</p>
-        ${toggleRow('signature', 'Assinar as mensagens', 'O cliente vê o nome de quem está atendendo em cima de cada mensagem.', s.signature)}
+        ${toggleRow('signature', 'Assinar as mensagens', 'Embaixo de cada mensagem da equipe, o cliente vê "Consultor" e o nome de quem está atendendo.', s.signature)}
         ${toggleRow('auto_assign', 'Distribuir a fila automaticamente', 'Quando o robô chama um atendente, a conversa vai para quem recebeu conversa há mais tempo.', s.auto_assign)}
         ${toggleRow('agents_see_all', 'Atendentes veem todas as conversas', 'Desligado: cada atendente vê só as conversas dele e as que estão sem responsável.', s.agents_see_all)}
         <div class="alert" hidden></div>

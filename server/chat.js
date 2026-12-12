@@ -98,17 +98,20 @@ function quotedWaId(userId, contact, quotedId) {
   return { quotedId: q.id, waId: q.wa_msg_id };
 }
 
+/** Assinatura: embaixo da mensagem do atendente, o cliente vê "Consultor Nome". */
+function signed(userId, sentBy, text) {
+  if (!sentBy || !getSettings(userId).signature) return text;
+  const name = String(db.prepare('SELECT name FROM users WHERE id = ?').get(sentBy)?.name || '').trim();
+  return name ? `${text}\n\n_Consultor ${name}_` : text;
+}
+
 /** Envia uma mensagem a um contato (pelo WhatsApp, ou só registra se for o simulador). */
 export async function sendToContact(userId, contactId, body, source = 'manual', { quotedId = null, sentBy = null } = {}) {
   const contact = getContact(userId, contactId);
   if (!contact) throw err(404, 'Contato não encontrado.');
   let text = String(body || '').trim();
   if (!text) throw err(400, 'A mensagem está vazia.');
-  // Assinatura: o cliente vê o nome de quem está atendendo.
-  if (sentBy && getSettings(userId).signature) {
-    const name = db.prepare('SELECT name FROM users WHERE id = ?').get(sentBy)?.name;
-    if (name) text = `*${name}:*\n${text}`;
-  }
+  text = signed(userId, sentBy, text);
   const q = quotedWaId(userId, contact, quotedId);
 
   let waMsgId = null;
@@ -333,9 +336,11 @@ export async function deleteMessage(userId, messageId) {
 /** Edita o texto de uma mensagem enviada (só texto, nos primeiros 15 minutos). */
 export async function editMessage(userId, messageId, body) {
   const m = ownMessage(userId, messageId);
-  const text = String(body || '').trim();
+  let text = String(body || '').trim();
   if (!text) throw err(400, 'A mensagem está vazia.');
   if (m.media_id) throw err(400, 'Só dá para editar mensagens de texto.');
+  // Mantém a assinatura de quem mandou (o campo de edição mostra o texto sem ela).
+  text = signed(userId, m.sent_by, text.replace(/\n\n_Consultor [^\n]+_$/, ''));
   const ageMin = (Date.now() - Date.parse(m.created_at.replace(' ', 'T') + 'Z')) / 60000;
   if (ageMin > EDIT_WINDOW_MIN) throw err(400, `O WhatsApp só deixa editar nos primeiros ${EDIT_WINDOW_MIN} minutos.`);
   const contact = getContact(userId, m.contact_id);

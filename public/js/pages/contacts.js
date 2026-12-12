@@ -1,7 +1,7 @@
-import { api, auth, query } from '../api.js?v=202612121040';
-import { dispatchFlow } from '../dispatch.js?v=202612121040';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js?v=202612121040';
-import { locale } from '../i18n.js?v=202612121040';
+import { api, auth, query } from '../api.js?v=202612121817';
+import { dispatchFlow } from '../dispatch.js?v=202612121817';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, toast, modal, confirmDialog, tagChips } from '../ui.js?v=202612121817';
+import { locale } from '../i18n.js?v=202612121817';
 
 export default {
   mount(root, params, ctx) {
@@ -61,7 +61,7 @@ export default {
                 ${c.last_message_at ? `<a class="btn btn-sm btn-ghost" href="/app/conversas/${c.id}" data-link title="Abrir conversa">${icon('chat')}</a>` : ''}
                 <button class="btn btn-sm btn-ghost" data-run title="Disparar automação">${icon('zap')}</button>
                 <button class="btn btn-sm btn-ghost" data-edit title="Editar">${icon('edit')}</button>
-                <button class="btn btn-sm btn-ghost btn-danger" data-del title="Excluir">${icon('trash')}</button>
+                ${auth.user?.role === 'agent' ? '' : `<button class="btn btn-sm btn-ghost btn-danger" data-del title="Excluir">${icon('trash')}</button>`}
               </td>
             </tr>`).join('')
         : `<tr><td colspan="5" class="muted" style="text-align:center;padding:40px 16px">${$('#q').value ? 'Nenhum contato com essa busca.' : 'Nenhum contato ainda. Eles aparecem sozinhos quando alguém manda mensagem para um número conectado.'}</td></tr>`;
