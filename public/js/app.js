@@ -1,21 +1,21 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612122005';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612122005';
-import { canUse, lockedFeature } from './plan.js?v=202612122005';
-import overview from './pages/overview.js?v=202612122005';
-import chats from './pages/chats.js?v=202612122005';
-import contacts from './pages/contacts.js?v=202612122005';
-import flows from './pages/flows.js?v=202612122005';
-import editor from './pages/editor.js?v=202612122005';
-import flowDefaults from './pages/flowDefaults.js?v=202612122005';
-import metrics from './pages/metrics.js?v=202612122005';
-import orders from './pages/orders.js?v=202612122005';
-import config from './pages/config.js?v=202612122005';
-import referral from './pages/referral.js?v=202612122005';
-import news from './pages/news.js?v=202612122005';
-import help from './pages/help.js?v=202612122005';
-import admin from './pages/admin.js?v=202612122005';
-import { checkout, lockedPage } from './pages/billing.js?v=202612122005';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612122007';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612122007';
+import { canUse, lockedFeature } from './plan.js?v=202612122007';
+import overview from './pages/overview.js?v=202612122007';
+import chats from './pages/chats.js?v=202612122007';
+import contacts from './pages/contacts.js?v=202612122007';
+import flows from './pages/flows.js?v=202612122007';
+import editor from './pages/editor.js?v=202612122007';
+import flowDefaults from './pages/flowDefaults.js?v=202612122007';
+import metrics from './pages/metrics.js?v=202612122007';
+import orders from './pages/orders.js?v=202612122007';
+import config from './pages/config.js?v=202612122007';
+import referral from './pages/referral.js?v=202612122007';
+import news from './pages/news.js?v=202612122007';
+import help from './pages/help.js?v=202612122007';
+import admin from './pages/admin.js?v=202612122007';
+import { checkout, lockedPage } from './pages/billing.js?v=202612122007';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -427,7 +427,7 @@ function boot() {
     api(`/transfers/${id}/seen`, { method: 'POST' }).catch(() => {});
     if (ev.target.closest('[data-xopen]')) openChat(e.contact_id);
   });
-  // Busca os pedidos ao abrir e a cada 8 s (no servidor com ponte PHP os avisos em tempo real podem não chegar).
+  // Busca os pedidos ao abrir e a cada 5 s (no servidor com ponte PHP os avisos em tempo real podem não chegar).
   let firstXfer = true;
   const pollXfer = () => api('/transfers/pending').then((list) => {
     const ids = new Set(list.map((e) => e.id));
@@ -439,7 +439,7 @@ function boot() {
     firstXfer = false;
   }).catch(() => {});
   pollXfer();
-  setInterval(pollXfer, 8000);
+  setInterval(pollXfer, 5000);
 
   connectEvents({
     contact_event: (d) => {
