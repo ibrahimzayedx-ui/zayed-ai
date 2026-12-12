@@ -266,6 +266,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_contact_events ON contact_events (contact_id, id);
 `);
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
+// Conversas de antes da etiqueta de atendimento: quem respondeu por último fica como responsável (se ainda em atendimento)
+// e como "atendido por". Só mexe onde está vazio.
+db.exec(`
+  UPDATE contacts SET last_agent = (SELECT sent_by FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL ORDER BY m.id DESC LIMIT 1)
+   WHERE last_agent IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL);
+  UPDATE contacts SET assigned_to = last_agent
+   WHERE assigned_to IS NULL AND last_agent IS NOT NULL AND in_service = 1 AND service_taken = 1;
+`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS invites (
     id         INTEGER PRIMARY KEY,

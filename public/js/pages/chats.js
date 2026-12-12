@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612121902';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121902';
-import { dispatchFlow } from '../dispatch.js?v=202612121902';
-import { openSendPicker } from '../sendPicker.js?v=202612121902';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121902';
+import { api, auth, apiUrl, url } from '../api.js?v=202612121907';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121907';
+import { dispatchFlow } from '../dispatch.js?v=202612121907';
+import { openSendPicker } from '../sendPicker.js?v=202612121907';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121907';
 
 const TABS = [
   ['all', 'Todas'],
@@ -108,8 +108,11 @@ export default {
     // Etiqueta de atendimento: quem está atendendo, quem atendeu ou "Cliente sem atendimento".
     function svcTag(c, big = false) {
       const cls = big ? 'svc-tag big' : 'svc-tag';
-      if (c.assigned_to === me) return `<span class="${cls} me">${icon('headset', 'mini')} Você está atendendo</span>`;
-      if (c.assigned_to) return `<span class="${cls} other">${icon('headset', 'mini')} ${esc(memberName(c.assigned_to))}</span>`;
+      // Em atendimento sem responsável gravado (conversa antiga): vale quem respondeu por último.
+      const who = c.assigned_to || (stageOf(c) === 'open' ? c.last_agent : null);
+      if (who === me) return `<span class="${cls} me">${icon('headset', 'mini')} Você está atendendo</span>`;
+      if (who) return `<span class="${cls} other">${icon('headset', 'mini')} ${esc(memberName(who))}</span>`;
+      if (stageOf(c) === 'open') return `<span class="${cls} other">${icon('headset', 'mini')} Em atendimento</span>`;
       if (c.last_agent && !(c.in_service && !c.service_taken)) return `<span class="${cls} done">${icon('check', 'mini')} Atendido por ${esc(c.last_agent === me ? 'você' : memberName(c.last_agent))}</span>`;
       return `<span class="${cls} none">${icon('alert', 'mini')} Cliente sem atendimento</span>`;
     }
@@ -538,7 +541,8 @@ export default {
         return `<div class="stage-bar warn">${icon('headset')} <span>O cliente pediu um atendente. O robô está pausado.</span><button class="btn btn-sm btn-primary" data-svc="take">Assumir atendimento</button></div>`;
       }
       if (st === 'open') {
-        const who = !contact.assigned_to || contact.assigned_to === me ? 'Você está atendendo' : `${esc(memberName(contact.assigned_to))} está atendendo`;
+        const resp = contact.assigned_to || contact.last_agent;
+        const who = !resp ? 'Em atendimento, sem responsável definido:' : resp === me ? 'Você está atendendo' : `${esc(memberName(resp))} está atendendo`;
         return `<div class="stage-bar info">${icon('headset')} <span>${who} esta conversa. O robô está pausado.</span><button class="btn btn-sm" data-svc="finish">${icon('check')} Finalizar</button></div>`;
       }
       if (st === 'paused') {

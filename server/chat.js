@@ -67,7 +67,8 @@ function recordMessage(userId, contact, direction, body, source, { mediaId = nul
       WHERE id = ?`
   ).run(body.slice(0, 200), direction, direction, contact.id);
 
-  if (sentBy) db.prepare('UPDATE contacts SET last_agent = ? WHERE id = ?').run(sentBy, contact.id);
+  // Quem da equipe responde fica como responsável se a conversa ainda não tinha ninguém (assim todos veem quem está atendendo).
+  if (sentBy) db.prepare('UPDATE contacts SET last_agent = ?, assigned_to = COALESCE(assigned_to, ?) WHERE id = ?').run(sentBy, sentBy, contact.id);
   const message = messageById(lastInsertRowid);
   const updated = getContact(userId, contact.id);
   publish(userId, 'message', { message, contact: updated });
