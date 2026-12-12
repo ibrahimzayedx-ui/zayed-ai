@@ -1,21 +1,21 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612122012';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612122012';
-import { canUse, lockedFeature } from './plan.js?v=202612122012';
-import overview from './pages/overview.js?v=202612122012';
-import chats from './pages/chats.js?v=202612122012';
-import contacts from './pages/contacts.js?v=202612122012';
-import flows from './pages/flows.js?v=202612122012';
-import editor from './pages/editor.js?v=202612122012';
-import flowDefaults from './pages/flowDefaults.js?v=202612122012';
-import metrics from './pages/metrics.js?v=202612122012';
-import orders from './pages/orders.js?v=202612122012';
-import config from './pages/config.js?v=202612122012';
-import referral from './pages/referral.js?v=202612122012';
-import news from './pages/news.js?v=202612122012';
-import help from './pages/help.js?v=202612122012';
-import admin from './pages/admin.js?v=202612122012';
-import { checkout, lockedPage } from './pages/billing.js?v=202612122012';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612122016';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612122016';
+import { canUse, lockedFeature } from './plan.js?v=202612122016';
+import overview from './pages/overview.js?v=202612122016';
+import chats from './pages/chats.js?v=202612122016';
+import contacts from './pages/contacts.js?v=202612122016';
+import flows from './pages/flows.js?v=202612122016';
+import editor from './pages/editor.js?v=202612122016';
+import flowDefaults from './pages/flowDefaults.js?v=202612122016';
+import metrics from './pages/metrics.js?v=202612122016';
+import orders from './pages/orders.js?v=202612122016';
+import config from './pages/config.js?v=202612122016';
+import referral from './pages/referral.js?v=202612122016';
+import news from './pages/news.js?v=202612122016';
+import help from './pages/help.js?v=202612122016';
+import admin from './pages/admin.js?v=202612122016';
+import { checkout, lockedPage } from './pages/billing.js?v=202612122016';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -439,7 +439,34 @@ function boot() {
     firstXfer = false;
   }).catch(() => {});
   pollXfer();
-  setInterval(pollXfer, 5000);
+  setInterval(pollXfer, 4000);
+  // Voltou para a aba (ou desbloqueou o celular): confere na hora, sem esperar.
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && pollXfer());
+  addEventListener('focus', pollXfer);
+  addEventListener('online', pollXfer);
+
+  // ---------- Versão nova publicada: o painel se atualiza sozinho ----------
+  // Sem isso, uma aba aberta antes da atualização do servidor continua com o código antigo até alguém recarregar.
+  const myVersion = new URL(import.meta.url).searchParams.get('v');
+  async function checkVersion() {
+    try {
+      const html = await (await fetch(`${window.ZBASE || ''}/app.html?check=${Date.now()}`, { cache: 'no-store' })).text();
+      const live = html.match(/js\/app\.js\?v=(\d+)/)?.[1];
+      if (!live || !myVersion || live === myVersion) return;
+      // Só recarrega sozinho quando ninguém está digitando nem com um popup aberto.
+      const busy = document.querySelector('.modal-back') || (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value);
+      if (!busy) return location.reload();
+      if (!document.getElementById('newVer')) {
+        const bar = Object.assign(document.createElement('div'), { id: 'newVer', className: 'alert-bar' });
+        bar.innerHTML = `${icon('refresh')}<span style="flex:1">Saiu uma versão nova do Zayed AI.</span><button class="btn btn-sm btn-primary" onclick="location.reload()">Atualizar agora</button>`;
+        document.getElementById('alerts').before(bar);
+      }
+    } catch {}
+  }
+  if (myVersion) {
+    setInterval(checkVersion, 60000);
+    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkVersion());
+  }
 
   connectEvents({
     contact_event: (d) => {
