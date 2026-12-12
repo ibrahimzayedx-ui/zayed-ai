@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612121954';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121954';
-import { dispatchFlow } from '../dispatch.js?v=202612121954';
-import { openSendPicker } from '../sendPicker.js?v=202612121954';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121954';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612122005';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612122005';
+import { dispatchFlow } from '../dispatch.js?v=202612122005';
+import { openSendPicker } from '../sendPicker.js?v=202612122005';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612122005';
 
 const TABS = [
   ['all', 'Todas'],
@@ -138,6 +138,8 @@ export default {
     // Etiqueta de atendimento: quem está atendendo, quem atendeu ou "Cliente sem atendimento".
     function svcTag(c, big = false) {
       const cls = big ? 'svc-tag big' : 'svc-tag';
+      // Robô (automação) cuidando da conversa: as etiquetas da equipe valem só quando passa para uma pessoa.
+      if (c.bot_on && !c.in_service && !c.bot_paused) return `<span class="${cls} bot">${icon('bot', 'mini')} Robô atendendo</span>`;
       // Em atendimento sem responsável gravado (conversa antiga): vale quem respondeu por último.
       const who = c.assigned_to || (stageOf(c) === 'open' ? c.last_agent : null);
       if (who === me) return `<span class="${cls} me">${memberPic(who)} Você está atendendo</span>`;
@@ -1287,16 +1289,18 @@ export default {
             const active = team.filter((m) => m.active);
             await modal({
               title: 'Transferir conversa',
-              text: 'A conversa vai com todo o histórico: quem receber vê tudo o que já foi falado, as mídias e os arquivos.',
+              text: 'A pessoa recebe um pedido e escolhe aceitar ou recusar. Se aceitar, a conversa vai com todo o histórico: tudo o que já foi falado, as mídias e os arquivos.',
               body: `<div class="field"><label>Para quem</label><select class="input" name="member">
                 <option value="">— ninguém (volta para a fila) —</option>
                 ${active.map((m) => `<option value="${m.id}" ${m.id === contact.assigned_to ? 'selected' : ''}>${esc(m.name)}${m.id === me ? ' (você)' : ''}</option>`).join('')}</select></div>
                 <div class="field"><label>Recado para quem vai receber <span class="hint">(opcional)</span></label><textarea class="textarea" name="note" rows="3" maxlength="500" placeholder="Ex.: cliente quer o kit azul, já mandei a tabela de preços."></textarea></div>`,
               confirm: 'Transferir',
               onConfirm: async (f) => {
-                applyContact(await api(`/chats/${contact.id}/assign`, { method: 'POST', body: { member_id: Number(f.member.value) || null, note: f.note.value } }));
+                const r = await api(`/chats/${contact.id}/assign`, { method: 'POST', body: { member_id: Number(f.member.value) || null, note: f.note.value } });
+                applyContact(r);
                 syncOpen();
-                toast('Conversa transferida.');
+                if (r.pending) return void toast(`Pedido enviado para ${r.to_name}. A conversa continua com você até a pessoa aceitar.`);
+                toast(Number(f.member.value) ? 'Conversa com você.' : 'Conversa devolvida para a fila.');
               },
             });
           } else if (mi.dataset.m === 'replies') {

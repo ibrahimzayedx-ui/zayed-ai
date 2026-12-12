@@ -6,8 +6,8 @@ import { db, MEDIA_DIR } from './db.js';
 import { requireAuth, roleGuard, getSettings } from './auth.js';
 import { subscribe, publish } from './events.js';
 import * as wa from './whatsapp.js';
-import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact, introduceAgent, transferInfo } from './chat.js';
-import { resetRun, startFlow } from './flowEngine.js';
+import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact, introduceAgent, transferInfo, addContactEvent } from './chat.js';
+import { resetRun, startFlow, botCovers } from './flowEngine.js';
 import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
 import { recordTagSales } from './sales.js';
 import { requireFeature } from './billing.js';
@@ -121,6 +121,12 @@ api.get('/chats', (req, res) => {
     )
     .all(req.user.id);
   const mine = rows.filter((c) => canSee(req, c));
+  // Robô ligado nesta conversa: tem automação para o número e ninguém da equipe assumiu (robô não pausado).
+  const cover = new Map();
+  for (const c of mine) {
+    if (!cover.has(c.connection_id)) cover.set(c.connection_id, botCovers(req.user.id, c.connection_id));
+    c.bot_on = !c.bot_paused && !c.in_service && cover.get(c.connection_id);
+  }
   res.json(mine);
   queueAvatars(mine.slice(0, 60)); // fotos de perfil: as conversas mais recentes primeiro
   wa.watchPresence(req.user.id, mine.slice(0, 40)).catch(() => {}); // status online das conversas recentes
@@ -147,8 +153,9 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
   const from = list.length === 100 ? list[0].created_at : cut; // ainda há mensagens mais antigas: só deste trecho
   const until = req.query.before ? db.prepare('SELECT created_at FROM messages WHERE id = ?').get(before)?.created_at || '9999' : '9999';
   const who = db.prepare('SELECT name FROM users WHERE id = ?');
-  const events = db.prepare('SELECT * FROM contact_events WHERE contact_id = ? AND created_at >= ? AND created_at < ? ORDER BY id')
+  const events = db.prepare("SELECT * FROM contact_events WHERE contact_id = ? AND kind <> 'transfer_req' AND created_at >= ? AND created_at < ? ORDER BY id")
     .all(contact.id, from, until).map((e) => ({ ...e, by_name: e.by_user ? who.get(e.by_user)?.name || null : null }));
+  contact.bot_on = !contact.bot_paused && !contact.in_service && botCovers(req.user.id, contact.connection_id);
   res.json({ contact, messages: decorate(list), events, window: contact.is_test ? null : wa.cloudWindow(req.user.id, contact) });
   queueAvatars([contact]);
   wa.watchPresence(req.user.id, [contact], contact).catch(() => {});
@@ -227,20 +234,51 @@ api.get('/chats/:id/history', wrap(async (req, res) => {
   const people = db.prepare(`SELECT m.sent_by AS id, u.name, u.photo_media AS photo, COUNT(*) AS messages, MIN(m.created_at) AS first_at, MAX(m.created_at) AS last_at
       FROM messages m LEFT JOIN users u ON u.id = m.sent_by
      WHERE m.contact_id = ? AND m.sent_by IS NOT NULL GROUP BY m.sent_by ORDER BY last_at DESC`).all(c.id);
-  const events = db.prepare('SELECT id, kind, text, note, created_at FROM contact_events WHERE contact_id = ? ORDER BY id DESC LIMIT 60').all(c.id);
+  const events = db.prepare("SELECT id, kind, text, note, created_at FROM contact_events WHERE contact_id = ? AND kind <> 'transfer_req' ORDER BY id DESC LIMIT 60").all(c.id);
   res.json({ current: c.assigned_to || null, people: people.map((p) => ({ ...p, name: p.name || 'Pessoa removida da equipe' })), events });
 }));
 
-// Avisos de transferência que a pessoa ainda não viu (aparecem piscando no painel dela).
+// ---------- Transferência com aceite ----------
+// Passar a conversa para outra pessoa vira um pedido: ela recebe um popup e escolhe aceitar ou recusar.
+// Enquanto não aceita, a conversa continua com quem pediu. seen: 0 = esperando, 1 = aceito/visto, 2 = recusado, 3 = cancelado.
+const nameOf = (id) => db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || 'Alguém da equipe';
+
+// Pedidos e respostas que a pessoa ainda não viu (pedido para ela aceitar; recusa de um pedido que ela fez).
 api.get('/transfers/pending', (req, res) => {
-  const rows = db.prepare("SELECT * FROM contact_events WHERE user_id = ? AND kind = 'transfer' AND to_user = ? AND seen = 0 ORDER BY id DESC LIMIT 20")
+  const rows = db.prepare("SELECT * FROM contact_events WHERE user_id = ? AND kind IN ('transfer_req', 'transfer_reject') AND to_user = ? AND seen = 0 ORDER BY id")
     .all(req.user.id, req.member.id);
   res.json(rows.map(transferInfo));
 });
-api.post('/transfers/:id/seen', (req, res) => {
-  db.prepare('UPDATE contact_events SET seen = 1 WHERE id = ? AND user_id = ? AND to_user = ?').run(req.params.id, req.user.id, req.member.id);
+const myRequest = (req) => {
+  const e = db.prepare("SELECT * FROM contact_events WHERE id = ? AND user_id = ? AND to_user = ?").get(req.params.id, req.user.id, req.member.id);
+  if (!e) throw fail(404, 'Pedido não encontrado.');
+  return e;
+};
+// Recusa já vista (só some o aviso).
+api.post('/transfers/:id/seen', wrap(async (req, res) => {
+  const e = myRequest(req);
+  if (e.kind === 'transfer_reject' && !e.seen) db.prepare('UPDATE contact_events SET seen = 1 WHERE id = ?').run(e.id);
   res.json({ ok: true });
-});
+}));
+api.post('/transfers/:id/accept', wrap(async (req, res) => {
+  const e = myRequest(req);
+  if (e.kind !== 'transfer_req' || e.seen !== 0) throw fail(409, e.seen === 3 ? 'Esse pedido foi cancelado.' : 'Esse pedido já foi respondido.');
+  db.prepare('UPDATE contact_events SET seen = 1 WHERE id = ?').run(e.id);
+  publish(req.user.id, 'transfer_done', { id: e.id });
+  const before = getContact(req.user.id, e.contact_id);
+  const c = assignContact(req.user.id, e.contact_id, req.member.id, { by: e.by_user, note: e.note, to: req.member.id });
+  if (before?.assigned_to !== req.member.id) await introduceAgent(req.user.id, e.contact_id, req.member.id);
+  res.json({ contact: getContact(req.user.id, e.contact_id) || c });
+}));
+api.post('/transfers/:id/reject', wrap(async (req, res) => {
+  const e = myRequest(req);
+  if (e.kind !== 'transfer_req' || e.seen !== 0) throw fail(409, 'Esse pedido já foi respondido.');
+  db.prepare('UPDATE contact_events SET seen = 2 WHERE id = ?').run(e.id);
+  publish(req.user.id, 'transfer_done', { id: e.id });
+  // Quem pediu recebe o aviso de que foi recusado; a conversa continua com ele.
+  addContactEvent(req.user.id, e.contact_id, 'transfer_reject', `${nameOf(req.member.id)} recusou a transferência`, { by: req.member.id, to: e.by_user, note: String(req.body?.reason || '').trim().slice(0, 300) || null });
+  res.json({ ok: true });
+}));
 
 // Transferir: passa a conversa para alguém da equipe (atendente só transfere a dele ou uma sem dono).
 api.post('/chats/:id/assign', wrap(async (req, res) => {
@@ -248,6 +286,22 @@ api.post('/chats/:id/assign', wrap(async (req, res) => {
   if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
   if (req.role === 'agent' && c.assigned_to && c.assigned_to !== req.member.id) throw fail(403, 'Esta conversa é de outra pessoa da equipe.');
   const member = req.body?.member_id === 'me' ? req.member.id : Number(req.body?.member_id) || null;
+  // Para outra pessoa: vira pedido. Pedido anterior da mesma conversa ainda sem resposta é cancelado.
+  if (member && member !== req.member.id) {
+    const ok = db.prepare('SELECT 1 FROM users WHERE id = ? AND active = 1 AND (id = ? OR account_id = ?)').get(member, req.user.id, req.user.id);
+    if (!ok) throw fail(400, 'Essa pessoa não faz parte da equipe.');
+    if (member === c.assigned_to) throw fail(400, 'A conversa já está com essa pessoa.');
+    for (const old of db.prepare("SELECT id FROM contact_events WHERE contact_id = ? AND kind = 'transfer_req' AND seen = 0").all(c.id)) {
+      db.prepare('UPDATE contact_events SET seen = 3 WHERE id = ?').run(old.id);
+      publish(req.user.id, 'transfer_done', { id: old.id });
+    }
+    // Quem pede fica como responsável enquanto espera (se a conversa estava sem ninguém).
+    if (!c.assigned_to) db.prepare('UPDATE contacts SET assigned_to = ? WHERE id = ?').run(req.member.id, c.id);
+    const ev = addContactEvent(req.user.id, c.id, 'transfer_req', `${nameOf(req.member.id)} pediu para transferir para ${nameOf(member)}`, {
+      by: req.member.id, to: member, note: String(req.body?.note || '').trim().slice(0, 500) || null,
+    });
+    return res.json({ ...getContact(req.user.id, c.id), pending: true, request_id: ev.id, to_name: nameOf(member) });
+  }
   const out = assignContact(req.user.id, c.id, member, { by: req.member.id, note: req.body?.note });
   if (member && member !== c.assigned_to) await introduceAgent(req.user.id, c.id, member);
   res.json(getContact(req.user.id, c.id) || out);

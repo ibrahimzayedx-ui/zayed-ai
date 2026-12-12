@@ -1,21 +1,21 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612121954';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612121954';
-import { canUse, lockedFeature } from './plan.js?v=202612121954';
-import overview from './pages/overview.js?v=202612121954';
-import chats from './pages/chats.js?v=202612121954';
-import contacts from './pages/contacts.js?v=202612121954';
-import flows from './pages/flows.js?v=202612121954';
-import editor from './pages/editor.js?v=202612121954';
-import flowDefaults from './pages/flowDefaults.js?v=202612121954';
-import metrics from './pages/metrics.js?v=202612121954';
-import orders from './pages/orders.js?v=202612121954';
-import config from './pages/config.js?v=202612121954';
-import referral from './pages/referral.js?v=202612121954';
-import news from './pages/news.js?v=202612121954';
-import help from './pages/help.js?v=202612121954';
-import admin from './pages/admin.js?v=202612121954';
-import { checkout, lockedPage } from './pages/billing.js?v=202612121954';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612122005';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612122005';
+import { canUse, lockedFeature } from './plan.js?v=202612122005';
+import overview from './pages/overview.js?v=202612122005';
+import chats from './pages/chats.js?v=202612122005';
+import contacts from './pages/contacts.js?v=202612122005';
+import flows from './pages/flows.js?v=202612122005';
+import editor from './pages/editor.js?v=202612122005';
+import flowDefaults from './pages/flowDefaults.js?v=202612122005';
+import metrics from './pages/metrics.js?v=202612122005';
+import orders from './pages/orders.js?v=202612122005';
+import config from './pages/config.js?v=202612122005';
+import referral from './pages/referral.js?v=202612122005';
+import news from './pages/news.js?v=202612122005';
+import help from './pages/help.js?v=202612122005';
+import admin from './pages/admin.js?v=202612122005';
+import { checkout, lockedPage } from './pages/billing.js?v=202612122005';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -295,86 +295,164 @@ function boot() {
   });
   window.addEventListener('popstate', render);
 
-  // ---------- Aviso de transferência: quem recebe a conversa ouve um som e vê um aviso piscando ----------
-  const xfer = { list: [], actx: null, timer: null, title: document.title, blink: null };
-  document.addEventListener('pointerdown', () => { try { xfer.actx ||= new AudioContext(); xfer.actx.resume?.(); } catch {} }, { once: true });
+  // ---------- Transferência com aceite ----------
+  // Quem recebe vê um popup (Aceitar / Recusar) com som; quem pediu vê um aviso piscando se for recusado.
+  const xfer = { reqs: [], rejects: [], timer: null, title: document.title, blink: null, owed: false, audio: null };
+  // Som gerado aqui mesmo (arquivo WAV na memória): três toques subindo, diferente do som de mensagem.
+  function xferAudio() {
+    if (xfer.audio) return xfer.audio;
+    const rate = 22050, notes = [660, 880, 1100], len = 0.17, gap = 0.04;
+    const n = Math.round(rate * (len + gap) * notes.length);
+    const buf = new DataView(new ArrayBuffer(44 + n * 2));
+    const str = (o, t) => [...t].forEach((ch, k) => buf.setUint8(o + k, ch.charCodeAt(0)));
+    str(0, 'RIFF'); buf.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true);
+    buf.setUint32(24, rate, true); buf.setUint32(28, rate * 2, true); buf.setUint16(32, 2, true); buf.setUint16(34, 16, true); str(36, 'data'); buf.setUint32(40, n * 2, true);
+    for (let k = 0; k < n; k++) {
+      const t = k / rate, slot = Math.floor(t / (len + gap)), inT = t - slot * (len + gap);
+      const f = notes[Math.min(slot, notes.length - 1)];
+      const env = inT < len ? Math.min(1, inT / 0.01) * Math.exp(-inT * 9) : 0;
+      buf.setInt16(44 + k * 2, Math.sin(2 * Math.PI * f * t) * env * 0.6 * 32767, true);
+    }
+    xfer.audio = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+    return xfer.audio;
+  }
   function xferSound() {
-    // Três toques curtos e subindo, diferente do som de mensagem nova.
-    try {
-      const a = (xfer.actx ||= new AudioContext());
-      if (a.state === 'suspended') a.resume?.();
-      [660, 880, 1100].forEach((f, i) => {
-        const t = a.currentTime + 0.05 + i * 0.18;
-        const o = a.createOscillator();
-        const g = a.createGain();
-        o.type = 'triangle';
-        o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(0.3, t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
-        o.connect(g).connect(a.destination);
-        o.start(t);
-        o.stop(t + 0.2);
-      });
-    } catch {}
+    const a = xferAudio();
+    a.currentTime = 0;
+    // Se o navegador ainda não deixa tocar (ninguém clicou na página), toca no primeiro clique ou tecla.
+    a.play().then(() => (xfer.owed = false)).catch(() => (xfer.owed = true));
+  }
+  const payOwed = () => xfer.owed && (xfer.reqs.length || xfer.rejects.length) && xferSound();
+  document.addEventListener('pointerdown', payOwed);
+  document.addEventListener('keydown', payOwed);
+
+  function blinkTitle() {
+    clearInterval(xfer.blink);
+    document.title = xfer.title;
+    clearInterval(xfer.timer);
+    if (!xfer.reqs.length && !xfer.rejects.length) return;
+    let on = false;
+    xfer.blink = setInterval(() => { on = !on; document.title = on ? '🔔 Transferência de contato' : xfer.title; }, 1000);
+    // Enquanto o pedido não for respondido, o som repete a cada 20 s (até 5 vezes).
+    let n = 0;
+    xfer.timer = setInterval(() => (++n > 5 || !xfer.reqs.length ? clearInterval(xfer.timer) : xferSound()), 20000);
   }
   function drawXfer() {
+    // Recusas: aviso piscando no topo para quem pediu.
     let box = document.getElementById('xferAlerts');
     if (!box) {
       box = Object.assign(document.createElement('div'), { id: 'xferAlerts', className: 'xfer-alerts' });
       document.getElementById('alerts').before(box);
     }
-    box.innerHTML = xfer.list.map((e) => `
+    box.innerHTML = xfer.rejects.map((e) => `
       <div class="xfer-bar" data-x="${e.id}">
         <span class="xfer-ico">${icon('alert')}</span>
-        <div class="xfer-txt"><b>Atenção: você recebeu um contato.</b> ${esc(e.by_name || 'Alguém da equipe')} transferiu o contato <b>${esc(e.contact_name)}</b> para você.${e.note ? `<i>Recado: “${esc(e.note)}”</i>` : ''}</div>
+        <div class="xfer-txt"><b>Transferência recusada.</b> ${esc(e.by_name || 'A pessoa')} recusou receber o contato <b>${esc(e.contact_name)}</b>. A conversa continua com você.${e.note ? `<i>Motivo: “${esc(e.note)}”</i>` : ''}</div>
         <button class="btn btn-sm btn-primary" data-xopen>Abrir conversa</button>
-        <button class="btn btn-sm btn-ghost" data-xok title="Já vi">Ok</button>
+        <button class="btn btn-sm btn-ghost" data-xok>Ok</button>
       </div>`).join('');
-    // Título da aba piscando enquanto houver aviso.
-    clearInterval(xfer.blink);
-    document.title = xfer.title;
-    if (xfer.list.length) {
-      let on = false;
-      xfer.blink = setInterval(() => { on = !on; document.title = on ? '🔔 Contato transferido para você' : xfer.title; }, 1000);
+    // Pedido: popup no meio da tela (um de cada vez; os outros esperam na fila).
+    let pop = document.getElementById('xferPop');
+    const e = xfer.reqs[0];
+    if (!e) return pop?.remove(), blinkTitle();
+    if (!pop || Number(pop.dataset.x) !== e.id) {
+      pop?.remove();
+      pop = Object.assign(document.createElement('div'), { id: 'xferPop', className: 'modal-back xfer-back' });
+      pop.dataset.x = e.id;
+      pop.innerHTML = `
+        <div class="modal card xfer-modal" role="alertdialog" aria-labelledby="xferT">
+          <div class="xfer-modal-ico">${icon('users')}</div>
+          <h2 id="xferT">Transferência de contato</h2>
+          <p><b>${esc(e.by_name || 'Alguém da equipe')}</b> quer transferir o contato <b>${esc(e.contact_name)}</b> para você.</p>
+          ${e.note ? `<p class="xfer-note">Recado: “${esc(e.note)}”</p>` : ''}
+          <p class="muted small">Se aceitar, a conversa vem para você com todo o histórico. Se recusar, ela continua com ${esc(e.by_name || 'quem pediu')}.</p>
+          ${xfer.reqs.length > 1 ? `<p class="muted small">Mais ${xfer.reqs.length - 1} pedido(s) esperando.</p>` : ''}
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-xreject>Recusar</button>
+            <button type="button" class="btn btn-primary" data-xaccept>Aceitar</button>
+          </div>
+        </div>`;
+      document.body.append(pop);
+      pop.querySelector('[data-xaccept]').focus();
     }
-    // Enquanto ninguém olhar, o som repete a cada 30 s (até 3 vezes).
-    clearInterval(xfer.timer);
-    if (xfer.list.length) {
-      let n = 0;
-      xfer.timer = setInterval(() => (++n > 3 ? clearInterval(xfer.timer) : xferSound()), 30000);
-    }
+    blinkTitle();
   }
   function addXfer(e, sound = true) {
-    if (xfer.list.some((x) => x.id === e.id)) return;
-    xfer.list.unshift(e);
+    const list = e.kind === 'transfer_req' ? xfer.reqs : xfer.rejects;
+    if (list.some((x) => x.id === e.id)) return;
+    list.push(e);
     drawXfer();
     if (sound) xferSound();
   }
-  async function seenXfer(id) {
-    xfer.list = xfer.list.filter((x) => x.id !== id);
+  const dropXfer = (id) => {
+    xfer.reqs = xfer.reqs.filter((x) => x.id !== id);
+    xfer.rejects = xfer.rejects.filter((x) => x.id !== id);
     drawXfer();
-    await api(`/transfers/${id}/seen`, { method: 'POST' }).catch(() => {});
-  }
-  document.addEventListener('click', (e) => {
-    const bar = e.target.closest('.xfer-bar');
+  };
+  const openChat = (cid) => {
+    history.pushState({}, '', url(`/app/conversas/${cid}`));
+    dispatchEvent(new PopStateEvent('popstate'));
+  };
+  document.addEventListener('click', async (ev) => {
+    const pop = ev.target.closest('#xferPop');
+    if (pop) {
+      const id = Number(pop.dataset.x);
+      const e = xfer.reqs.find((x) => x.id === id);
+      const acc = ev.target.closest('[data-xaccept]'), rej = ev.target.closest('[data-xreject]');
+      if (!e || (!acc && !rej)) return;
+      pop.querySelectorAll('button').forEach((b) => (b.disabled = true));
+      try {
+        if (acc) {
+          await api(`/transfers/${id}/accept`, { method: 'POST' });
+          dropXfer(id);
+          toast(`Contato ${e.contact_name} aceito. A conversa agora é sua.`);
+          openChat(e.contact_id);
+        } else {
+          await api(`/transfers/${id}/reject`, { method: 'POST' });
+          dropXfer(id);
+          toast('Transferência recusada.');
+        }
+      } catch (err) {
+        toast(err.message, 'error');
+        dropXfer(id);
+      }
+      return;
+    }
+    const bar = ev.target.closest('.xfer-bar');
     if (!bar) return;
     const id = Number(bar.dataset.x);
-    const ev = xfer.list.find((x) => x.id === id);
-    if (e.target.closest('[data-xopen]') && ev) {
-      seenXfer(id);
-      history.pushState({}, '', url(`/app/conversas/${ev.contact_id}`));
-      dispatchEvent(new PopStateEvent('popstate'));
-    } else if (e.target.closest('[data-xok]')) seenXfer(id);
+    const e = xfer.rejects.find((x) => x.id === id);
+    if (!e || (!ev.target.closest('[data-xopen]') && !ev.target.closest('[data-xok]'))) return;
+    dropXfer(id);
+    api(`/transfers/${id}/seen`, { method: 'POST' }).catch(() => {});
+    if (ev.target.closest('[data-xopen]')) openChat(e.contact_id);
   });
-  api('/transfers/pending').then((list) => list.reverse().forEach((e) => addXfer(e, false))).then(() => xfer.list.length && xferSound()).catch(() => {});
+  // Busca os pedidos ao abrir e a cada 8 s (no servidor com ponte PHP os avisos em tempo real podem não chegar).
+  let firstXfer = true;
+  const pollXfer = () => api('/transfers/pending').then((list) => {
+    const ids = new Set(list.map((e) => e.id));
+    // Respondidos ou cancelados em outro lugar: some daqui.
+    for (const x of [...xfer.reqs, ...xfer.rejects]) if (!ids.has(x.id)) dropXfer(x.id);
+    const fresh = list.filter((e) => !xfer.reqs.some((x) => x.id === e.id) && !xfer.rejects.some((x) => x.id === e.id));
+    fresh.forEach((e) => addXfer(e, false));
+    if (fresh.length) xferSound();
+    firstXfer = false;
+  }).catch(() => {});
+  pollXfer();
+  setInterval(pollXfer, 8000);
 
   connectEvents({
     contact_event: (d) => {
-      current?.onEvent?.('contact_event', d);
       const e = d.event;
-      if (e?.kind === 'transfer' && e.to_user && e.to_user === auth.user?.id && e.by_user !== auth.user?.id && !e.seen) addXfer(e);
+      if (e?.kind !== 'transfer_req') current?.onEvent?.('contact_event', d);
+      const me = auth.user?.id;
+      // Pedido para mim (popup) ou recusa de um pedido meu (aviso piscando).
+      if ((e?.kind === 'transfer_req' || e?.kind === 'transfer_reject') && e.to_user === me && !e.seen) addXfer(e);
+      // Meu pedido foi aceito.
+      if (e?.kind === 'transfer' && e.by_user === me && e.to_user && e.to_user !== me) toast(`${e.to_name || 'A pessoa'} aceitou o contato ${e.contact_name}.`);
     },
+    // Pedido respondido ou cancelado em outro lugar: fecha o popup.
+    transfer_done: (d) => dropXfer(d.id),
     message: (d) => {
       current?.onEvent?.('message', d);
       if (d.message.direction === 'in' && !d.contact.is_test) refreshBadges();

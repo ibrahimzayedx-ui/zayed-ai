@@ -107,6 +107,14 @@ function activeFlows(userId) {
   return db.prepare('SELECT * FROM flows WHERE user_id = ? AND active = 1 AND archived = 0 ORDER BY id').all(userId);
 }
 
+/** Há automação ligada que responde neste número? (para mostrar "Robô atendendo" nas conversas). */
+export function botCovers(userId, connectionId) {
+  return activeFlows(userId).some((f) => {
+    const st = startNode(parseGraph(f));
+    return st && trigger(st) !== 'manual' && (!Number(st.data?.connection_id) || !connectionId || Number(st.data.connection_id) === connectionId);
+  });
+}
+
 function pickFlow(userId, text, { exactOnly = false, isNew = false, connectionId = null } = {}) {
   // Um fluxo pode responder só em um dos números (start.data.connection_id) ou em todos.
   const flows = activeFlows(userId)

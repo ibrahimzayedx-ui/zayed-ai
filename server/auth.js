@@ -116,7 +116,7 @@ const AGENT_ALLOWED = [
   ['DELETE', /^\/devices\/\d+$/],
   ['PATCH', /^\/(contacts\/\d+|messages\/\d+|me)$/],
   ['GET', /^\/team\/\d+\/photo$/], // foto de quem é da equipe
-  ['POST', /^\/transfers\/\d+\/seen$/],
+  ['POST', /^\/transfers\/\d+\/(seen|accept|reject)$/],
   ['POST', /^\/me\/photo$/], ['DELETE', /^\/me\/photo$/], // a própria foto
   ['DELETE', /^\/messages\/\d+$/],
 ];

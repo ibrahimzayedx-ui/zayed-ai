@@ -324,7 +324,7 @@ export function transferInfo(e) {
   if (!e) return e;
   const name = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || null : null);
   const c = db.prepare('SELECT name, phone FROM contacts WHERE id = ?').get(e.contact_id);
-  return { ...e, by_name: name(e.by_user), contact_name: c?.name || c?.phone || 'Cliente' };
+  return { ...e, by_name: name(e.by_user), to_name: name(e.to_user), contact_name: c?.name || c?.phone || 'Cliente' };
 }
 
 /** Registro na conversa (transferência etc.): aparece no meio das mensagens, só para a equipe. */
@@ -338,7 +338,7 @@ export function addContactEvent(userId, contactId, kind, text, { note = null, by
 }
 
 /** Passa a conversa para alguém da equipe (ou tira o responsável, com memberId nulo). Todo o histórico vai junto. */
-export function assignContact(userId, contactId, memberId, { by = null, note = '' } = {}) {
+export function assignContact(userId, contactId, memberId, { by = null, note = '', to = undefined } = {}) {
   const c = getContact(userId, contactId);
   if (!c) throw err(404, 'Contato não encontrado.');
   if (memberId) {
@@ -352,7 +352,8 @@ export function assignContact(userId, contactId, memberId, { by = null, note = '
     const text = to
       ? `${who && by !== memberId ? `${who} transferiu` : 'Conversa transferida'}${from && c.assigned_to !== by ? ` de ${from}` : ''} para ${to}`
       : `${who || 'Alguém'} devolveu a conversa para a fila${from ? ` (estava com ${from})` : ''}`;
-    addContactEvent(userId, c.id, 'transfer', text, { note: String(note || '').trim().slice(0, 500) || null, by, to: memberId || null });
+    // to: quem recebeu e já aceitou (não precisa de aviso de novo).
+    addContactEvent(userId, c.id, 'transfer', text, { note: String(note || '').trim().slice(0, 500) || null, by, to: to === undefined ? null : to });
   }
   const updated = getContact(userId, c.id);
   publish(userId, 'contact', { contact: updated });
