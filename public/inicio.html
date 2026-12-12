@@ -14,16 +14,16 @@
       window.ZHASH = /\.html$/.test(location.pathname) || base === '/zayed-app';
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612121013" />
-  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612121013" />
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612121029" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612121029" />
   <meta name="theme-color" content="#2563eb" />
-  <link rel="stylesheet" href="css/site.css?v=202612121013" />
+  <link rel="stylesheet" href="css/site.css?v=202612121029" />
 </head>
 <body>
   <a class="topbar" href="#trafego"><span>Novo: tráfego pago no painel, com custo por conversa e os criativos que estão escalando.</span> <b>Ver como funciona</b></a>
 
   <header class="nav" id="nav">
-    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121013" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121029" alt="" /> <span>Zayed <b>AI</b></span></a>
     <nav class="nav-links" id="navLinks" aria-label="Menu principal">
       <a href="#inicio">Início</a>
       <a href="#funcoes">Funções</a>
@@ -34,6 +34,7 @@
     </nav>
     <div class="nav-cta">
       <a class="btn-ghost" href="login.html" data-login>Entrar</a>
+      <a class="btn-main btn-sm nav-trial" href="login.html?modo=cadastro" data-signup>Fazer teste grátis</a>
       <button class="nav-menu" id="navMenu" type="button" aria-label="Abrir menu"><span></span><span></span><span></span></button>
     </div>
   </header>
@@ -49,9 +50,35 @@
         <p class="lead">O Zayed AI responde seus clientes na hora, organiza cada conversa no funil e manda até áudio com voz de gente. Você cuida do que dá dinheiro.</p>
         <div class="hero-btns">
           <a class="btn-main" href="login.html?modo=cadastro" data-signup>Começar teste grátis</a>
-          <a class="btn-line" href="#planos">Ver planos</a>
+          <a class="btn-line btn-buy" href="#planos">Assinar agora</a>
         </div>
         <p class="hero-note" id="trialNote">Teste grátis · sem cartão de crédito · cancele quando quiser</p>
+      </div>
+    </section>
+
+    <!-- Extensão no WhatsApp Web: demonstração automática -->
+    <section class="sec xdemo" id="extensao">
+      <div class="sec-head reveal">
+        <span class="kicker">Extensão para o WhatsApp Web</span>
+        <h2>Um clique e a mensagem certa sai: texto, imagem, áudio, PDF e Pix</h2>
+        <p>Seu funil de venda fica do lado da conversa. Você escolhe a etapa e o Zayed AI manda o conteúdo, marca a etiqueta e registra a venda.</p>
+      </div>
+      <div class="xw reveal" id="xw" aria-label="Demonstração animada da extensão do Zayed AI no WhatsApp Web">
+        <div class="xw-bar"><i></i><i></i><i></i><span>web.whatsapp.com</span><em>Zayed AI ativo</em></div>
+        <div class="xw-body">
+          <aside class="xw-list" id="xwList"></aside>
+          <div class="xw-chat">
+            <div class="xw-head"><span class="xw-av" style="--c1:#22c55e;--c2:#0ea5e9">F</span><div><b>Fernanda Rocha</b><small id="xwStatus">online</small></div><span class="xw-tag" id="xwTag">Novo contato</span></div>
+            <div class="xw-msgs" id="xwMsgs"></div>
+            <div class="xw-input"><span>Mensagem</span><i></i></div>
+          </div>
+          <aside class="xw-panel">
+            <div class="xw-p-head"><img src="img/logo-mark.svg?v=202612121029" alt="" /><div><b>Funil de venda</b><small>Escolha a etapa</small></div></div>
+            <div class="xw-steps" id="xwSteps"></div>
+            <div class="xw-p-foot" id="xwFoot"><span>Vendas hoje</span><b id="xwSales">R$ 0,00</b></div>
+          </aside>
+          <div class="xw-cursor" id="xwCursor"><svg viewBox="0 0 24 24"><path d="M4 2l15 9-6.5 1.5L16 20l-3 1.5-3.4-7.4L4 18z"/></svg></div>
+        </div>
       </div>
     </section>
 
@@ -242,11 +269,11 @@
   </main>
 
   <footer class="foot">
-    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121013" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121029" alt="" /> <span>Zayed <b>AI</b></span></a>
     <span class="foot-copy">© <span id="year"></span> Zayed AI. Todos os direitos reservados.</span>
     <nav><a href="#planos">Planos</a><a href="#duvidas">Dúvidas</a><a href="login.html" data-login>Entrar</a></nav>
   </footer>
 
-  <script type="module" src="js/site.js?v=202612121013"></script>
+  <script type="module" src="js/site.js?v=202612121029"></script>
 </body>
 </html>

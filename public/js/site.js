@@ -1,6 +1,6 @@
 // Página de apresentação do Zayed AI: ícones, animações ao rolar, demonstração do chat e planos reais do sistema.
-import { apiUrl, auth } from './api.js?v=202612121013';
-import { icon, esc } from './ui.js?v=202612121013';
+import { apiUrl, auth } from './api.js?v=202612121029';
+import { icon, esc } from './ui.js?v=202612121029';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -180,3 +180,112 @@ $('#billToggle').onclick = (e) => {
   $$('#billToggle button').forEach((x) => x.classList.toggle('on', x === b));
   drawPlans();
 };
+
+// ---------- extensão no WhatsApp Web: demonstração que roda sozinha ----------
+(function extDemo() {
+  const box = $('#xw');
+  if (!box) return;
+  const CHATS = [
+    ['Fernanda Rocha', 'Quanto fica o kit?', '#22c55e', '#0ea5e9', 2],
+    ['Bruno Tavares', 'Fechado, pode mandar o Pix', '#f59e0b', '#ef4444', 0],
+    ['Ateliê da Bia', 'Chegou certinho, obrigada!', '#a78bfa', '#ec4899', 0],
+    ['Diego Martins', 'Tem no tamanho M?', '#38bdf8', '#6366f1', 1],
+    ['Camila Prado', 'Vou ver com meu marido', '#34d399', '#14b8a6', 0],
+    ['Rafael Nunes', 'Qual o prazo de entrega?', '#fb923c', '#f43f5e', 0],
+  ];
+  $('#xwList').innerHTML = `<div class="xw-l-title">Conversas</div><div class="xw-search">Pesquisar</div>` + CHATS.map(([n, m, c1, c2, u], i) =>
+    `<div class="xw-li ${i ? '' : 'on'}"><span class="xw-av" style="--c1:${c1};--c2:${c2}">${n[0]}</span><div><b>${esc(n)}</b><small>${esc(m)}</small></div>${u ? `<em>${u}</em>` : ''}</div>`).join('');
+  const STEPS = [
+    { k: 'ola', ico: 'message', kind: 'Texto', t: 'Boas-vindas', tag: 'Novo contato',
+      ask: 'Oi! Vi o anúncio do kit, ainda tem? 😊', send: ['text', 'Oi, Fernanda! Tem sim 🙌 Separei as fotos pra você ver as cores.'] },
+    { k: 'img', ico: 'image', kind: 'Imagem', t: 'Fotos do produto', tag: 'Interessada',
+      send: ['img', 'Kit completo · 3 cores'], ask: 'Que lindo! Funciona mesmo?' },
+    { k: 'audio', ico: 'mic', kind: 'Áudio', t: 'Áudio de venda', tag: 'Interessada',
+      send: ['audio', '0:24'], ask: 'Gostei! Quanto fica?' },
+    { k: 'pdf', ico: 'file', kind: 'PDF', t: 'Tabela de preços', tag: 'Negociando',
+      send: ['pdf', 'tabela-precos.pdf'], ask: 'Vou querer o kit com frete grátis 🙏' },
+    { k: 'pix', ico: 'money', kind: 'Pix', t: 'Fechamento com Pix', tag: 'Comprou',
+      send: ['pix', 'R$ 149,90'], ask: null },
+  ];
+  $('#xwSteps').innerHTML = STEPS.map((x, i) => `<button type="button" class="xw-step" data-k="${x.k}" tabindex="-1"><span class="xw-n">${i + 1}</span><span class="xw-si">${icon(x.ico)}</span><span class="xw-st"><b>${esc(x.t)}</b><small>${esc(x.kind)}</small></span><span class="xw-state"></span></button>`).join('');
+  const msgs = $('#xwMsgs'), cur = $('#xwCursor'), status = $('#xwStatus'), tag = $('#xwTag');
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const add = (html, cls) => {
+    const d = document.createElement('div');
+    d.className = `xw-m ${cls}`;
+    d.innerHTML = html;
+    msgs.appendChild(d);
+    msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' });
+    return d;
+  };
+  const hhmm = () => new Date().toTimeString().slice(0, 5);
+  const ticks = '<i class="xw-tk">✓✓</i>';
+  function outMsg([kind, v]) {
+    if (kind === 'text') return add(`<p>${esc(v)}</p><time>${hhmm()} ${ticks}</time>`, 'out');
+    if (kind === 'img') return add(`<div class="xw-img"><span></span><span></span><span></span></div><p>${esc(v)}</p><time>${hhmm()} ${ticks}</time>`, 'out media');
+    if (kind === 'audio') {
+      const d = add(`<div class="xw-aud"><span class="xw-play">${icon('play')}</span><span class="xw-wave">${Array.from({ length: 28 }, (_, i) => `<i style="height:${25 + Math.round(Math.abs(Math.sin(i * 1.3)) * 70)}%;animation-delay:${(i * 0.08).toFixed(2)}s"></i>`).join('')}</span><img src="img/logo-mark.svg" alt="" /></div><time>${v} · ${hhmm()} ${ticks}</time>`, 'out');
+      setTimeout(() => d.classList.add('playing'), 500);
+      return d;
+    }
+    if (kind === 'pdf') return add(`<div class="xw-doc"><span>PDF</span><div><b>${esc(v)}</b><small>1 página · 180 KB</small></div></div><time>${hhmm()} ${ticks}</time>`, 'out');
+    return add(`<div class="xw-pix"><b>Pagamento via Pix</b><span>${esc(v)}</span><small>Copie o código ou leia o QR Code</small><em>Copiar código Pix</em></div><time>${hhmm()} ${ticks}</time>`, 'out');
+  }
+  // Move o cursor até um elemento (coordenadas dentro da janela).
+  function moveTo(el) {
+    const a = box.querySelector('.xw-body').getBoundingClientRect(), b = el.getBoundingClientRect();
+    cur.style.transform = `translate(${b.left - a.left + b.width * 0.55}px, ${b.top - a.top + b.height * 0.55}px)`;
+  }
+  async function loop() {
+    for (;;) {
+      msgs.innerHTML = '<div class="xw-day">Hoje</div>';
+      box.querySelectorAll('.xw-step').forEach((b) => (b.className = 'xw-step'));
+      tag.textContent = 'Novo contato';
+      tag.className = 'xw-tag';
+      $('#xwSales').textContent = 'R$ 0,00';
+      cur.classList.remove('click');
+      add(`<p>${esc(STEPS[0].ask)}</p><time>${hhmm()}</time>`, 'in');
+      await wait(1200);
+      for (const [i, st] of STEPS.entries()) {
+        const btn = box.querySelector(`[data-k="${st.k}"]`);
+        moveTo(btn);
+        await wait(900);
+        cur.classList.add('click');
+        btn.classList.add('on');
+        btn.querySelector('.xw-state').textContent = 'enviando';
+        await wait(250);
+        cur.classList.remove('click');
+        status.textContent = st.send[0] === 'audio' ? 'gravando áudio…' : 'digitando…';
+        await wait(st.send[0] === 'audio' ? 1100 : 700);
+        outMsg(st.send);
+        status.textContent = 'online';
+        btn.classList.replace('on', 'done');
+        btn.querySelector('.xw-state').textContent = '✓';
+        if (st.tag !== tag.textContent) { tag.textContent = st.tag; tag.className = `xw-tag s${i}`; }
+        const next = i === 0 ? STEPS[0] : st;
+        if (i > 0 && next.ask) {
+          await wait(st.send[0] === 'audio' ? 2200 : 1300);
+          status.textContent = 'digitando…';
+          await wait(900);
+          status.textContent = 'online';
+          add(`<p>${esc(next.ask)}</p><time>${hhmm()}</time>`, 'in');
+        }
+        await wait(900);
+      }
+      await wait(600);
+      add('<p>Paguei! Já mandei o comprovante ✅</p>', 'in');
+      await wait(700);
+      $('#xwSales').textContent = 'R$ 149,90';
+      $('#xwFoot').classList.add('pop');
+      add(`${icon('check')} Venda de R$ 149,90 registrada · etiqueta "Comprou"`, 'note');
+      await wait(900);
+      $('#xwFoot').classList.remove('pop');
+      await wait(3500);
+    }
+  }
+  // Só começa quando a janela aparece na tela.
+  let started = false;
+  new IntersectionObserver((e, o) => {
+    if (e[0].isIntersecting && !started) { started = true; o.disconnect(); loop(); }
+  }, { threshold: 0.3 }).observe(box);
+})();
