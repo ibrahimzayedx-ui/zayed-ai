@@ -74,6 +74,9 @@ function fakeGraph(pathname, params = {}) {
   }
   if (pathname.startsWith('/me')) return { id: '999', name: 'Pessoa de Teste' };
   if (pathname === '/') return Object.fromEntries(FAKE_ADS.map((a) => [a.ad_id, { id: a.ad_id, creative: { thumbnail_url: '', object_type: a.video ? 'VIDEO' : 'PHOTO', body: a.body } }]));
+  if (/^\/act_\d+\/campaigns$/.test(pathname)) return { data: [{ id: '120001', name: 'Black Friday - Conversão', effective_status: 'ACTIVE', objective: 'OUTCOME_ENGAGEMENT' }, { id: '120002', name: 'Remarketing WhatsApp', effective_status: 'PAUSED', objective: 'OUTCOME_SALES' }, { id: '120003', name: '[Rascunho] Natal', effective_status: 'PAUSED', objective: 'OUTCOME_LEADS' }] };
+  if (/^\/act_\d+\/adsets$/.test(pathname)) return { data: [{ id: '23840001', name: 'Público quente - 25 a 45', effective_status: 'ACTIVE', campaign_id: '120001' }, { id: '23840002', name: 'Interesses - compras online', effective_status: 'ACTIVE', campaign_id: '120001' }, { id: '23840003', name: 'Visitantes 30 dias', effective_status: 'CAMPAIGN_PAUSED', campaign_id: '120002' }, { id: '23840004', name: 'Lookalike 1%', effective_status: 'PAUSED', campaign_id: '120003' }] };
+  if (/^\/act_\d+\/ads$/.test(pathname)) return { data: [...FAKE_ADS.map((x) => ({ id: x.ad_id, name: x.ad_name, effective_status: x.campaign_id === '120002' ? 'CAMPAIGN_PAUSED' : 'ACTIVE', adset_id: x.adset_id, campaign_id: x.campaign_id })), { id: '23850009', name: 'Vídeo Natal', effective_status: 'PAUSED', adset_id: '23840004', campaign_id: '120003' }] };
   if (pathname.includes('/insights') && params?.level === 'ad') return { data: FAKE_ADS.map(fakeRow) };
   // Insights de uma campanha, conjunto ou anúncio (sem "level"): soma os anúncios de dentro.
   const obj = pathname.match(/^\/(\d+)\/insights/)?.[1];
@@ -325,14 +328,19 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
 
   // 2) O que está sendo analisado: a conta toda, uma campanha, um conjunto ou um anúncio.
   let target = null;
-  if (scope?.id) {
-    const id = String(scope.id);
-    const hit = all.find((a) => (scope.level === 'campaign' ? a.campaign_id : scope.level === 'adset' ? a.adset_id : a.id) === id);
-    if (hit) target = { level: scope.level, id, name: scope.level === 'campaign' ? hit.campaign : scope.level === 'adset' ? hit.adset : hit.name, campaign: hit.campaign, adset: hit.adset };
+  const keyOf = (lv, a) => (lv === 'campaign' ? a.campaign_id : lv === 'adset' ? a.adset_id : a.id);
+  if (scope?.ids?.length) {
+    const want = new Set(scope.ids.map(String));
+    const hits = new Map();
+    for (const a of all) { const k = keyOf(scope.level, a); if (want.has(k) && !hits.has(k)) hits.set(k, a); }
+    if (hits.size) {
+      const items = [...hits.entries()].map(([id, a]) => ({ id, name: scope.level === 'campaign' ? a.campaign : scope.level === 'adset' ? a.adset : a.name, campaign: a.campaign, adset: a.adset }));
+      target = { level: scope.level, ids: items.map((x) => x.id), items, id: items[0].id, name: items.length === 1 ? items[0].name : `${items.length} selecionados`, campaign: items[0].campaign, adset: items[0].adset };
+    }
   }
-  const inScope = (a) => !target || (target.level === 'campaign' ? a.campaign_id : target.level === 'adset' ? a.adset_id : a.id) === target.id;
+  const inScope = (a) => !target || target.ids.includes(keyOf(target.level, a));
   const ads = all.filter(inScope);
-  const sources = target ? [target.id] : accounts;
+  const sources = target ? target.ids : accounts;
   const lvl = target ? {} : { level: 'account' };
 
   const acc = [], prev = [], daily = new Map();
@@ -340,8 +348,10 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
     const k = `${uid}|${src}|${from}|${to}`;
     const a = await cachedGraph(r.token, `${k}|acc`, `/${src}/insights`, { ...lvl, fields: FIELDS, time_range: range });
     acc.push(...(a.data || []).map(metrics));
-    const p = await cachedGraph(r.token, `${uid}|${src}|${prevFrom}|${prevTo}|acc`, `/${src}/insights`, { ...lvl, fields: FIELDS, time_range: { since: prevFrom, until: prevTo }, _prev: 1 }).catch(() => ({ data: [] }));
-    prev.push(...(p.data || []).map(metrics));
+    if (prevFrom) {
+      const p = await cachedGraph(r.token, `${uid}|${src}|${prevFrom}|${prevTo}|acc`, `/${src}/insights`, { ...lvl, fields: FIELDS, time_range: { since: prevFrom, until: prevTo }, _prev: 1 }).catch(() => ({ data: [] }));
+      prev.push(...(p.data || []).map(metrics));
+    }
     const d = await cachedGraph(r.token, `${k}|day2`, `/${src}/insights`, { ...lvl, fields: 'spend,impressions,reach,clicks,inline_link_clicks,actions', time_range: range, time_increment: '1', limit: '400' });
     for (const x of d.data || []) {
       const m = metrics(x);
@@ -392,6 +402,16 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
     }
   }
 
+  // Status de veiculação de cada campanha, conjunto e anúncio (inclui os que não gastaram no período).
+  const status = new Map();
+  const extra = { campaigns: [], adsets: [], ads: [] };
+  for (const act of accounts) {
+    for (const [edge, f] of [['campaigns', 'id,name,effective_status,objective'], ['adsets', 'id,name,effective_status,campaign_id'], ['ads', 'id,name,effective_status,adset_id,campaign_id']]) {
+      const j = await cachedGraph(r.token, `${uid}|${act}|${edge}|list`, `/${act}/${edge}`, { fields: f, limit: '500' }).catch(() => ({ data: [] }));
+      for (const x of j.data || []) { status.set(x.id, x.effective_status); extra[edge].push(x); }
+    }
+  }
+
   // Árvore campanha › conjunto › anúncio (sempre da conta toda, para escolher o que analisar).
   const camps = new Map();
   const add = (t, a) => { for (const k of ['spend', 'impressions', 'clicks', 'link_clicks', 'conversations', 'leads', 'qualified', 'sales', 'revenue', 'engagement']) t[k] = (t[k] || 0) + (a[k] || 0); };
@@ -404,8 +424,22 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
     add(s, a);
     s.ads.push(kpis({ id: a.id, name: a.name, ...Object.fromEntries(['spend', 'impressions', 'clicks', 'link_clicks', 'conversations', 'leads', 'qualified', 'sales', 'revenue', 'engagement'].map((k) => [k, a[k] || 0])) }));
   }
-  const bySpend = (x, y) => y.spend - x.spend;
-  const tree = [...camps.values()].map((c) => ({ ...kpis({ ...c, adsets: undefined }), adsets: [...c.adsets.values()].map((s) => ({ ...kpis({ ...s, ads: undefined }), ads: s.ads.sort(bySpend) })).sort(bySpend) })).sort(bySpend);
+  // Itens que não tiveram veiculação no período também aparecem (zerados), como no Gerenciador.
+  const zero = { spend: 0, impressions: 0, clicks: 0, link_clicks: 0, conversations: 0, leads: 0, qualified: 0, sales: 0, revenue: 0, engagement: 0 };
+  for (const c of extra.campaigns) if (!camps.has(c.id)) camps.set(c.id, { id: c.id, name: c.name, adsets: new Map(), ...zero });
+  for (const st of extra.adsets) {
+    const c = camps.get(st.campaign_id);
+    if (c && !c.adsets.has(st.id)) c.adsets.set(st.id, { id: st.id, name: st.name, ads: [], ...zero });
+  }
+  for (const a of extra.ads) {
+    const st = camps.get(a.campaign_id)?.adsets.get(a.adset_id);
+    if (st && !st.ads.some((x) => x.id === a.id)) st.ads.push(kpis({ id: a.id, name: a.name, ...zero }));
+  }
+  const objective = new Map(extra.campaigns.map((c) => [c.id, c.objective]));
+  const bySpend = (x, y) => y.spend - x.spend || String(x.name).localeCompare(String(y.name));
+  const st = (id) => status.get(id) || '';
+  const tree = [...camps.values()].map((c) => ({ ...kpis({ ...c, adsets: undefined }), status: st(c.id), objective: objective.get(c.id) || '',
+    adsets: [...c.adsets.values()].map((s) => ({ ...kpis({ ...s, ads: undefined }), status: st(s.id), ads: s.ads.map((a) => ({ ...a, status: st(a.id) })).sort(bySpend) })).sort(bySpend) })).sort(bySpend);
   const qualified = contacts.filter((c) => c.is_lead).length;
   const total = kpis({ ...sumUp(acc), qualified, sales, revenue });
   const before = prev.length ? kpis(sumUp(prev)) : null;
@@ -529,10 +563,14 @@ metaRouter.get('/meta-ads/traffic', adminOnly, wrap(async (req, res) => {
   const to = ok(req.query.to) ? req.query.to : today;
   const from = ok(req.query.from) ? req.query.from : new Date(Date.parse(to) - 29 * 86400000).toISOString().slice(0, 10);
   const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
-  const prevTo = new Date(Date.parse(from) - 86400000).toISOString().slice(0, 10);
-  const prevFrom = new Date(Date.parse(from) - days * 86400000).toISOString().slice(0, 10);
+  // Comparação: período escolhido (cmp_from/cmp_to), nenhuma (cmp=0) ou o anterior do mesmo tamanho.
+  let prevFrom = new Date(Date.parse(from) - days * 86400000).toISOString().slice(0, 10);
+  let prevTo = new Date(Date.parse(from) - 86400000).toISOString().slice(0, 10);
+  if (ok(req.query.cmp_from) && ok(req.query.cmp_to)) [prevFrom, prevTo] = [req.query.cmp_from, req.query.cmp_to].sort();
+  else if (req.query.cmp === '0') prevFrom = prevTo = null;
   const level = ['campaign', 'adset', 'ad'].includes(req.query.level) ? req.query.level : null;
-  const scope = level && /^\d{3,30}$/.test(String(req.query.id || '')) ? { level, id: String(req.query.id) } : null;
+  const ids = String(req.query.ids || req.query.id || '').split(',').filter((x) => /^\d{3,30}$/.test(x)).slice(0, 50);
+  const scope = level && ids.length ? { level, ids } : null;
   res.json({ period: { from, to, prevFrom, prevTo }, ...(await trafficReport(req.user.id, { from, to, prevFrom, prevTo, mod: `${-tz} minutes`, scope })) });
 }));
 

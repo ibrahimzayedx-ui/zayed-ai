@@ -1,10 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openMetaAds } from '../metaAds.js?v=202612120946';
-import { openExtensionModal } from '../extension.js?v=202612120946';
-import { api, auth, query } from '../api.js?v=202612120946';
-import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120946';
-import { periodPicker, periodLabel } from '../period.js?v=202612120946';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120946';
+import { openMetaAds } from '../metaAds.js?v=202612120956';
+import { openExtensionModal } from '../extension.js?v=202612120956';
+import { api, auth, query } from '../api.js?v=202612120956';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120956';
+import { periodPicker, periodLabel } from '../period.js?v=202612120956';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120956';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -191,34 +191,98 @@ export default {
           <tbody>${sorted.map((d) => `<tr class="${top3.has(d.day) ? 'top' : ''} ${d.spend > 0 && !val(d) ? 'zero' : ''}">${cols.map(([k]) => k === 'day' ? `<td>${top3.has(d.day) ? icon('star') : ''}<b>${dLabel(d.day)}</b> <small class="muted">${WD[wdOf(d.day)]}</small></td>` : `<td class="${k === dayKey ? 'hl' : ''}">${fmt(k, d[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
     }
     const LVL = { campaign: 'Campanha', adset: 'Conjunto', ad: 'Anúncio' };
-    function treeHtml(tree, campSales) {
-      if (!tree.length) return '<div class="empty small"><div>Nenhuma campanha com veiculação no período.</div></div>';
-      const row = (x, level, depth, kids) => {
-        const sel = scope && scope.level === level && scope.id === x.id;
-        const sales = level === 'campaign' ? Math.max(x.sales || 0, campSales[x.id]?.sales || 0) : x.sales || 0;
-        const rev = level === 'campaign' ? Math.max(x.revenue || 0, campSales[x.id]?.revenue || 0) : x.revenue || 0;
-        const roas = x.spend && rev ? `${dec(rev / x.spend, 2)}x` : '—';
-        return `<tr class="tr-l${depth} ${sel ? 'sel' : ''}">
-          <td><div class="tr-name" style="padding-left:${depth * 22}px">${kids ? `<button type="button" class="tr-tog" data-tog="${esc(x.id)}" aria-label="Abrir">${open.has(x.id) ? '▾' : '▸'}</button>` : '<span class="tr-dot"></span>'}
-            <span><small>${LVL[level]}</small><b>${esc(x.name || '(sem nome)')}</b></span>
-            <button type="button" class="btn btn-sm tr-go ${sel ? 'btn-primary' : ''}" data-scope="${level}|${esc(x.id)}" data-name="${esc(x.name || '')}">${sel ? 'Analisando' : 'Analisar'}</button></div></td>
-          <td>${money(x.spend)}</td><td>${num(x.link_clicks || x.clicks)}</td><td>${pctf(x.ctr)}</td><td>${cost(x.cpc)}</td><td>${cost(x.cpm)}</td>
-          <td>${num(x.conversations)}</td><td>${cost(x.cost_conversation)}</td><td>${num(x.qualified)}</td><td>${num(sales)}</td><td>${roas}</td></tr>`;
-      };
-      let html = '';
-      for (const c of tree) {
-        html += row(c, 'campaign', 0, c.adsets.length);
-        if (!open.has(c.id)) continue;
-        for (const st of c.adsets) {
-          html += row(st, 'adset', 1, st.ads.length);
-          if (open.has(st.id)) for (const a of st.ads) html += row(a, 'ad', 2, 0);
-        }
+    const LVLS = { campaign: 'campanhas', adset: 'conjuntos', ad: 'anúncios' };
+    // Gerenciador: abas Campanhas / Conjuntos / Anúncios, caixas de seleção, filtros e ordenação.
+    const mgr = { level: 'campaign', sel: { campaign: new Set(), adset: new Set(), ad: new Set() }, filter: 'all', q: '', sort: { k: 'spend', dir: -1 } };
+    const STATUS = {
+      ACTIVE: ['Ativo', 'on'], PAUSED: ['Desativado', 'off'], CAMPAIGN_PAUSED: ['Campanha desativada', 'off'], ADSET_PAUSED: ['Conjunto desativado', 'off'],
+      ARCHIVED: ['Arquivado', 'off'], DELETED: ['Excluído', 'off'], IN_PROCESS: ['Em processamento', 'wait'], WITH_ISSUES: ['Com problemas', 'bad'],
+      DISAPPROVED: ['Reprovado', 'bad'], PENDING_REVIEW: ['Em análise', 'wait'], PREAPPROVED: ['Pré-aprovado', 'wait'], PENDING_BILLING_INFO: ['Pagamento pendente', 'bad'],
+    };
+    const MCOLS = [['status', 'Veiculação'], ['spend', 'Valor usado'], ['impressions', 'Impressões'], ['link_clicks', 'Cliques no link'], ['ctr', 'CTR'], ['cpc', 'CPC'], ['cpm', 'CPM'],
+      ['conversations', 'Conversas'], ['cost_conversation', 'Custo/conversa'], ['qualified', 'Qualificados'], ['sales', 'Vendas'], ['roas', 'ROAS']];
+    function mgrRows(tree, campSales) {
+      const camps = tree.map((c) => {
+        const sales = Math.max(c.sales || 0, campSales[c.id]?.sales || 0);
+        const revenue = Math.max(c.revenue || 0, campSales[c.id]?.revenue || 0);
+        return { ...c, sales, revenue, roas: c.spend && revenue ? revenue / c.spend : null, parent: null };
+      });
+      const sets = tree.flatMap((c) => c.adsets.map((s) => ({ ...s, roas: s.spend && s.revenue ? s.revenue / s.spend : null, parent: c.id, campaign: c.name })));
+      const adsL = tree.flatMap((c) => c.adsets.flatMap((s) => s.ads.map((a) => ({ ...a, roas: a.spend && a.revenue ? a.revenue / a.spend : null, parent: s.id, camp: c.id, campaign: c.name, adset: s.name }))));
+      return { campaign: camps, adset: sets, ad: adsL };
+    }
+    function mgrHtml(R) {
+      const L = mgr.level;
+      let rows = R[L];
+      // Como no Gerenciador: o que está marcado num nível filtra o próximo.
+      if (L === 'adset' && mgr.sel.campaign.size) rows = rows.filter((x) => mgr.sel.campaign.has(x.parent));
+      if (L === 'ad') {
+        if (mgr.sel.adset.size) rows = rows.filter((x) => mgr.sel.adset.has(x.parent));
+        else if (mgr.sel.campaign.size) rows = rows.filter((x) => mgr.sel.campaign.has(x.camp));
       }
-      return `<div class="table-wrap"><table class="table tree-table"><thead><tr><th>Nome</th><th>Gasto</th><th>Cliques</th><th>CTR</th><th>CPC</th><th>CPM</th><th>Conversas</th><th>Custo/conversa</th><th>Qualificados</th><th>Vendas</th><th>ROAS</th></tr></thead><tbody>${html}</tbody></table></div>`;
+      if (mgr.filter === 'delivered') rows = rows.filter((x) => x.spend > 0 || x.impressions > 0);
+      if (mgr.filter === 'active') rows = rows.filter((x) => x.status === 'ACTIVE');
+      const q = mgr.q.trim().toLowerCase();
+      if (q) rows = rows.filter((x) => `${x.name} ${x.id}`.toLowerCase().includes(q));
+      const { k, dir } = mgr.sort;
+      rows = [...rows].sort((a, b) => {
+        if (k === 'name' || k === 'status') return dir * String(a[k] || '').localeCompare(String(b[k] || ''));
+        return dir * ((a[k] ?? -Infinity) - (b[k] ?? -Infinity)) || String(a.name).localeCompare(String(b.name));
+      });
+      const sel = mgr.sel[L];
+      const allOn = rows.length && rows.every((x) => sel.has(x.id));
+      const sum = (f) => rows.reduce((n, x) => n + (Number(x[f]) || 0), 0);
+      const tot = { spend: sum('spend'), impressions: sum('impressions'), link_clicks: sum('link_clicks'), conversations: sum('conversations'), qualified: sum('qualified'), sales: sum('sales'), revenue: sum('revenue'), clicks: sum('clicks') };
+      tot.ctr = tot.impressions ? ((tot.link_clicks || tot.clicks) / tot.impressions) * 100 : null;
+      tot.cpc = tot.link_clicks ? tot.spend / tot.link_clicks : null;
+      tot.cpm = tot.impressions ? (tot.spend / tot.impressions) * 1000 : null;
+      tot.cost_conversation = tot.conversations ? tot.spend / tot.conversations : null;
+      tot.roas = tot.spend && tot.revenue ? tot.revenue / tot.spend : null;
+      const cell = (key, x, foot) => {
+        const v = x[key];
+        if (key === 'status') {
+          if (foot) return '<td></td>';
+          const [txt, cls] = STATUS[v] || [v ? v.toLowerCase().replace(/_/g, ' ') : '—', 'off'];
+          return `<td><span class="mg-st ${cls}"><i></i>${esc(txt)}</span></td>`;
+        }
+        if (key === 'spend') return `<td>${money(v || 0)}</td>`;
+        if (['cpc', 'cpm', 'cost_conversation'].includes(key)) return `<td>${cost(v)}</td>`;
+        if (key === 'ctr') return `<td>${pctf(v)}</td>`;
+        if (key === 'roas') return `<td>${v ? `${dec(v, 2)}x` : '—'}</td>`;
+        if (key === 'link_clicks') return `<td>${num(x.link_clicks || x.clicks || 0)}</td>`;
+        return `<td>${num(v || 0)}</td>`;
+      };
+      const tabs = [['campaign', 'Campanhas', 'campaign'], ['adset', 'Conjuntos de anúncios', 'grid'], ['ad', 'Anúncios', 'image']];
+      const parentNote = L === 'adset' && mgr.sel.campaign.size ? `de ${mgr.sel.campaign.size} campanha${mgr.sel.campaign.size > 1 ? 's' : ''} selecionada${mgr.sel.campaign.size > 1 ? 's' : ''}`
+        : L === 'ad' && (mgr.sel.adset.size || mgr.sel.campaign.size) ? (mgr.sel.adset.size ? `de ${mgr.sel.adset.size} conjunto${mgr.sel.adset.size > 1 ? 's' : ''} selecionado${mgr.sel.adset.size > 1 ? 's' : ''}` : `de ${mgr.sel.campaign.size} campanha${mgr.sel.campaign.size > 1 ? 's' : ''} selecionada${mgr.sel.campaign.size > 1 ? 's' : ''}`) : '';
+      const isApplied = scope && scope.level === L && sel.size && [...sel].every((id) => scope.ids?.includes(id)) && scope.ids?.length === sel.size;
+      return `
+        <div class="mg-filters">
+          ${[['all', 'Todos'], ['delivered', 'Tiveram veiculação'], ['active', 'Ativos']].map(([f, l]) => `<button type="button" class="mg-chip ${mgr.filter === f ? 'on' : ''}" data-mfilter="${f}">${l}</button>`).join('')}
+          <input type="search" class="input mg-search" placeholder="Pesquisar por nome ou ID" value="${esc(mgr.q)}" data-msearch />
+        </div>
+        <div class="mg-tabs" role="tablist">${tabs.map(([lv, l]) => `<button type="button" role="tab" class="${L === lv ? 'on' : ''}" data-mlevel="${lv}">${l}${mgr.sel[lv].size ? `<span class="mg-badge">${mgr.sel[lv].size} selecionado${mgr.sel[lv].size > 1 ? 's' : ''} <b data-mclear="${lv}" title="Limpar seleção">×</b></span>` : ''}</button>`).join('')}</div>
+        <div class="mg-actions">
+          <button type="button" class="btn btn-sm btn-primary" data-mapply ${sel.size ? '' : 'disabled'}>${icon('chart')} ${sel.size ? (isApplied ? `Analisando ${sel.size} ${sel.size > 1 ? LVLS[L] : LVL[L].toLowerCase()}` : `Analisar ${sel.size} ${sel.size > 1 ? LVLS[L] : LVL[L].toLowerCase()} no painel`) : `Marque ${LVLS[L]} para analisar`}</button>
+          ${parentNote ? `<span class="muted small">Mostrando ${LVLS[L]} ${parentNote}</span>` : ''}
+        </div>
+        <div class="table-wrap mg-wrap"><table class="table mg-table"><thead><tr>
+          <th class="mg-ck"><input type="checkbox" data-mall ${allOn ? 'checked' : ''} aria-label="Marcar todos" /></th>
+          <th class="mg-name" data-msort="name">${LVL[L] === 'Conjunto' ? 'Conjunto de anúncios' : LVL[L]}${k === 'name' ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>
+          ${MCOLS.map(([c, l]) => `<th data-msort="${c}" class="${k === c ? 'on' : ''}">${l}${k === c ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+          <tbody>${rows.length ? rows.map((x) => `<tr class="${sel.has(x.id) ? 'sel' : ''}">
+            <td class="mg-ck"><input type="checkbox" data-mck="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Marcar" /></td>
+            <td class="mg-name"><button type="button" class="mg-link" data-mopen="${esc(x.id)}" ${L === 'ad' ? 'data-leaf' : ''} title="${L === 'ad' ? 'Analisar este anúncio' : `Ver os ${L === 'campaign' ? 'conjuntos' : 'anúncios'}`}">${esc(x.name || '(sem nome)')}</button>
+              ${L !== 'campaign' ? `<small class="muted">${esc(L === 'ad' ? `${x.campaign} › ${x.adset}` : x.campaign)}</small>` : ''}</td>
+            ${MCOLS.map(([c]) => cell(c, x)).join('')}</tr>`).join('')
+            : `<tr><td colspan="${MCOLS.length + 2}"><div class="empty small"><div>Nenhum item com esses filtros.</div></div></td></tr>`}</tbody>
+          ${rows.length ? `<tfoot><tr><td></td><td class="mg-name"><b>Resultados de ${rows.length} ${rows.length > 1 ? LVLS[L] : LVL[L].toLowerCase()}</b></td>${MCOLS.map(([c]) => cell(c, tot, true)).join('')}</tr></tfoot>` : ''}
+        </table></div>`;
     }
 
     async function loadTraffic() {
-      const sq = scope ? `&level=${scope.level}&id=${encodeURIComponent(scope.id)}` : '';
+      if (scope && !scope.ids && scope.id) scope.ids = [scope.id];
+      const sq = scope?.ids?.length ? `&level=${scope.level}&ids=${encodeURIComponent(scope.ids.join(','))}` : '';
       const [t, ads, meta] = await Promise.all([
         api(`/meta-ads/traffic?${range.qs}${sq}`).catch((e) => ({ connected: true, error: e.message })),
         api(`/meta-ads/report?${range.qs}`).catch(() => null),
@@ -249,13 +313,14 @@ export default {
       const days = daysOf(t.period.from, t.period.to, t.daily);
       if (scope && !t.scope) saveScope(null); // não teve veiculação no período: volta para a conta toda
       if (t.scope) {
-        // Abre a árvore até o item escolhido.
-        for (const c of t.tree) for (const st of c.adsets) {
-          if (c.id === t.scope.id || st.id === t.scope.id || st.ads.some((a) => a.id === t.scope.id)) open.add(c.id);
-          if (st.ads.some((a) => a.id === t.scope.id)) open.add(st.id);
-        }
+        // A seleção do gerenciador segue o que está sendo analisado.
+        mgr.level = t.scope.level;
+        mgr.sel[t.scope.level] = new Set(t.scope.ids || [t.scope.id]);
+        scope.ids = t.scope.ids || [t.scope.id];
       }
       const campSales = Object.fromEntries((ads?.campaigns || []).map((c) => [c.id, c]));
+      const R = mgrRows(t.tree, campSales);
+      for (const lv of ['campaign', 'adset', 'ad']) { const ok = new Set(R[lv].map((x) => x.id)); for (const id of [...mgr.sel[lv]]) if (!ok.has(id)) mgr.sel[lv].delete(id); }
       const S = t.scope;
       // Conta de anúncios: escolhe aqui mesmo qual conta puxar (ou todas as marcadas).
       const accs = meta?.accounts || [];
@@ -273,8 +338,8 @@ export default {
         ${accBar}
         <div class="scope-bar card">
           <div class="scope-txt">${icon('target')}<div><small>Analisando</small>
-            <b>${S ? `${LVL[S.level]}: ${esc(S.name || '')}` : 'Conta de anúncios inteira'}</b>
-            ${S && S.level !== 'campaign' ? `<span class="muted small">${esc(S.campaign || '')}${S.level === 'ad' ? ` › ${esc(S.adset || '')}` : ''}</span>` : ''}</div></div>
+            <b>${S ? (S.items?.length > 1 ? `${S.items.length} ${LVLS[S.level]}: ${esc(S.items.map((x) => x.name).join(', '))}` : `${LVL[S.level]}: ${esc(S.name || '')}`) : 'Conta de anúncios inteira'}</b>
+            ${S && S.level !== 'campaign' && !(S.items?.length > 1) ? `<span class="muted small">${esc(S.campaign || '')}${S.level === 'ad' ? ` › ${esc(S.adset || '')}` : ''}</span>` : ''}</div></div>
           <div class="scope-act">${S ? '<button type="button" class="btn btn-sm" data-scope-all>Ver a conta toda</button>' : ''}<button type="button" class="btn btn-sm btn-primary" data-pickscope>${icon('filter')} Escolher campanha, conjunto ou anúncio</button></div>
         </div>
         <div class="sub-tabs" id="trSub"><button type="button" data-sub="metricas" class="${sub === 'metricas' ? 'on' : ''}">${icon('chart')} Métricas</button><button type="button" data-sub="dias" class="${sub === 'dias' ? 'on' : ''}">${icon('calendar')} Dia a dia</button></div>
@@ -313,8 +378,8 @@ export default {
           <div class="card card-pad"><h2>Conversas e leads por dia</h2>${dayBars(days, [{ key: 'conversations', label: 'Conversas', color: SERIES.green }, { key: 'leads', label: 'Leads', color: SERIES.blue }])}</div>
         </div>
         <div class="card card-pad" id="treeCard"><h2>Campanhas, conjuntos e anúncios</h2>
-          <p class="card-sub">Tudo o que teve veiculação no período. Clique em ▸ para abrir os conjuntos e os anúncios, e em <b>Analisar</b> para ver os resultados só daquele item no painel de cima.</p>
-          <div id="treeBox">${treeHtml(t.tree, campSales)}</div></div>
+          <p class="card-sub">Marque as caixas e clique em <b>Analisar</b> para ver só esses itens no painel de cima. Clique no nome de uma campanha para ver os conjuntos dela, e no de um conjunto para ver os anúncios.</p>
+          <div id="treeBox">${mgrHtml(R)}</div></div>
         <div class="card card-pad"><h2>Criativos${S ? ` <span class="muted small">· ${esc(S.name || '')}</span>` : ''}</h2><p class="card-sub">Quais anúncios estão funcionando melhor. Qualificados e vendas vêm do Zayed AI (contato que chegou pelo anúncio ou venda com a UTM dele).</p>
           <div id="crBox">${creativesHtml(t.creatives)}</div></div>
         <p class="hint">Para a venda contar na campanha e no anúncio, use <b>utm_campaign={{campaign.name}}&amp;utm_content={{ad.id}}</b> nos links dos anúncios.</p>
@@ -337,22 +402,58 @@ export default {
           showSub('dias');
         }
       };
-      $('#treeBox').onclick = (e) => {
-        const tg = e.target.closest('[data-tog]');
-        if (tg) {
-          const id = tg.dataset.tog;
-          open.has(id) ? open.delete(id) : open.add(id);
-          $('#treeBox').innerHTML = treeHtml(t.tree, campSales);
-          return;
-        }
-        const b = e.target.closest('[data-scope]');
-        if (!b) return;
-        const [level, id] = b.dataset.scope.split('|');
-        if (scope && scope.level === level && scope.id === id) return;
-        saveScope({ level, id, name: b.dataset.name });
+      const repaint = () => {
+        const f = document.activeElement?.matches?.('[data-msearch]');
+        const pos = f ? document.activeElement.selectionStart : 0;
+        $('#treeBox').innerHTML = mgrHtml(R);
+        if (f) { const i = $('#treeBox [data-msearch]'); i.focus(); i.setSelectionRange(pos, pos); }
+      };
+      const analyze = (level, ids) => {
+        const names = ids.map((id) => R[level].find((x) => x.id === id)?.name || '');
+        saveScope({ level, ids, name: ids.length === 1 ? names[0] : `${ids.length} selecionados` });
         $('#ov').scrollIntoView({ behavior: 'smooth', block: 'start' });
-        b.textContent = 'Carregando…';
         load().catch(showError);
+      };
+      $('#treeBox').oninput = (e) => { if (e.target.matches('[data-msearch]')) { mgr.q = e.target.value; repaint(); } };
+      $('#treeBox').onchange = (e) => {
+        const L = mgr.level;
+        if (e.target.matches('[data-mall]')) {
+          const ids = [...$('#treeBox').querySelectorAll('[data-mck]')].map((x) => x.dataset.mck);
+          ids.forEach((id) => (e.target.checked ? mgr.sel[L].add(id) : mgr.sel[L].delete(id)));
+          return repaint();
+        }
+        const ck = e.target.closest('[data-mck]');
+        if (ck) { ck.checked ? mgr.sel[L].add(ck.dataset.mck) : mgr.sel[L].delete(ck.dataset.mck); repaint(); }
+      };
+      $('#treeBox').onclick = (e) => {
+        const clr = e.target.closest('[data-mclear]');
+        if (clr) { e.stopPropagation(); mgr.sel[clr.dataset.mclear].clear(); return repaint(); }
+        const lv = e.target.closest('[data-mlevel]');
+        if (lv) { mgr.level = lv.dataset.mlevel; return repaint(); }
+        const f = e.target.closest('[data-mfilter]');
+        if (f) { mgr.filter = f.dataset.mfilter; return repaint(); }
+        const so = e.target.closest('[data-msort]');
+        if (so) {
+          const key = so.dataset.msort;
+          mgr.sort = mgr.sort.k === key ? { k: key, dir: -mgr.sort.dir } : { k: key, dir: ['name', 'status', 'cpc', 'cpm', 'cost_conversation'].includes(key) ? 1 : -1 };
+          return repaint();
+        }
+        const op = e.target.closest('[data-mopen]');
+        if (op) {
+          const id = op.dataset.mopen;
+          if (op.hasAttribute('data-leaf')) return analyze('ad', [id]);
+          // Como no Gerenciador: clicar no nome marca o item e abre o nível de baixo.
+          const L = mgr.level;
+          mgr.sel[L] = new Set([id]);
+          if (L === 'campaign') mgr.sel.adset.clear();
+          mgr.sel.ad.clear();
+          mgr.level = L === 'campaign' ? 'adset' : 'ad';
+          return repaint();
+        }
+        if (e.target.closest('[data-mapply]')) {
+          const ids = [...mgr.sel[mgr.level]];
+          if (ids.length) analyze(mgr.level, ids);
+        }
       };
       $('#accSel').onchange = async (e) => {
         const v = e.target.value;
