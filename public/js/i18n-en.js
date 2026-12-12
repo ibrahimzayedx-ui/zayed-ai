@@ -2179,4 +2179,10 @@ export const EN = {
   "Campanha desativada": "Campaign off",
   "Conjunto desativado": "Ad set off",
   "Conjunto de anúncios": "Ad set",
+  "Aparência": "Appearance",
+  "Escolha se o painel fica escuro ou claro.": "Choose a dark or light panel.",
+  "Escuro": "Dark",
+  "Claro": "Light",
+  "Automático": "Automatic",
+  "Automático segue o tema do seu computador ou celular. Vale para este navegador.": "Automatic follows your computer or phone theme. Applies to this browser.",
 };

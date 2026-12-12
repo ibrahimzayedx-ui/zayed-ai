@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth } from '../api.js?v=202612120956';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612120956';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612120956';
+import { api, auth } from '../api.js?v=202612120958';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612120958';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612120958';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -47,6 +47,12 @@ export const profile = {
           <div class="alert" hidden></div>
           <button class="btn btn-primary" type="submit">${icon('save')} Salvar</button>
         </form>` : ''}
+        <div class="card card-pad">
+          <h2>Aparência</h2>
+          <p class="card-sub">Escolha se o painel fica escuro ou claro.</p>
+          <div class="theme-pick">${[['dark', 'Escuro'], ['light', 'Claro'], ['auto', 'Automático']].map(([k, l]) => `<button type="button" class="theme-opt ${(localStorage.getItem('zayed_theme') || 'dark') === k ? 'on' : ''}" data-theme-opt="${k}" aria-pressed="${(localStorage.getItem('zayed_theme') || 'dark') === k}"><span class="theme-prev ${k}"><i></i><i></i></span>${l}</button>`).join('')}</div>
+          <p class="hint" style="margin-top:10px">Automático segue o tema do seu computador ou celular. Vale para este navegador.</p>
+        </div>
         <div class="card card-pad" data-noi18n>
           <h2>Idioma / Language</h2>
           <p class="card-sub">Escolha o idioma do painel. · Choose the panel language.</p>
@@ -54,6 +60,13 @@ export const profile = {
           <p class="hint" style="margin-top:10px">Vale para este navegador. · Applies to this browser.</p>
         </div>
       </div></div>`;
+    root.querySelectorAll('[data-theme-opt]').forEach((b) => (b.onclick = () => {
+      const k = b.dataset.themeOpt;
+      localStorage.setItem('zayed_theme', k);
+      const t = k === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : k;
+      document.documentElement.setAttribute('data-theme', t);
+      root.querySelectorAll('[data-theme-opt]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+    }));
     root.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang)));
     const $ = (s) => root.querySelector(s);
     const me = $('#me');
