@@ -514,7 +514,10 @@ metaPublic.get('/meta-ads/callback', wrap(async (req, res) => {
   const back = (ok, msg = '') => {
     const to = row?.oauth_return || '/';
     const sep = to.includes('?') ? '&' : '?';
-    res.redirect(`${to}${sep}meta=${ok ? 'ok' : 'erro'}${msg ? `&msg=${encodeURIComponent(msg)}` : ''}`);
+    const dest = `${to}${sep}meta=${ok ? 'ok' : 'erro'}${msg ? `&msg=${encodeURIComponent(msg)}` : ''}`;
+    // Página que se redireciona sozinha (passa por qualquer ponte/proxy, mesmo os que não repassam o 302).
+    const js = JSON.stringify(dest).replace(/</g, '\\u003c');
+    res.type('html').send(`<!DOCTYPE html><meta charset="utf-8"><title>Zayed AI</title><meta name="viewport" content="width=device-width"><p style="font-family:sans-serif;text-align:center;margin-top:20vh">Voltando para o Zayed AI…</p><script>location.replace(${js})</script>`);
   };
   if (!row || !state) return res.status(400).send('Pedido de login expirado. Volte ao painel e tente de novo.');
   db.prepare('UPDATE meta_ads SET oauth_state = NULL WHERE user_id = ?').run(row.user_id);
