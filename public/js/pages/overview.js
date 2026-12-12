@@ -1,9 +1,9 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openExtensionModal } from '../extension.js?v=202612111801';
-import { api, auth } from '../api.js?v=202612111801';
-import { icon, esc, timeLabel } from '../ui.js?v=202612111801';
-import { periodPicker, periodLabel } from '../period.js?v=202612111801';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612111801';
+import { openExtensionModal } from '../extension.js?v=202612120809';
+import { api, auth } from '../api.js?v=202612120809';
+import { icon, esc, timeLabel } from '../ui.js?v=202612120809';
+import { periodPicker, periodLabel } from '../period.js?v=202612120809';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120809';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -29,16 +29,17 @@ function checklist(s) {
 export default {
   mount(root) {
     setTimeout(() => { const b = root.querySelector('[data-ext]'); if (b) b.onclick = () => openExtensionModal(); }); // extensão do Chrome
-    const first = (auth.user?.name || '').split(' ')[0];
     root.innerHTML = `
       <div class="page">
         <div class="page-head">
           <div>
-            <h1>Olá${first ? `, ${esc(first)}` : ''} 👋</h1>
+            <h1>Visão geral</h1>
             <p id="sub">O resumo do seu negócio.</p>
           </div>
-          <button class="btn" data-ext>${icon('download')} Extensão do Chrome</button>
-          <a class="btn btn-primary" href="/app/automacoes" data-link>${icon('plus')} Nova automação</a>
+          <div class="toolbar">
+            <button class="btn" data-ext>${icon('puzzle')} Como instalar a extensão</button>
+            <a class="btn btn-primary" href="/app/automacoes" data-link>${icon('plus')} Nova automação</a>
+          </div>
         </div>
         <div id="period" class="period-row"></div>
         <div id="ov"><div class="loading">Carregando…</div></div>
@@ -50,9 +51,10 @@ export default {
       load().catch(showError);
     });
 
-    const card = (ic, label, value, foot) => `
+    const card = (ic, label, value, foot, badge = '') => `
       <div class="card stat">
-        <div class="label">${icon(ic)} ${label}</div>
+        ${badge ? `<span class="stat-ico ${badge}">${icon(ic)}</span>` : ''}
+        <div class="label">${badge ? '' : icon(ic)} ${label}</div>
         <div class="value">${value}</div>
         <div class="foot">${foot}</div>
       </div>`;
@@ -96,13 +98,13 @@ export default {
 
       $('#ov').innerHTML = `
         ${attention ? `<div class="attention">${attention}</div>` : ''}
-        ${noSales ? `<div class="hint-bar">${icon('zap')} <span>Nenhuma venda registrada ainda. Ligue o <b>webhook do seu checkout</b> (Kiwify, Hotmart, Eduzz…) ou dê um <b>valor a uma etiqueta</b> para o painel contar as vendas.</span><a class="btn btn-sm" href="/app/configuracoes/integracoes" data-link>Configurar</a></div>` : ''}
+        ${!c.sales && !c.revenue ? `<div class="hint-bar">${icon('zap')} <span>Nenhum pedido no período e nenhuma etiqueta com valor — ligue o <b>webhook do seu gateway</b> para o painel contar as vendas.</span>${noSales ? '<a class="btn btn-sm" href="/app/configuracoes/integracoes" data-link>Configurar</a>' : ''}</div>` : ''}
 
         <div class="stats">
-          ${card('target', 'Vendas', num(c.sales), delta(c.sales, p.sales))}
-          ${card('zap', 'Receita', money(c.revenue), delta(c.revenue, p.revenue))}
-          ${card('tag', 'Ticket médio', c.sales ? money(ticket) : '—', delta(ticket, ticketPrev))}
-          ${card('chat', 'Conversas que venderam', num(c.soldConversations), `${pct(c.soldConversations, c.conversations)} das conversas do período`)}
+          ${card('bag', 'Vendas', num(c.sales), delta(c.sales, p.sales), 'green')}
+          ${card('money', 'Receita', money(c.revenue), delta(c.revenue, p.revenue), 'green')}
+          ${card('tag', 'Ticket médio', c.sales ? money(ticket) : '—', delta(ticket, ticketPrev), 'blue')}
+          ${card('users', 'Contatos novos', num(c.newContacts), delta(c.newContacts, p.newContacts), 'blue')}
         </div>
 
         <div class="grid-2 grid-wide">
@@ -122,9 +124,9 @@ export default {
         ${adsCard(ads)}
 
         <div class="stats">
-          ${card('inbox', 'Conversas no WhatsApp', num(c.conversations), delta(c.conversations, p.conversations))}
+          ${card('chat', 'Conversas no WhatsApp', num(c.conversations), delta(c.conversations, p.conversations))}
+          ${card('check', 'Conversas que venderam', num(c.soldConversations), `<span class="delta">${c.conversations ? pct(c.soldConversations, c.conversations) : '0%'} das conversas</span>`)}
           ${card('star', 'Leads', num(c.leads), delta(c.leads, p.leads))}
-          ${card('users', 'Contatos novos', num(c.newContacts), delta(c.newContacts, p.newContacts))}
           ${card('bot', 'Respostas do robô', num(c.automated), c.sent ? `${pct(c.automated, c.sent)} das mensagens enviadas` : 'nenhuma mensagem enviada')}
         </div>
 
@@ -134,10 +136,10 @@ export default {
             <p class="card-sub">Quantas pessoas passaram de cada etapa no período.</p>
             ${hBars([
               { label: 'Conversas', value: c.conversations, sub: 'início do funil' },
-              { label: 'Leads', value: c.leads, sub: c.conversations ? `${pct(c.leads, c.conversations)} das conversas` : 'sem conversas para comparar' },
-              { label: 'Compraram', value: c.soldConversations, sub: c.conversations ? `${pct(c.soldConversations, c.conversations)} das conversas` : 'sem conversas para comparar' },
+              { label: 'Leads', value: c.leads, sub: `${c.conversations ? pct(c.leads, c.conversations) : '0%'} da etapa anterior` },
+              { label: 'Vendas', value: c.soldConversations, sub: `${c.leads ? pct(Math.min(c.soldConversations, c.leads), c.leads) : '0%'} da etapa anterior` },
             ])}
-            <p class="hint" style="margin-top:10px">Lead é quem o bloco Ação marcou como lead (ou você marcou no chat). Compraram: quem conversou no WhatsApp e tem venda paga no período${c.buyers > c.soldConversations ? ` (outros ${c.buyers - c.soldConversations} compraram sem conversar)` : ''}.</p>
+            <p class="hint" style="margin-top:10px">Lead é quem o bloco Ação marcou como lead (ou você marcou no chat). Vendas: quem conversou no WhatsApp e tem venda paga no período${c.buyers > c.soldConversations ? ` (outros ${c.buyers - c.soldConversations} compraram sem conversar)` : ''}.</p>
           </div>
           <div class="card card-pad">
             <h2>Mensagens por dia</h2>
@@ -159,14 +161,15 @@ export default {
             </div>
             <a class="btn btn-sm" href="/app/metricas" data-link>Ver métricas por fluxo</a>
           </div>
-          ${checklist(s) || `<div class="card card-pad">
-            <h2>Últimas vendas</h2>
-            <p class="card-sub">As 5 mais recentes.</p>
-            ${s.recent.length ? `<ul class="recent">${s.recent.map((o) => `
-              <li><div><b>${esc(o.customer_name || o.contact_name || 'Cliente')}</b><span>${esc(o.product || sourceLabel(o.source))}</span></div>
-              <div class="r"><b>${money(o.amount_cents, o.currency)}</b><span>${timeLabel(o.paid_at)}</span></div></li>`).join('')}</ul>
-              <a class="btn btn-sm" href="/app/pedidos" data-link>Ver pedidos</a>` : '<div class="empty small"><div>Nenhuma venda ainda.</div></div>'}
-          </div>`}
+          ${checklist(s) || '<div></div>'}
+        </div>
+
+        <div class="card card-pad">
+          <div class="card-head-row"><h2>Últimas vendas</h2><a class="head-link" href="/app/contatos" data-link>Ver leads</a></div>
+          ${s.recent.length ? `<ul class="recent">${s.recent.map((o) => `
+            <li><div><b>${esc(o.customer_name || o.contact_name || 'Cliente')}</b><span>${esc(o.product || sourceLabel(o.source))}</span></div>
+            <div class="r"><b>${money(o.amount_cents, o.currency)}</b><span>${timeLabel(o.paid_at)}</span></div></li>`).join('')}</ul>
+            <a class="btn btn-sm" href="/app/pedidos" data-link>Ver pedidos</a>` : '<div class="empty small"><div>Nenhuma venda no período.</div></div>'}
         </div>`;
     }
 

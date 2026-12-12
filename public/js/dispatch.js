@@ -1,6 +1,6 @@
 // "Disparar automação": inicia um fluxo agora para um contato, pelo WhatsApp.
-import { api } from './api.js?v=202612111801';
-import { esc, toast, modal, contactName } from './ui.js?v=202612111801';
+import { api } from './api.js?v=202612120809';
+import { esc, toast, modal, contactName } from './ui.js?v=202612120809';
 
 export async function dispatchFlow(contact) {
   if (contact.bot_paused) return toast('O robô está pausado nesta conversa. Reative o robô ou finalize o atendimento antes de disparar.', 'error');

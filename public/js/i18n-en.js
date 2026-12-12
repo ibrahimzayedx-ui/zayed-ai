@@ -2094,4 +2094,7 @@ export const EN = {
   "Abra o WhatsApp Web": "Open WhatsApp Web",
   "Fale com o suporte": "Contact support",
   "Extensão baixada. Siga os passos abaixo.": "Extension downloaded. Follow the steps below.",
+  "Como instalar a extensão": "How to install the extension",
+  "da etapa anterior": "of the previous step",
+  "Ver leads": "View leads",
 };
