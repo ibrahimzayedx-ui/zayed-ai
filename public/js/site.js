@@ -1,6 +1,6 @@
 // Página de apresentação do Zayed AI: ícones, animações ao rolar, demonstração do chat e planos reais do sistema.
-import { apiUrl, auth } from './api.js?v=202612121012';
-import { icon, esc } from './ui.js?v=202612121012';
+import { apiUrl, auth } from './api.js?v=202612121013';
+import { icon, esc } from './ui.js?v=202612121013';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -27,12 +27,12 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   };
   const svg = `<svg class="net-svg" viewBox="-640 -400 1280 800" preserveAspectRatio="xMidYMid slice">
     <defs><linearGradient id="netG" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8" stop-opacity=".05"/><stop offset=".5" stop-color="#60a5fa" stop-opacity=".55"/><stop offset="1" stop-color="#38bdf8" stop-opacity=".05"/></linearGradient>
-      <radialGradient id="netDot"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#7dd3fc"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></radialGradient></defs>
-    ${links.map((l, i) => `<path id="nl${i}" d="${path(l)}" class="net-line ${i < N.length ? 'spoke' : 'chain'}"/>`).join('')}
-    ${links.map((l, i) => `<circle r="${i < N.length ? 6 : 5}" fill="url(#netDot)" class="net-pulse"><animateMotion dur="${(3.2 + (i % 4) * 0.7).toFixed(1)}s" begin="${(i * 0.45).toFixed(2)}s" repeatCount="indefinite" ${i < N.length ? 'keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : ''}><mpath href="#nl${i}"/></animateMotion></circle>`).join('')}
+      <radialGradient id="netDotG"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#4ade80"/><stop offset="1" stop-color="#25d366" stop-opacity="0"/></radialGradient><radialGradient id="netDot"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#7dd3fc"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></radialGradient></defs>
+    ${links.map((l, i) => `<path id="nl${i}" d="${path(l)}" class="net-line ${i < N.length ? 'spoke' : 'chain'} ${i % 2 ? 'b' : 'g'}"/>`).join('')}
+    ${links.map((l, i) => `<circle r="${i < N.length ? 6 : 5}" fill="url(#${i % 2 ? 'netDot' : 'netDotG'})" class="net-pulse ${i % 2 ? 'b' : 'g'}"><animateMotion dur="${(3.2 + (i % 4) * 0.7).toFixed(1)}s" begin="${(i * 0.45).toFixed(2)}s" repeatCount="indefinite" ${i < N.length ? 'keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : ''}><mpath href="#nl${i}"/></animateMotion></circle>`).join('')}
   </svg>`;
   box.innerHTML = `${svg}<div class="net-core"><img src="img/logo-mark.svg" alt="" /></div>
-    ${N.map((n, i) => `<div class="net-node" style="--x:${n.x}px;--y:${n.y}px;--d:${-i * 0.9}s"><span class="net-ico">${icon(n.ico)}</span><small>${esc(n.t)}</small></div>`).join('')}`;
+    ${N.map((n, i) => `<div class="net-node ${i % 2 ? 'b' : 'g'}" style="--x:${n.x}px;--y:${n.y}px;--d:${-i * 0.9}s"><span class="net-ico">${icon(n.ico)}</span><small>${esc(n.t)}</small></div>`).join('')}`;
 })();
 
 // Ícones
