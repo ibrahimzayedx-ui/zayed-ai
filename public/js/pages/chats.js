@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url } from '../api.js?v=202612121907';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121907';
-import { dispatchFlow } from '../dispatch.js?v=202612121907';
-import { openSendPicker } from '../sendPicker.js?v=202612121907';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121907';
+import { api, auth, apiUrl, url } from '../api.js?v=202612121921';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612121921';
+import { dispatchFlow } from '../dispatch.js?v=202612121921';
+import { openSendPicker } from '../sendPicker.js?v=202612121921';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612121921';
 
 const TABS = [
   ['all', 'Todas'],
@@ -1064,7 +1064,8 @@ export default {
     function applyContact(c) {
       const i = chats.findIndex((x) => x.id === c.id);
       if (i >= 0) chats[i] = { ...chats[i], ...c };
-      else if (c.last_message_at && !c.is_test) chats.unshift(c);
+      // Pessoa da equipe não recebe conversa antiga (de antes de entrar), a não ser que seja dela.
+      else if (c.last_message_at && !c.is_test && (auth.user?.role === 'owner' || c.assigned_to === me || !auth.user?.created_at || c.last_message_at >= auth.user.created_at)) chats.unshift(c);
       if (contact && contact.id === c.id) {
         const before = JSON.stringify([contact.bot_paused, contact.in_service, contact.service_taken, contact.archived, contact.tags, contact.fields, contact.is_lead, contact.assigned_to, contact.last_agent]);
         const oldAvatar = `${contact.avatar}|${contact.avatar_at}`;
