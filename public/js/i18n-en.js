@@ -2134,4 +2134,13 @@ export const EN = {
   "Contas de anúncio acompanhadas": "Tracked ad accounts",
   "Login com Facebook (Meta Ads dos clientes)": "Facebook login (customers' Meta Ads)",
   "Como criar o app (uma vez)": "How to create the app (once)",
+  "Analisando": "Analyzing",
+  "Analisar": "Analyze",
+  "Ver a conta toda": "See the whole account",
+  "Escolher campanha, conjunto ou anúncio": "Choose campaign, ad set or ad",
+  "Campanhas, conjuntos e anúncios": "Campaigns, ad sets and ads",
+  "Conta de anúncios inteira": "Whole ad account",
+  "Conjunto": "Ad set",
+  "Anúncio": "Ad",
+  "Custo/conversa": "Cost/conversation",
 };

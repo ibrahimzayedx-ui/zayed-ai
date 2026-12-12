@@ -1,10 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openMetaAds } from '../metaAds.js?v=202612120923';
-import { openExtensionModal } from '../extension.js?v=202612120923';
-import { api, auth, query } from '../api.js?v=202612120923';
-import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120923';
-import { periodPicker, periodLabel } from '../period.js?v=202612120923';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120923';
+import { openMetaAds } from '../metaAds.js?v=202612120933';
+import { openExtensionModal } from '../extension.js?v=202612120933';
+import { api, auth, query } from '../api.js?v=202612120933';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120933';
+import { periodPicker, periodLabel } from '../period.js?v=202612120933';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120933';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -130,9 +130,42 @@ export default {
               <span><em>Engajamento</em>${pctf(c.engagement_rate)}</span>${c.hook != null ? `<span><em>Gancho 3s</em>${pctf(c.hook, 0)}</span>` : ''}
             </div></div></div>`).join('') || '<div class="empty small"><div>Nenhum anúncio com veiculação no período.</div></div>'}</div>`;
     }
+    // O que está sendo analisado: conta toda (null) ou { level, id, name } de campanha, conjunto ou anúncio.
+    let scope = null;
+    try { scope = JSON.parse(sessionStorage.getItem('zTrafScope') || 'null'); } catch { scope = null; }
+    const saveScope = (v) => { scope = v; v ? sessionStorage.setItem('zTrafScope', JSON.stringify(v)) : sessionStorage.removeItem('zTrafScope'); };
+    const open = new Set();
+    const LVL = { campaign: 'Campanha', adset: 'Conjunto', ad: 'Anúncio' };
+    function treeHtml(tree, campSales) {
+      if (!tree.length) return '<div class="empty small"><div>Nenhuma campanha com veiculação no período.</div></div>';
+      const row = (x, level, depth, kids) => {
+        const sel = scope && scope.level === level && scope.id === x.id;
+        const sales = level === 'campaign' ? Math.max(x.sales || 0, campSales[x.id]?.sales || 0) : x.sales || 0;
+        const rev = level === 'campaign' ? Math.max(x.revenue || 0, campSales[x.id]?.revenue || 0) : x.revenue || 0;
+        const roas = x.spend && rev ? `${dec(rev / x.spend, 2)}x` : '—';
+        return `<tr class="tr-l${depth} ${sel ? 'sel' : ''}">
+          <td><div class="tr-name" style="padding-left:${depth * 22}px">${kids ? `<button type="button" class="tr-tog" data-tog="${esc(x.id)}" aria-label="Abrir">${open.has(x.id) ? '▾' : '▸'}</button>` : '<span class="tr-dot"></span>'}
+            <span><small>${LVL[level]}</small><b>${esc(x.name || '(sem nome)')}</b></span>
+            <button type="button" class="btn btn-sm tr-go ${sel ? 'btn-primary' : ''}" data-scope="${level}|${esc(x.id)}" data-name="${esc(x.name || '')}">${sel ? 'Analisando' : 'Analisar'}</button></div></td>
+          <td>${money(x.spend)}</td><td>${num(x.link_clicks || x.clicks)}</td><td>${pctf(x.ctr)}</td><td>${cost(x.cpc)}</td><td>${cost(x.cpm)}</td>
+          <td>${num(x.conversations)}</td><td>${cost(x.cost_conversation)}</td><td>${num(x.qualified)}</td><td>${num(sales)}</td><td>${roas}</td></tr>`;
+      };
+      let html = '';
+      for (const c of tree) {
+        html += row(c, 'campaign', 0, c.adsets.length);
+        if (!open.has(c.id)) continue;
+        for (const st of c.adsets) {
+          html += row(st, 'adset', 1, st.ads.length);
+          if (open.has(st.id)) for (const a of st.ads) html += row(a, 'ad', 2, 0);
+        }
+      }
+      return `<div class="table-wrap"><table class="table tree-table"><thead><tr><th>Nome</th><th>Gasto</th><th>Cliques</th><th>CTR</th><th>CPC</th><th>CPM</th><th>Conversas</th><th>Custo/conversa</th><th>Qualificados</th><th>Vendas</th><th>ROAS</th></tr></thead><tbody>${html}</tbody></table></div>`;
+    }
+
     async function loadTraffic() {
+      const sq = scope ? `&level=${scope.level}&id=${encodeURIComponent(scope.id)}` : '';
       const [t, ads] = await Promise.all([
-        api(`/meta-ads/traffic?${range.qs}`).catch((e) => ({ connected: true, error: e.message })),
+        api(`/meta-ads/traffic?${range.qs}${sq}`).catch((e) => ({ connected: true, error: e.message })),
         api(`/meta-ads/report?${range.qs}`).catch(() => null),
       ]);
       $('#sub').textContent = `Seu tráfego pago no Facebook e Instagram: ${periodLabel()}.`;
@@ -147,7 +180,23 @@ export default {
       const T = t.totals;
       const P = t.previous;
       const days = daysOf(t.period.from, t.period.to, t.daily);
+      if (scope && !t.scope) saveScope(null); // não teve veiculação no período: volta para a conta toda
+      if (t.scope) {
+        // Abre a árvore até o item escolhido.
+        for (const c of t.tree) for (const st of c.adsets) {
+          if (c.id === t.scope.id || st.id === t.scope.id || st.ads.some((a) => a.id === t.scope.id)) open.add(c.id);
+          if (st.ads.some((a) => a.id === t.scope.id)) open.add(st.id);
+        }
+      }
+      const campSales = Object.fromEntries((ads?.campaigns || []).map((c) => [c.id, c]));
+      const S = t.scope;
       $('#ov').innerHTML = `
+        <div class="scope-bar card">
+          <div class="scope-txt">${icon('target')}<div><small>Analisando</small>
+            <b>${S ? `${LVL[S.level]}: ${esc(S.name || '')}` : 'Conta de anúncios inteira'}</b>
+            ${S && S.level !== 'campaign' ? `<span class="muted small">${esc(S.campaign || '')}${S.level === 'ad' ? ` › ${esc(S.adset || '')}` : ''}</span>` : ''}</div></div>
+          <div class="scope-act">${S ? '<button type="button" class="btn btn-sm" data-scope-all>Ver a conta toda</button>' : ''}<button type="button" class="btn btn-sm btn-primary" data-pickscope>${icon('filter')} Escolher campanha, conjunto ou anúncio</button></div>
+        </div>
         ${t.tips.length ? `<div class="card card-pad tips"><h2>${icon('zap')} O que fazer agora</h2><ul>${t.tips.map((x) => `<li class="tip-${x.level}">${esc(x.text)}</li>`).join('')}</ul></div>` : ''}
         <h3 class="sec-title">Investimento e entrega</h3>
         <div class="stats">
@@ -180,9 +229,32 @@ export default {
           <div class="card card-pad"><h2>Investimento por dia</h2>${T.spend ? dayBars(days, [{ key: 'spend', label: 'Investimento', color: SERIES.green }], { format: money }) : '<div class="empty small"><div>Sem investimento no período.</div></div>'}</div>
           <div class="card card-pad"><h2>Conversas e leads por dia</h2>${dayBars(days, [{ key: 'conversations', label: 'Conversas', color: SERIES.green }, { key: 'leads', label: 'Leads', color: SERIES.blue }])}</div>
         </div>
-        <div class="card card-pad"><h2>Criativos</h2><p class="card-sub">Quais anúncios estão funcionando melhor. Qualificados e vendas vêm do Zayed AI (contato que chegou pelo anúncio ou venda com a UTM dele).</p>
+        <div class="card card-pad" id="treeCard"><h2>Campanhas, conjuntos e anúncios</h2>
+          <p class="card-sub">Tudo o que teve veiculação no período. Clique em ▸ para abrir os conjuntos e os anúncios, e em <b>Analisar</b> para ver os resultados só daquele item no painel de cima.</p>
+          <div id="treeBox">${treeHtml(t.tree, campSales)}</div></div>
+        <div class="card card-pad"><h2>Criativos${S ? ` <span class="muted small">· ${esc(S.name || '')}</span>` : ''}</h2><p class="card-sub">Quais anúncios estão funcionando melhor. Qualificados e vendas vêm do Zayed AI (contato que chegou pelo anúncio ou venda com a UTM dele).</p>
           <div id="crBox">${creativesHtml(t.creatives)}</div></div>
-        ${adsCard(ads)}`;
+        <p class="hint">Para a venda contar na campanha e no anúncio, use <b>utm_campaign={{campaign.name}}&amp;utm_content={{ad.id}}</b> nos links dos anúncios.</p>`;
+      $('#treeBox').onclick = (e) => {
+        const tg = e.target.closest('[data-tog]');
+        if (tg) {
+          const id = tg.dataset.tog;
+          open.has(id) ? open.delete(id) : open.add(id);
+          $('#treeBox').innerHTML = treeHtml(t.tree, campSales);
+          return;
+        }
+        const b = e.target.closest('[data-scope]');
+        if (!b) return;
+        const [level, id] = b.dataset.scope.split('|');
+        if (scope && scope.level === level && scope.id === id) return;
+        saveScope({ level, id, name: b.dataset.name });
+        $('#ov').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        b.textContent = 'Carregando…';
+        load().catch(showError);
+      };
+      $('[data-pickscope]').onclick = () => $('#treeCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const all = $('[data-scope-all]');
+      if (all) all.onclick = () => { saveScope(null); load().catch(showError); };
       $('#crBox').onclick = (e) => {
         const b = e.target.closest('[data-rank]');
         if (!b) return;
