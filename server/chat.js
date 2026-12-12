@@ -319,12 +319,20 @@ export async function introduceAgent(userId, contactId, memberId) {
   }
 }
 
+/** Registro com os nomes (quem transferiu e o cliente), para o aviso de quem recebeu. */
+export function transferInfo(e) {
+  if (!e) return e;
+  const name = (id) => (id ? db.prepare('SELECT name FROM users WHERE id = ?').get(id)?.name || null : null);
+  const c = db.prepare('SELECT name, phone FROM contacts WHERE id = ?').get(e.contact_id);
+  return { ...e, by_name: name(e.by_user), contact_name: c?.name || c?.phone || 'Cliente' };
+}
+
 /** Registro na conversa (transferência etc.): aparece no meio das mensagens, só para a equipe. */
-export function addContactEvent(userId, contactId, kind, text, { note = null, by = null } = {}) {
+export function addContactEvent(userId, contactId, kind, text, { note = null, by = null, to = null } = {}) {
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO contact_events (user_id, contact_id, kind, text, note, by_user, after_msg) VALUES (?, ?, ?, ?, ?, ?, (SELECT MAX(id) FROM messages WHERE contact_id = ?))')
-    .run(userId, contactId, kind, text, note, by, contactId);
-  const event = db.prepare('SELECT * FROM contact_events WHERE id = ?').get(lastInsertRowid);
+    .prepare('INSERT INTO contact_events (user_id, contact_id, kind, text, note, by_user, to_user, seen, after_msg) VALUES (?, ?, ?, ?, ?, ?, ?, ?, (SELECT MAX(id) FROM messages WHERE contact_id = ?))')
+    .run(userId, contactId, kind, text, note, by, to, to && to !== by ? 0 : 1, contactId);
+  const event = transferInfo(db.prepare('SELECT * FROM contact_events WHERE id = ?').get(lastInsertRowid));
   publish(userId, 'contact_event', { event });
   return event;
 }
@@ -344,7 +352,7 @@ export function assignContact(userId, contactId, memberId, { by = null, note = '
     const text = to
       ? `${who && by !== memberId ? `${who} transferiu` : 'Conversa transferida'}${from && c.assigned_to !== by ? ` de ${from}` : ''} para ${to}`
       : `${who || 'Alguém'} devolveu a conversa para a fila${from ? ` (estava com ${from})` : ''}`;
-    addContactEvent(userId, c.id, 'transfer', text, { note: String(note || '').trim().slice(0, 500) || null, by });
+    addContactEvent(userId, c.id, 'transfer', text, { note: String(note || '').trim().slice(0, 500) || null, by, to: memberId || null });
   }
   const updated = getContact(userId, c.id);
   publish(userId, 'contact', { contact: updated });

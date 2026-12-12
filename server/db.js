@@ -265,6 +265,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_contact_events ON contact_events (contact_id, id);
 `);
+addColumn('contact_events', 'to_user INTEGER'); // transferência: quem recebeu (recebe o aviso)
+addColumn('contact_events', 'seen INTEGER NOT NULL DEFAULT 0'); // quem recebeu já viu o aviso
 addColumn('contact_events', 'after_msg INTEGER'); // última mensagem da conversa quando o registro foi feito (para ficar no lugar certo)
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
 addColumn('users', "sign_title TEXT");

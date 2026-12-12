@@ -6,7 +6,7 @@ import { db, MEDIA_DIR } from './db.js';
 import { requireAuth, roleGuard, getSettings } from './auth.js';
 import { subscribe, publish } from './events.js';
 import * as wa from './whatsapp.js';
-import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact, introduceAgent } from './chat.js';
+import { getContact, getTestContact, sendToContact, sendMediaToContact, sendTemplateToContact, receive, decorate, deleteMessage, editMessage, setService, upsertWaContact, assignContact, introduceAgent, transferInfo } from './chat.js';
 import { resetRun, startFlow } from './flowEngine.js';
 import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, addedTags, updateContact } from './leads.js';
 import { recordTagSales } from './sales.js';
@@ -230,6 +230,17 @@ api.get('/chats/:id/history', wrap(async (req, res) => {
   const events = db.prepare('SELECT id, kind, text, note, created_at FROM contact_events WHERE contact_id = ? ORDER BY id DESC LIMIT 60').all(c.id);
   res.json({ current: c.assigned_to || null, people: people.map((p) => ({ ...p, name: p.name || 'Pessoa removida da equipe' })), events });
 }));
+
+// Avisos de transferência que a pessoa ainda não viu (aparecem piscando no painel dela).
+api.get('/transfers/pending', (req, res) => {
+  const rows = db.prepare("SELECT * FROM contact_events WHERE user_id = ? AND kind = 'transfer' AND to_user = ? AND seen = 0 ORDER BY id DESC LIMIT 20")
+    .all(req.user.id, req.member.id);
+  res.json(rows.map(transferInfo));
+});
+api.post('/transfers/:id/seen', (req, res) => {
+  db.prepare('UPDATE contact_events SET seen = 1 WHERE id = ? AND user_id = ? AND to_user = ?').run(req.params.id, req.user.id, req.member.id);
+  res.json({ ok: true });
+});
 
 // Transferir: passa a conversa para alguém da equipe (atendente só transfere a dele ou uma sem dono).
 api.post('/chats/:id/assign', wrap(async (req, res) => {

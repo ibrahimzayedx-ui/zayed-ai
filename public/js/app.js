@@ -1,21 +1,21 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612121943';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612121943';
-import { canUse, lockedFeature } from './plan.js?v=202612121943';
-import overview from './pages/overview.js?v=202612121943';
-import chats from './pages/chats.js?v=202612121943';
-import contacts from './pages/contacts.js?v=202612121943';
-import flows from './pages/flows.js?v=202612121943';
-import editor from './pages/editor.js?v=202612121943';
-import flowDefaults from './pages/flowDefaults.js?v=202612121943';
-import metrics from './pages/metrics.js?v=202612121943';
-import orders from './pages/orders.js?v=202612121943';
-import config from './pages/config.js?v=202612121943';
-import referral from './pages/referral.js?v=202612121943';
-import news from './pages/news.js?v=202612121943';
-import help from './pages/help.js?v=202612121943';
-import admin from './pages/admin.js?v=202612121943';
-import { checkout, lockedPage } from './pages/billing.js?v=202612121943';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612121954';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612121954';
+import { canUse, lockedFeature } from './plan.js?v=202612121954';
+import overview from './pages/overview.js?v=202612121954';
+import chats from './pages/chats.js?v=202612121954';
+import contacts from './pages/contacts.js?v=202612121954';
+import flows from './pages/flows.js?v=202612121954';
+import editor from './pages/editor.js?v=202612121954';
+import flowDefaults from './pages/flowDefaults.js?v=202612121954';
+import metrics from './pages/metrics.js?v=202612121954';
+import orders from './pages/orders.js?v=202612121954';
+import config from './pages/config.js?v=202612121954';
+import referral from './pages/referral.js?v=202612121954';
+import news from './pages/news.js?v=202612121954';
+import help from './pages/help.js?v=202612121954';
+import admin from './pages/admin.js?v=202612121954';
+import { checkout, lockedPage } from './pages/billing.js?v=202612121954';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -295,7 +295,86 @@ function boot() {
   });
   window.addEventListener('popstate', render);
 
+  // ---------- Aviso de transferência: quem recebe a conversa ouve um som e vê um aviso piscando ----------
+  const xfer = { list: [], actx: null, timer: null, title: document.title, blink: null };
+  document.addEventListener('pointerdown', () => { try { xfer.actx ||= new AudioContext(); xfer.actx.resume?.(); } catch {} }, { once: true });
+  function xferSound() {
+    // Três toques curtos e subindo, diferente do som de mensagem nova.
+    try {
+      const a = (xfer.actx ||= new AudioContext());
+      if (a.state === 'suspended') a.resume?.();
+      [660, 880, 1100].forEach((f, i) => {
+        const t = a.currentTime + 0.05 + i * 0.18;
+        const o = a.createOscillator();
+        const g = a.createGain();
+        o.type = 'triangle';
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.3, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+        o.connect(g).connect(a.destination);
+        o.start(t);
+        o.stop(t + 0.2);
+      });
+    } catch {}
+  }
+  function drawXfer() {
+    let box = document.getElementById('xferAlerts');
+    if (!box) {
+      box = Object.assign(document.createElement('div'), { id: 'xferAlerts', className: 'xfer-alerts' });
+      document.getElementById('alerts').before(box);
+    }
+    box.innerHTML = xfer.list.map((e) => `
+      <div class="xfer-bar" data-x="${e.id}">
+        <span class="xfer-ico">${icon('alert')}</span>
+        <div class="xfer-txt"><b>Atenção: você recebeu um contato.</b> ${esc(e.by_name || 'Alguém da equipe')} transferiu o contato <b>${esc(e.contact_name)}</b> para você.${e.note ? `<i>Recado: “${esc(e.note)}”</i>` : ''}</div>
+        <button class="btn btn-sm btn-primary" data-xopen>Abrir conversa</button>
+        <button class="btn btn-sm btn-ghost" data-xok title="Já vi">Ok</button>
+      </div>`).join('');
+    // Título da aba piscando enquanto houver aviso.
+    clearInterval(xfer.blink);
+    document.title = xfer.title;
+    if (xfer.list.length) {
+      let on = false;
+      xfer.blink = setInterval(() => { on = !on; document.title = on ? '🔔 Contato transferido para você' : xfer.title; }, 1000);
+    }
+    // Enquanto ninguém olhar, o som repete a cada 30 s (até 3 vezes).
+    clearInterval(xfer.timer);
+    if (xfer.list.length) {
+      let n = 0;
+      xfer.timer = setInterval(() => (++n > 3 ? clearInterval(xfer.timer) : xferSound()), 30000);
+    }
+  }
+  function addXfer(e, sound = true) {
+    if (xfer.list.some((x) => x.id === e.id)) return;
+    xfer.list.unshift(e);
+    drawXfer();
+    if (sound) xferSound();
+  }
+  async function seenXfer(id) {
+    xfer.list = xfer.list.filter((x) => x.id !== id);
+    drawXfer();
+    await api(`/transfers/${id}/seen`, { method: 'POST' }).catch(() => {});
+  }
+  document.addEventListener('click', (e) => {
+    const bar = e.target.closest('.xfer-bar');
+    if (!bar) return;
+    const id = Number(bar.dataset.x);
+    const ev = xfer.list.find((x) => x.id === id);
+    if (e.target.closest('[data-xopen]') && ev) {
+      seenXfer(id);
+      history.pushState({}, '', url(`/app/conversas/${ev.contact_id}`));
+      dispatchEvent(new PopStateEvent('popstate'));
+    } else if (e.target.closest('[data-xok]')) seenXfer(id);
+  });
+  api('/transfers/pending').then((list) => list.reverse().forEach((e) => addXfer(e, false))).then(() => xfer.list.length && xferSound()).catch(() => {});
+
   connectEvents({
+    contact_event: (d) => {
+      current?.onEvent?.('contact_event', d);
+      const e = d.event;
+      if (e?.kind === 'transfer' && e.to_user && e.to_user === auth.user?.id && e.by_user !== auth.user?.id && !e.seen) addXfer(e);
+    },
     message: (d) => {
       current?.onEvent?.('message', d);
       if (d.message.direction === 'in' && !d.contact.is_test) refreshBadges();

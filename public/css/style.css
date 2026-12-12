@@ -1944,4 +1944,16 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .hist-h { margin: 16px 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; }
 .hist-ev { display: grid; gap: 8px; font-size: 13.5px; max-height: 240px; overflow: auto; }
 .hist-ev i { display: block; color: var(--muted); margin-top: 2px; }
+/* Aviso de contato transferido (piscando) */
+.xfer-alerts { display: grid; gap: 8px; margin-bottom: 8px; }
+.xfer-alerts:empty { display: none; }
+.xfer-bar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 2px solid #f59e0b; background: rgba(245, 158, 11, .14); color: var(--text); font-size: 14px; animation: xferBlink 1.1s ease-in-out infinite; }
+.xfer-bar .xfer-txt { flex: 1; min-width: 0; }
+.xfer-bar .xfer-txt i { display: block; color: var(--muted); margin-top: 3px; }
+.xfer-ico { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: #f59e0b; color: #1a1300; animation: xferPulse 1.1s ease-in-out infinite; }
+.xfer-ico .icon { width: 18px; height: 18px; }
+@keyframes xferBlink { 0%, 100% { border-color: #f59e0b; background: rgba(245, 158, 11, .16); } 50% { border-color: rgba(245, 158, 11, .25); background: rgba(245, 158, 11, .04); } }
+@keyframes xferPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .xfer-bar, .xfer-ico { animation: none; } }
+@media (max-width: 640px) { .xfer-bar { flex-wrap: wrap; } .xfer-bar .xfer-txt { flex-basis: calc(100% - 50px); } }
 
