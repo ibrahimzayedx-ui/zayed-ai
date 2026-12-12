@@ -398,6 +398,11 @@ img { display: block; }
 .btn-main.btn-sm { padding: 9px 16px; font-size: 14px; border-radius: 11px; }
 .btn-buy { border-color: rgba(37, 211, 102, .55) !important; color: #4ade80 !important; }
 .btn-buy:hover { background: rgba(37, 211, 102, .1) !important; }
-@media (max-width: 600px) { .nav-cta { gap: 6px; } .nav-trial, .nav-cta .btn-ghost { padding: 8px 10px; font-size: 12.5px; } .nav-brand span { display: none; } }
+@media (max-width: 600px) { .nav-cta { gap: 6px; } .nav-trial, .nav-cta .btn-ghost { padding: 8px 10px; font-size: 12.5px; } }
+@media (max-width: 600px) { .nav { padding-left: 12px; padding-right: 10px; } .nav-brand { gap: 7px; font-size: 16px; } .nav-brand img { width: 28px; height: 28px; } .nav-menu { margin-left: 2px; } }
+@media (max-width: 440px) { .nav-trial .t-long { display: none; } .nav-cta .btn-ghost, .nav-trial { padding: 7px 9px; font-size: 12px; } }
 
 @media (max-width: 680px) { .xw-body { height: auto; grid-template-rows: 400px auto; } .xw-steps { grid-template-columns: 1fr; gap: 6px; } .xw-step { grid-template-columns: 22px 28px 1fr auto; } .xw-st small { display: none; } .xw-head .xw-tag { font-size: 11px; } .xw-img { width: 200px; height: 125px; } .xw-aud, .xw-doc, .xw-pix { width: 210px; } }
+.t-short { display: none; }
+@media (max-width: 440px) { .nav-trial .t-short { display: inline; } }
+.nav-brand span { white-space: nowrap; }

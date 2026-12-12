@@ -1,6 +1,6 @@
 // Janela "Enviar" do chat: escolhe um fluxo, texto, áudio, imagem, vídeo ou documento e manda para o contato.
-import { api, url } from './api.js?v=202612121029';
-import { icon, esc, toast, modal, contactName } from './ui.js?v=202612121029';
+import { api, url } from './api.js?v=202612121037';
+import { icon, esc, toast, modal, contactName } from './ui.js?v=202612121037';
 
 const CATS = [
   ['flow', 'Fluxos', 'flow'],
