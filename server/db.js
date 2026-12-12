@@ -266,14 +266,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_contact_events ON contact_events (contact_id, id);
 `);
 addColumn('contact_events', 'after_msg INTEGER'); // última mensagem da conversa quando o registro foi feito (para ficar no lugar certo)
-// Quem está atendendo = quem da equipe respondeu por último (corrige conversas de antes dessa regra).
-// Não mexe se houve transferência depois dessa última resposta.
-db.exec(`
-  UPDATE contacts SET assigned_to = (SELECT m.sent_by FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL ORDER BY m.id DESC LIMIT 1)
-   WHERE assigned_to IS NOT NULL
-     AND assigned_to <> COALESCE((SELECT m.sent_by FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL ORDER BY m.id DESC LIMIT 1), assigned_to)
-     AND NOT EXISTS (SELECT 1 FROM contact_events e WHERE e.contact_id = contacts.id AND e.created_at >= (SELECT MAX(m.created_at) FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL));
-`);
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
 addColumn('users', "sign_title TEXT");
 addColumn('users', 'photo_media INTEGER'); // foto da pessoa da equipe (fica na biblioteca, escondida) // como assina no WhatsApp: Consultor, Consultora ou Atendente
@@ -284,6 +276,14 @@ db.exec(`
    WHERE last_agent IS NULL AND EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL);
   UPDATE contacts SET assigned_to = last_agent
    WHERE assigned_to IS NULL AND last_agent IS NOT NULL AND in_service = 1 AND service_taken = 1;
+`);
+// Quem está atendendo = quem da equipe respondeu por último (corrige conversas de antes dessa regra).
+// Não mexe se houve transferência depois dessa última resposta.
+db.exec(`
+  UPDATE contacts SET assigned_to = (SELECT m.sent_by FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL ORDER BY m.id DESC LIMIT 1)
+   WHERE assigned_to IS NOT NULL
+     AND assigned_to <> COALESCE((SELECT m.sent_by FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL ORDER BY m.id DESC LIMIT 1), assigned_to)
+     AND NOT EXISTS (SELECT 1 FROM contact_events e WHERE e.contact_id = contacts.id AND e.created_at >= (SELECT MAX(m.created_at) FROM messages m WHERE m.contact_id = contacts.id AND m.sent_by IS NOT NULL));
 `);
 db.exec(`
   CREATE TABLE IF NOT EXISTS invites (
