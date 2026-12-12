@@ -4,6 +4,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { db } from './db.js';
 import { adminOnly } from './auth.js';
+import { isSuper } from './billing.js';
 
 const GRAPH = `https://graph.facebook.com/${process.env.META_GRAPH_VERSION || 'v24.0'}`;
 const DIALOG = `https://www.facebook.com/${process.env.META_GRAPH_VERSION || 'v24.0'}/dialog/oauth`;
@@ -26,6 +27,23 @@ db.exec(`
     updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+
+// App da Meta da plataforma: o dono do Zayed AI cadastra uma vez e todos os clientes só clicam em "Entrar com o Facebook".
+const pget = (k) => db.prepare('SELECT value FROM platform WHERE key = ?').get(k)?.value || '';
+const pset = (k, v) => db.prepare('INSERT OR REPLACE INTO platform (key, value) VALUES (?, ?)').run(k, String(v));
+function platformApp() {
+  return {
+    app_id: pget('meta_app_id') || process.env.META_APP_ID || '',
+    app_secret: pget('meta_app_secret') || process.env.META_APP_SECRET || '',
+    config_id: pget('meta_config_id') || process.env.META_CONFIG_ID || '',
+  };
+}
+/** App usado no login: o do próprio cliente (avançado) ou o da plataforma. */
+function appOf(row) {
+  if (row?.app_id && row?.app_secret) return { app_id: row.app_id, app_secret: row.app_secret, config_id: row.config_id || '' };
+  const p = platformApp();
+  return p.app_id && p.app_secret ? p : null;
+}
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -121,11 +139,12 @@ async function graph(token, pathname, params = {}) {
 
 /** Troca um token curto por um de ~60 dias (precisa do app). */
 async function longLived(row, token) {
-  if (!row.app_id || !row.app_secret || fake(token)) return { token, expires: null };
+  const app = appOf(row);
+  if (!app || fake(token)) return { token, expires: null };
   const u = new URL(`${GRAPH}/oauth/access_token`);
   u.searchParams.set('grant_type', 'fb_exchange_token');
-  u.searchParams.set('client_id', row.app_id);
-  u.searchParams.set('client_secret', row.app_secret);
+  u.searchParams.set('client_id', app.app_id);
+  u.searchParams.set('client_secret', app.app_secret);
   u.searchParams.set('fb_exchange_token', token);
   const j = await fetch(u, { signal: AbortSignal.timeout(20000) }).then((r) => r.json()).catch(() => ({}));
   if (!j.access_token) return { token, expires: null };
@@ -133,7 +152,7 @@ async function longLived(row, token) {
 }
 
 /** Confere o token, busca o nome e as contas de anúncio, e guarda. */
-async function saveToken(uid, token, expires = null, accountId = '') {
+async function saveToken(uid, token, expires = null, accountId = '', viaLogin = false) {
   const row = rowOf(uid);
   const lived = expires ? { token, expires } : await longLived(row, token);
   const me = await graph(lived.token, '/me', { fields: 'id,name' });
@@ -151,7 +170,8 @@ async function saveToken(uid, token, expires = null, accountId = '') {
     selected = [id];
   } else {
     const keep = json(row.selected, []).filter((id) => accounts.some((a) => a.id === id));
-    selected = keep.length ? keep : accounts.slice(0, 1).map((a) => a.id);
+    // Pelo login, com várias contas, a pessoa escolhe qual quer acompanhar (tela de escolha). Com uma só, já usa ela.
+    selected = keep.length ? keep : accounts.length === 1 || !viaLogin ? accounts.slice(0, 1).map((a) => a.id) : [];
   }
   db.prepare(
     "UPDATE meta_ads SET token = ?, expires_at = ?, fb_name = ?, accounts = ?, selected = ?, updated_at = datetime('now') WHERE user_id = ?"
@@ -169,6 +189,8 @@ function status(uid) {
     expires_at: r.expires_at,
     accounts: json(r.accounts, []).map((a) => ({ ...a, selected: selected.includes(a.id) })),
     app: { app_id: r.app_id || '', has_secret: !!r.app_secret, config_id: r.config_id || '' },
+    login_ready: !!appOf(r),
+    platform_app: !(r.app_id && r.app_secret) && !!appOf(r),
   };
 }
 
@@ -338,7 +360,7 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod }) {
   const tips = [];
   const best = creatives.filter((c) => c.sales).sort((a, b) => (b.roas || 0) - (a.roas || 0))[0];
   if (best && best.roas >= 2) tips.push({ level: 'ok', text: `Escale "${best.name}": retorno de ${best.roas.toFixed(1).replace('.', ',')}x o investido (CPA ${(best.cpa / 100).toFixed(2).replace('.', ',')}).` });
-  const ref = total.cpa || total.cost_conversation * 8 || null;
+  const ref = total.cpa || null; // só sugere pausar quando já existem vendas ligadas aos anúncios
   for (const c of creatives) {
     if (ref && !c.sales && c.spend > ref * 2) tips.push({ level: 'bad', text: `Avalie pausar "${c.name}": já gastou R$ ${(c.spend / 100).toFixed(2).replace('.', ',')} sem nenhuma venda.` });
   }
@@ -418,6 +440,30 @@ metaRouter.get('/meta-ads/report', adminOnly, wrap(async (req, res) => {
   res.json(await campaignReport(req.user.id, from, to, `${-tz} minutes`));
 }));
 
+// ---------- app da Meta da plataforma (só o administrador da plataforma) ----------
+const superOnly = (req, res, next) => (req.role !== 'agent' && req.member?.id === req.user.id && isSuper(req.user) ? next() : res.status(403).json({ error: 'Só o administrador da plataforma pode fazer isso.' }));
+const platformInfo = () => {
+  const p = platformApp();
+  return { app_id: p.app_id, has_secret: !!p.app_secret, config_id: p.config_id, from_env: !pget('meta_app_id') && !!process.env.META_APP_ID, ready: !!(p.app_id && p.app_secret) };
+};
+metaRouter.get('/admin/meta-app', superOnly, (req, res) => res.json(platformInfo()));
+metaRouter.put('/admin/meta-app', superOnly, wrap(async (req, res) => {
+  const b = req.body || {};
+  if (b.remove) {
+    db.prepare("DELETE FROM platform WHERE key IN ('meta_app_id','meta_app_secret','meta_config_id')").run();
+    return res.json(platformInfo());
+  }
+  const appId = String(b.app_id || '').trim();
+  if (!/^\d{6,25}$/.test(appId)) throw fail(400, 'O ID do app tem só números (painel do app › Configurações › Básico).');
+  const secret = String(b.app_secret || '').trim();
+  if (!secret && !pget('meta_app_secret')) throw fail(400, 'Cole a chave secreta do app.');
+  if (secret && !/^[a-f0-9]{32}$/i.test(secret)) throw fail(400, 'A chave secreta do app tem 32 letras e números (Configurações › Básico › Chave secreta do app).');
+  pset('meta_app_id', appId);
+  if (secret) pset('meta_app_secret', secret);
+  pset('meta_config_id', String(b.config_id || '').trim().replace(/\D/g, '').slice(0, 30));
+  res.json(platformInfo());
+}));
+
 /** Painel de tráfego (aba da Visão geral). */
 metaRouter.get('/meta-ads/traffic', adminOnly, wrap(async (req, res) => {
   const ok = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -440,20 +486,23 @@ metaRouter.delete('/meta-ads', adminOnly, (req, res) => {
 /** Endereço do login com Facebook. A tela manda o endereço de volta (redirect) e para onde voltar depois. */
 metaRouter.post('/meta-ads/login', adminOnly, (req, res) => {
   const row = rowOf(req.user.id);
-  if (!row.app_id || !row.app_secret) return res.status(400).json({ error: 'Salve o ID e a chave secreta do app antes.' });
+  const app = appOf(row);
+  if (!app) return res.status(400).json({ error: 'O login com Facebook ainda não foi liberado nesta plataforma. Avise o suporte.' });
   const redirect = String(req.body?.redirect_uri || '');
-  if (!/^https:\/\//.test(redirect)) return res.status(400).json({ error: 'O login com Facebook só funciona com o painel publicado em https.' });
+  if (!/^https:\/\//.test(redirect) && !(process.env.WA_FAKE === '1' && /^http:\/\/localhost[:/]/.test(redirect))) return res.status(400).json({ error: 'O login com Facebook só funciona com o painel publicado em https.' });
   const state = `${req.user.id}.${crypto.randomBytes(16).toString('hex')}`;
   // Só volta para o mesmo site do endereço de retorno (nada de mandar a pessoa para outro lugar).
   const origin = new URL(redirect).origin;
   const ret = String(req.body?.return_to || '');
   const returnTo = ret.startsWith(origin + '/') ? ret.slice(0, 300) : origin + '/';
   db.prepare('UPDATE meta_ads SET oauth_state = ?, oauth_redirect = ?, oauth_return = ? WHERE user_id = ?').run(state, redirect, returnTo, req.user.id);
+  // Modo de teste: pula o Facebook e volta direto com um código de mentira.
+  if (process.env.WA_FAKE === '1' && app.app_id.startsWith('000')) return res.json({ url: `${redirect}${redirect.includes('?') ? '&' : '?'}state=${state}&code=TESTE-login-${Date.now()}` });
   const u = new URL(DIALOG);
-  u.searchParams.set('client_id', row.app_id);
+  u.searchParams.set('client_id', app.app_id);
   u.searchParams.set('redirect_uri', redirect);
   u.searchParams.set('state', state);
-  if (row.config_id) u.searchParams.set('config_id', row.config_id);
+  if (app.config_id) u.searchParams.set('config_id', app.config_id);
   else u.searchParams.set('scope', SCOPE);
   res.json({ url: u.toString() });
 });
@@ -470,15 +519,17 @@ metaPublic.get('/meta-ads/callback', wrap(async (req, res) => {
   if (!row || !state) return res.status(400).send('Pedido de login expirado. Volte ao painel e tente de novo.');
   db.prepare('UPDATE meta_ads SET oauth_state = NULL WHERE user_id = ?').run(row.user_id);
   if (req.query.error || !req.query.code) return back(false, 'Login cancelado.');
+  const app = appOf(row);
+  if (!app) return back(false, 'O login com Facebook não está configurado.');
   const u = new URL(`${GRAPH}/oauth/access_token`);
-  u.searchParams.set('client_id', row.app_id);
-  u.searchParams.set('client_secret', row.app_secret);
+  u.searchParams.set('client_id', app.app_id);
+  u.searchParams.set('client_secret', app.app_secret);
   u.searchParams.set('redirect_uri', row.oauth_redirect);
   u.searchParams.set('code', String(req.query.code));
-  const j = await fetch(u, { signal: AbortSignal.timeout(20000) }).then((r) => r.json()).catch(() => ({}));
+  const j = fake(req.query.code) ? { access_token: String(req.query.code) } : await fetch(u, { signal: AbortSignal.timeout(20000) }).then((r) => r.json()).catch(() => ({}));
   if (!j.access_token) return back(false, j.error?.message || 'A Meta não devolveu o acesso.');
   try {
-    await saveToken(row.user_id, j.access_token);
+    await saveToken(row.user_id, j.access_token, null, '', true);
   } catch (e) {
     return back(false, e.message);
   }

@@ -1,9 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openExtensionModal } from '../extension.js?v=202612120822';
-import { api, auth, query } from '../api.js?v=202612120822';
-import { icon, esc, timeLabel } from '../ui.js?v=202612120822';
-import { periodPicker, periodLabel } from '../period.js?v=202612120822';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120822';
+import { openMetaAds } from '../metaAds.js?v=202612120835';
+import { openExtensionModal } from '../extension.js?v=202612120835';
+import { api, auth, query } from '../api.js?v=202612120835';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612120835';
+import { periodPicker, periodLabel } from '../period.js?v=202612120835';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612120835';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -50,7 +51,12 @@ export default {
       </div>`;
     const $ = (s) => root.querySelector(s);
     bindTips(root);
-    let tab = query().get('aba') === 'trafego' ? 'trafego' : 'resumo';
+    const qs = query();
+    let tab = qs.get('aba') === 'trafego' || qs.get('meta') ? 'trafego' : 'resumo';
+    // Voltou do login com Facebook: abre a escolha da conta (ou mostra o erro).
+    if (qs.get('meta')) history.replaceState(history.state, '', location.href.replace(/([?&])meta=[^&#]*(&msg=[^&#]*)?&?/, '$1').replace(/[?&](#|$)/, '$1'));
+    if (qs.get('meta') === 'ok') setTimeout(() => openMetaAds(() => load().catch(showError)), 300);
+    else if (qs.get('meta') === 'erro') setTimeout(() => toast(`Não deu para conectar o Facebook: ${qs.get('msg') || 'tente de novo.'}`, 'error'), 300);
     const paintTabs = () => root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     paintTabs();
     root.querySelector('#ovTabs').onclick = (e) => {
@@ -133,7 +139,8 @@ export default {
       if (!t.connected) {
         $('#ov').innerHTML = `<div class="card card-pad traffic-empty"><div class="icon-wrap">${icon('trend')}</div><h2>Conecte sua conta do Meta Ads</h2>
           <p class="muted">Com a conta ligada, esta aba mostra investimento, CPM, CPC, CTR, custo por conversa, CPA e ROAS, e quais criativos trazem mais conversas, leads qualificados e vendas.</p>
-          <a class="btn btn-primary" href="/app/configuracoes/integracoes" data-link>${icon('link')} Conectar Meta Ads</a></div>`;
+          <button type="button" class="btn btn-fb" data-meta>${icon('facebook')} Entrar com o Facebook</button></div>`;
+        $('[data-meta]').onclick = () => openMetaAds(() => load().catch(showError));
         return;
       }
       if (t.error) return void ($('#ov').innerHTML = `<div class="alert">${esc(t.error)}</div>`);

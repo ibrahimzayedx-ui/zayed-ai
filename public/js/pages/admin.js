@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612120822';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612120822';
-import { locale } from '../i18n.js?v=202612120822';
+import { api, url, query, apiUrl } from '../api.js?v=202612120835';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612120835';
+import { locale } from '../i18n.js?v=202612120835';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -40,7 +40,7 @@ export default {
       $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes, voz, parceiros }[tab]();
       if (tab === 'voz') loadVoz();
       if (tab === 'parceiros') loadAff();
-      if (tab === 'ajustes') loadCorreios();
+      if (tab === 'ajustes') { loadCorreios(); loadMetaApp(); }
     }
 
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
@@ -251,6 +251,27 @@ export default {
         <button class="btn btn-primary" type="submit">Salvar ajustes</button>
       </form>
       <div class="card card-pad" style="max-width:720px;margin-top:16px">
+        <h2>Login com Facebook (Meta Ads dos clientes)</h2>
+        <p class="muted small">Cadastre aqui, uma vez só, o app da Meta do Zayed AI. Depois disso, cada cliente conecta os anúncios só clicando em <b>Entrar com o Facebook</b> e escolhendo a conta.</p>
+        <div id="metaAppState" class="muted small">Carregando…</div>
+        <details class="t17-more"><summary>Como criar o app (uma vez)</summary>
+          <ol class="meta-steps">
+            <li>Em <b>developers.facebook.com › Meus apps › Criar app</b>, escolha o tipo <b>Empresa</b> e ligue ao seu portfólio empresarial.</li>
+            <li>Adicione o produto <b>Login do Facebook para empresas</b>. Em <b>URIs de redirecionamento do OAuth válidos</b>, cole: <button type="button" class="btn btn-sm" id="metaCopy">${icon('copy', 'mini')} Copiar endereço</button></li>
+            <li>Opcional: em Login do Facebook para empresas › Configurações, crie uma configuração com <b>ads_read</b> e <b>business_management</b> e cole o Config ID abaixo (o acesso dos clientes não vence).</li>
+            <li>Para qualquer cliente conseguir entrar: verifique a empresa e peça na <b>Análise do app</b> o acesso avançado a <b>ads_read</b> e <b>business_management</b>. Até a Meta aprovar, só entra quem tem função no app (você e quem você adicionar como testador).</li>
+          </ol>
+        </details>
+        <form id="metaAppForm">
+          <div class="grid-2">
+            <div class="field"><label>ID do app</label><input class="input" name="app_id" inputmode="numeric" autocomplete="off" placeholder="Configurações › Básico" /></div>
+            <div class="field"><label>Chave secreta do app</label><input class="input" type="password" name="app_secret" autocomplete="new-password" placeholder="Configurações › Básico" /></div>
+            <div class="field"><label>Config ID (opcional)</label><input class="input" name="config_id" inputmode="numeric" autocomplete="off" placeholder="opcional" /></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:4px"><button class="btn btn-primary" type="submit">Salvar app</button><button class="btn btn-ghost btn-danger" type="button" id="metaAppOff" hidden>Remover</button></div>
+        </form>
+      </div>
+      <div class="card card-pad" style="max-width:720px;margin-top:16px">
         <h2>Rastreio de encomendas</h2>
         <p class="muted small">Com isso ligado, seus clientes colocam o código de rastreio nos pedidos e o sistema acompanha a entrega sozinho, avisando a cada movimentação.</p>
         <div id="correiosState" class="muted small">Carregando…</div>
@@ -273,6 +294,22 @@ export default {
         </form></details>
       </div>`;
     };
+    async function loadMetaApp() {
+      const box = $('#metaAppState');
+      if (!box) return;
+      try {
+        const m = await api('/admin/meta-app');
+        box.innerHTML = m.ready ? `<div class="notice">${icon('check')}<span>Login com Facebook liberado para os clientes (app ${esc(m.app_id)}${m.config_id ? ', com Config ID' : ''}${m.from_env ? ', pelo .env' : ''}).</span></div>`
+          : `<div class="notice">${icon('alert')}<span>Login com Facebook ainda não liberado: os clientes veem o botão desativado.</span></div>`;
+        const f = $('#metaAppForm');
+        f.app_id.value = m.app_id || '';
+        f.config_id.value = m.config_id || '';
+        f.app_secret.placeholder = m.has_secret ? '•••••••• (guardada; deixe em branco para manter)' : 'Configurações › Básico';
+        $('#metaAppOff').hidden = !m.ready || m.from_env;
+      } catch (er) {
+        box.textContent = er.message;
+      }
+    }
     async function loadCorreios() {
       const box = $('#correiosState');
       if (!box) return;
@@ -384,6 +421,14 @@ export default {
         return draw();
       }
       try {
+        if (e.target.closest('#metaCopy')) {
+          await navigator.clipboard.writeText(location.origin + apiUrl('/api/public/meta-ads/callback')).catch(() => {});
+          return toast('Endereço copiado. Cole no app da Meta.');
+        }
+        if (e.target.id === 'metaAppOff') {
+          await api('/admin/meta-app', { method: 'PUT', body: { remove: true } }).catch((er) => toast(er.message, 'error'));
+          return loadMetaApp();
+        }
         if (e.target.id === 't17Off') {
           await api('/admin/track17', { method: 'PUT', body: { remove: true } });
           toast('17TRACK desligado.');
@@ -522,6 +567,22 @@ export default {
           toast(er.message, 'error');
           btn.disabled = false;
         }
+        return;
+      }
+      if (e.target.id === 'metaAppForm') {
+        e.preventDefault();
+        const f = e.target;
+        const b = f.querySelector('[type=submit]');
+        b.disabled = true;
+        try {
+          await api('/admin/meta-app', { method: 'PUT', body: { app_id: f.app_id.value, app_secret: f.app_secret.value, config_id: f.config_id.value } });
+          f.app_secret.value = '';
+          toast('App da Meta salvo. Os clientes já podem entrar com o Facebook.');
+          await loadMetaApp();
+        } catch (er) {
+          toast(er.message, 'error');
+        }
+        b.disabled = false;
         return;
       }
       if (e.target.id === 't17Form') {
