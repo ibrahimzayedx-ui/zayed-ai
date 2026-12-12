@@ -14,19 +14,20 @@
       window.ZHASH = /\.html$/.test(location.pathname) || base === '/zayed-app';
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612121004" />
-  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612121004" />
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612121012" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612121012" />
   <meta name="theme-color" content="#2563eb" />
-  <link rel="stylesheet" href="css/site.css?v=202612121004" />
+  <link rel="stylesheet" href="css/site.css?v=202612121012" />
 </head>
 <body>
-  <a class="topbar" href="#planos"><span>Novo: vozes com IA e clonagem de voz direto nas suas automações.</span> <b>Ver planos</b></a>
+  <a class="topbar" href="#trafego"><span>Novo: tráfego pago no painel, com custo por conversa e os criativos que estão escalando.</span> <b>Ver como funciona</b></a>
 
   <header class="nav" id="nav">
-    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121004" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121012" alt="" /> <span>Zayed <b>AI</b></span></a>
     <nav class="nav-links" id="navLinks" aria-label="Menu principal">
       <a href="#inicio">Início</a>
       <a href="#funcoes">Funções</a>
+      <a href="#trafego">Tráfego pago</a>
       <a href="#demo">Como funciona</a>
       <a href="#planos">Planos</a>
       <a href="#duvidas">Dúvidas</a>
@@ -40,16 +41,8 @@
   <main>
     <!-- Abertura -->
     <section class="hero" id="inicio">
-      <div class="hero-orbit" aria-hidden="true">
-        <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
-        <div class="orb-core"><img src="img/logo-mark.svg?v=202612121004" alt="" /></div>
-        <div class="orb-ico o1" data-ico="whatsapp"></div>
-        <div class="orb-ico o2" data-ico="flow"></div>
-        <div class="orb-ico o3" data-ico="mic"></div>
-        <div class="orb-ico o4" data-ico="tag"></div>
-        <div class="orb-ico o5" data-ico="megaphone"></div>
-        <div class="orb-ico o6" data-ico="chart"></div>
-      </div>
+      <!-- Rede: tudo o que quem vende no x1 precisa, ligado ao Zayed AI (desenhada pelo site.js) -->
+      <div class="hero-net" id="heroNet" aria-hidden="true"></div>
       <div class="hero-in reveal">
         <span class="pill"><i class="dot"></i> WhatsApp + Inteligência Artificial</span>
         <h1>Seu WhatsApp atendendo e vendendo <span class="grad">no piloto automático</span></h1>
@@ -106,7 +99,52 @@
         <article class="feat reveal"><div class="f-ico" data-ico="mic"></div><h3>Vozes com IA</h3><p>Transforme texto em áudio com vozes naturais ou clone a sua própria voz para mandar no automático.</p></article>
         <article class="feat reveal"><div class="f-ico" data-ico="tag"></div><h3>Funil e etiquetas</h3><p>Veja quem é novo, quem negociou e quem comprou. Cada etapa em uma coluna, fácil de acompanhar.</p></article>
         <article class="feat reveal"><div class="f-ico" data-ico="megaphone"></div><h3>Campanhas e envios</h3><p>Avise sua lista sobre promoções e novidades com envios programados e no ritmo certo.</p></article>
+        <article class="feat reveal feat-new"><span class="f-new">Novo</span><div class="f-ico" data-ico="facebook"></div><h3>Tráfego pago no mesmo painel</h3><p>Conecte o Meta Ads com o Facebook e veja campanhas, conjuntos e anúncios com custo por conversa, CPA e ROAS reais.</p></article>
+        <article class="feat reveal feat-new"><span class="f-new">Novo</span><div class="f-ico" data-ico="trend"></div><h3>Criativos que escalam</h3><p>Ranking dos anúncios que mais trazem conversas, leads qualificados e vendas, e quais estão queimando verba.</p></article>
         <article class="feat reveal"><div class="f-ico" data-ico="chart"></div><h3>Métricas e vários números</h3><p>Conecte mais de um WhatsApp e acompanhe atendimentos, tempo de resposta e vendas.</p></article>
+      </div>
+    </section>
+
+    <!-- Tráfego pago -->
+    <section class="sec traffic" id="trafego">
+      <div class="sec-head reveal">
+        <span class="kicker">Novo · Tráfego pago</span>
+        <h2>Saiba quanto custa cada conversa e qual anúncio vale escalar</h2>
+        <p>O Zayed AI junta o Meta Ads com o que acontece no WhatsApp: do clique no anúncio até a venda. Sem planilha e sem achismo.</p>
+      </div>
+      <div class="tp-grid reveal">
+        <div class="tp-panel">
+          <div class="tp-bar"><span class="tp-chip" data-ico="calendar"></span><b>Últimos 30 dias</b><span class="tp-acc">Conta: Loja principal</span></div>
+          <div class="tp-kpis">
+            <div class="tp-kpi"><small>Investimento</small><b>R$ 4.870</b><em class="up">▲ 12%</em></div>
+            <div class="tp-kpi hl"><small>Custo por conversa</small><b>R$ 1,84</b><em class="good">▼ 18% mais barato</em></div>
+            <div class="tp-kpi"><small>CPA</small><b>R$ 27,40</b><em class="good">▼ 9%</em></div>
+            <div class="tp-kpi"><small>ROAS</small><b>4,6x</b><em class="up">▲ 0,8</em></div>
+          </div>
+          <div class="tp-tabs"><span class="on">Campanhas</span><span>Conjuntos</span><span>Anúncios</span></div>
+          <table class="tp-table">
+            <thead><tr><th></th><th>Campanha</th><th>Veiculação</th><th>Conversas</th><th>Custo/conversa</th><th>Vendas</th></tr></thead>
+            <tbody>
+              <tr class="sel"><td><i class="ck on"></i></td><td>Black Friday · WhatsApp</td><td><span class="st on">Ativa</span></td><td>1.284</td><td>R$ 1,62</td><td>96</td></tr>
+              <tr><td><i class="ck"></i></td><td>Remarketing 30 dias</td><td><span class="st on">Ativa</span></td><td>412</td><td>R$ 2,10</td><td>41</td></tr>
+              <tr><td><i class="ck"></i></td><td>Público frio · Interesses</td><td><span class="st">Desativada</span></td><td>188</td><td>R$ 4,35</td><td>6</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="tp-side">
+          <div class="tp-card">
+            <h3><span data-ico="star"></span> Criativos do período</h3>
+            <div class="tp-cr scale"><span class="tp-thumb v"></span><div><b>Vídeo depoimento</b><small>R$ 1,31 por conversa · 38 vendas</small></div><em>Escalando ▲</em></div>
+            <div class="tp-cr"><span class="tp-thumb c"></span><div><b>Carrossel ofertas</b><small>R$ 1,95 por conversa · 22 vendas</small></div><em class="ok">Estável</em></div>
+            <div class="tp-cr bad"><span class="tp-thumb i"></span><div><b>Imagem fundo branco</b><small>CTR 0,6% · nenhuma venda</small></div><em>Pausar</em></div>
+          </div>
+          <ul class="checks">
+            <li>Custo por mensagem, CPM, CPC, CTR, CPA e ROAS de cada campanha</li>
+            <li>Escolha a conta, a campanha, o conjunto ou o anúncio e o painel mostra só ele</li>
+            <li>Dia a dia: descubra os dias e os dias da semana que mais vendem</li>
+            <li>Leads qualificados e vendas contados pelo WhatsApp, não só pelo pixel</li>
+          </ul>
+        </div>
       </div>
     </section>
 
@@ -189,6 +227,7 @@
         <details><summary>Posso usar o mesmo número com a minha equipe?</summary><p>Sim. Vários atendentes usam o mesmo número pelo painel, cada um com o seu acesso, e as conversas ficam divididas em fila.</p></details>
         <details><summary>O robô substitui o atendimento humano?</summary><p>Ele cuida do que se repete: saudação, dúvidas comuns, catálogo, preços. Quando o cliente precisa de alguém, a conversa vai para a sua equipe com todo o histórico.</p></details>
         <details><summary>Como funcionam os áudios com voz de IA?</summary><p>Você escolhe uma voz pronta ou clona a sua, escreve o texto e o sistema gera o áudio. Cada caractere gera um custo em tokens, que vêm no plano ou em pacotes avulsos.</p></details>
+        <details><summary>Como ligo minha conta de anúncios do Facebook?</summary><p>No painel, clique em "Entrar com o Facebook", autorize e escolha qual conta de anúncios quer acompanhar. O Zayed AI só lê os dados dos anúncios: não muda suas campanhas nem gasta seu dinheiro.</p></details>
         <details><summary>Posso cancelar quando quiser?</summary><p>Pode. Não há fidelidade no plano mensal. O plano anual sai mais barato por mês e vale pelo período contratado.</p></details>
         <details><summary>Quais formas de pagamento vocês aceitam?</summary><p>Pix e cartão de crédito, com pagamento seguro pelo Mercado Pago.</p></details>
       </div>
@@ -203,11 +242,11 @@
   </main>
 
   <footer class="foot">
-    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121004" alt="" /> <span>Zayed <b>AI</b></span></a>
+    <a class="nav-brand" href="#inicio"><img src="img/logo-mark.svg?v=202612121012" alt="" /> <span>Zayed <b>AI</b></span></a>
     <span class="foot-copy">© <span id="year"></span> Zayed AI. Todos os direitos reservados.</span>
     <nav><a href="#planos">Planos</a><a href="#duvidas">Dúvidas</a><a href="login.html" data-login>Entrar</a></nav>
   </footer>
 
-  <script type="module" src="js/site.js?v=202612121004"></script>
+  <script type="module" src="js/site.js?v=202612121012"></script>
 </body>
 </html>

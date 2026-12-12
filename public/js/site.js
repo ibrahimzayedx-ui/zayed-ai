@@ -1,9 +1,39 @@
 // Página de apresentação do Zayed AI: ícones, animações ao rolar, demonstração do chat e planos reais do sistema.
-import { apiUrl, auth } from './api.js?v=202612121004';
-import { icon, esc } from './ui.js?v=202612121004';
+import { apiUrl, auth } from './api.js?v=202612121012';
+import { icon, esc } from './ui.js?v=202612121012';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+// Rede da abertura: o Zayed AI no centro, ligado a tudo o que quem vende no x1 precisa acompanhar.
+(function heroNet() {
+  const box = $('#heroNet');
+  if (!box) return;
+  const N = [
+    { x: -470, y: -175, ico: 'whatsapp', t: 'Conversas no WhatsApp' },
+    { x: -560, y: 40, ico: 'facebook', t: 'Campanhas do Meta Ads' },
+    { x: -455, y: 235, ico: 'money', t: 'Custo por conversa' },
+    { x: -215, y: 330, ico: 'tag', t: 'Leads qualificados' },
+    { x: 215, y: 330, ico: 'bag', t: 'Vendas e Pix' },
+    { x: 455, y: 235, ico: 'trend', t: 'Criativo escalando' },
+    { x: 560, y: 40, ico: 'flow', t: 'Automações' },
+    { x: 470, y: -175, ico: 'mic', t: 'Áudio com voz IA' },
+  ];
+  // Ligações: cada ponto ao centro e aos vizinhos (WhatsApp → anúncio → custo → lead → venda…).
+  const links = N.map((n) => [n, { x: 0, y: 0 }]).concat(N.slice(0, -1).map((n, i) => [n, N[i + 1]]));
+  const path = ([a, b]) => {
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - (b.x === 0 && b.y === 0 ? 0 : 40);
+    return `M${a.x} ${a.y} Q${mx} ${my} ${b.x} ${b.y}`;
+  };
+  const svg = `<svg class="net-svg" viewBox="-640 -400 1280 800" preserveAspectRatio="xMidYMid slice">
+    <defs><linearGradient id="netG" x1="0" x2="1"><stop offset="0" stop-color="#38bdf8" stop-opacity=".05"/><stop offset=".5" stop-color="#60a5fa" stop-opacity=".55"/><stop offset="1" stop-color="#38bdf8" stop-opacity=".05"/></linearGradient>
+      <radialGradient id="netDot"><stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#7dd3fc"/><stop offset="1" stop-color="#3b82f6" stop-opacity="0"/></radialGradient></defs>
+    ${links.map((l, i) => `<path id="nl${i}" d="${path(l)}" class="net-line ${i < N.length ? 'spoke' : 'chain'}"/>`).join('')}
+    ${links.map((l, i) => `<circle r="${i < N.length ? 6 : 5}" fill="url(#netDot)" class="net-pulse"><animateMotion dur="${(3.2 + (i % 4) * 0.7).toFixed(1)}s" begin="${(i * 0.45).toFixed(2)}s" repeatCount="indefinite" ${i < N.length ? 'keyPoints="1;0" keyTimes="0;1" calcMode="linear"' : ''}><mpath href="#nl${i}"/></animateMotion></circle>`).join('')}
+  </svg>`;
+  box.innerHTML = `${svg}<div class="net-core"><img src="img/logo-mark.svg" alt="" /></div>
+    ${N.map((n, i) => `<div class="net-node" style="--x:${n.x}px;--y:${n.y}px;--d:${-i * 0.9}s"><span class="net-ico">${icon(n.ico)}</span><small>${esc(n.t)}</small></div>`).join('')}`;
+})();
 
 // Ícones
 for (const el of $$('[data-ico]')) el.innerHTML = icon(el.dataset.ico);

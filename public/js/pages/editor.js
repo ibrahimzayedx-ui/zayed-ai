@@ -1,7 +1,7 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612121004';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612121004';
-import { mountPanel } from './flowsPanel.js?v=202612121004';
+import { api, auth, apiUrl } from '../api.js?v=202612121012';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612121012';
+import { mountPanel } from './flowsPanel.js?v=202612121012';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
