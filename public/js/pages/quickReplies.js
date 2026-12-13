@@ -1,7 +1,7 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612122318';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612122318';
+import { api, auth, apiUrl } from '../api.js?v=202612122327';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612122327';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
