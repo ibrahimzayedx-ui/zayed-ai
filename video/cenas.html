@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<title>Cenas do vídeo Zayed AI</title>
+<style>
+  :root { --bg:#050914; --surface:#0e1629; --surface-2:#121c33; --border:#1d2a48; --text:#e8edf9; --muted:#93a0bf; --accent:#3b82f6; --sky:#38bdf8; --green:#22c55e; --grad:linear-gradient(135deg,#2563eb 0%,#3b82f6 45%,#38bdf8 100%); }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { width: 1280px; height: 720px; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Inter','Segoe UI',system-ui,sans-serif; }
+  .scene { display: none; position: absolute; inset: 0; padding: 70px 80px; background:
+      radial-gradient(700px 420px at 85% 20%, rgba(59,130,246,.22), transparent 70%),
+      radial-gradient(600px 400px at 10% 95%, rgba(56,189,248,.12), transparent 70%), var(--bg); }
+  .scene.on { display: grid; grid-template-columns: 1fr 1.05fr; gap: 60px; align-items: center; }
+  .scene.center { grid-template-columns: 1fr; text-align: center; justify-items: center; }
+  .brand { position: absolute; top: 34px; left: 80px; display: flex; gap: 10px; align-items: center; font-weight: 800; font-size: 22px; }
+  .brand img { width: 34px; height: 34px; } .brand b { color: var(--sky); }
+  .step { position: absolute; top: 40px; right: 80px; color: var(--muted); font-size: 16px; font-weight: 600; letter-spacing: .04em; }
+  .kicker { display: inline-block; color: var(--sky); font-weight: 800; font-size: 17px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 18px; }
+  h1 { font-size: 54px; line-height: 1.08; letter-spacing: -.02em; font-weight: 850; }
+  h1 em { font-style: normal; background: var(--grad); -webkit-background-clip: text; color: transparent; }
+  p.sub { margin-top: 20px; font-size: 22px; line-height: 1.45; color: var(--muted); max-width: 520px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 26px; box-shadow: 0 30px 80px rgba(0,0,0,.45); }
+  .row { display: flex; gap: 14px; align-items: center; }
+  .av { width: 46px; height: 46px; flex: none; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 19px; background: linear-gradient(135deg,var(--c1,#3b82f6),var(--c2,#38bdf8)); }
+  .bub { padding: 13px 17px; border-radius: 16px; font-size: 19px; line-height: 1.4; max-width: 82%; }
+  .in { background: var(--surface-2); border-top-left-radius: 4px; }
+  .out { background: #12603a; margin-left: auto; border-top-right-radius: 4px; }
+  .chat { display: grid; gap: 14px; }
+  .tag { font-size: 14px; font-weight: 700; padding: 5px 12px; border-radius: 99px; white-space: nowrap; }
+  .t-bot { background: rgba(167,139,250,.16); color: #a78bfa; } .t-none { background: rgba(245,158,11,.16); color: #fbbf24; }
+  .t-me { background: rgba(34,197,94,.16); color: #4ade80; } .t-other { background: rgba(59,130,246,.18); color: #60a5fa; }
+  .btn { display: inline-block; padding: 12px 22px; border-radius: 12px; font-weight: 800; font-size: 18px; background: var(--grad); color: #fff; }
+  /* QR */
+  .qr { width: 300px; height: 300px; margin: 0 auto; padding: 18px; background: #fff; border-radius: 22px; display: grid; grid-template-columns: repeat(21,1fr); gap: 0; }
+  .qr i { background: #0b1020; } .qr i.o { background: transparent; }
+  .ok { margin-top: 22px; text-align: center; color: #4ade80; font-weight: 800; font-size: 22px; }
+  /* flow */
+  .flow { position: relative; height: 430px; }
+  .node { position: absolute; width: 250px; padding: 16px 18px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); font-size: 17px; }
+  .node b { display: block; font-size: 13px; color: var(--sky); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px; }
+  .flow svg { position: absolute; inset: 0; }
+  /* voice */
+  .wave { display: flex; gap: 4px; align-items: center; height: 44px; flex: 1; }
+  .wave i { width: 5px; border-radius: 3px; background: #a7f3d0; }
+  /* funnel */
+  .kan { display: grid; grid-template-columns: repeat(3,1fr); gap: 14px; }
+  .col { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px; display: grid; gap: 10px; align-content: start; min-height: 360px; }
+  .col h4 { font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; display: flex; justify-content: space-between; }
+  .lead { background: var(--surface-2); border-radius: 12px; padding: 12px; font-size: 16px; font-weight: 700; }
+  .lead span { display: inline-block; margin-top: 7px; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 99px; }
+  /* metrics */
+  .bar { height: 12px; border-radius: 99px; background: var(--surface-2); overflow: hidden; } .bar i { display: block; height: 100%; background: var(--grad); }
+  .kpis { display: grid; grid-template-columns: repeat(3,1fr); gap: 12px; margin-top: 18px; }
+  .kpi { background: var(--surface-2); border-radius: 14px; padding: 14px; } .kpi small { color: var(--muted); font-size: 14px; } .kpi b { display: block; font-size: 28px; margin-top: 4px; }
+  .grid4 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 26px; }
+  .tile .ic { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: rgba(59,130,246,.16); color: var(--sky); font-size: 26px; font-weight: 800; margin-bottom: 14px; }
+  .tile b { font-size: 22px; } .tile small { display: block; margin-top: 6px; color: var(--muted); font-size: 16px; line-height: 1.4; }
+  .pop { border: 2px solid #f59e0b; background: rgba(245,158,11,.08); border-radius: 18px; padding: 18px; box-shadow: 0 0 0 8px rgba(245,158,11,.12); }
+  .hero-logo { width: 110px; height: 110px; margin-bottom: 26px; }
+</style>
+</head>
+<body>
+<!-- 1 · abertura -->
+<section class="scene center">
+  <div style="align-self:center">
+    <img class="hero-logo" src="logo-mark.svg" alt="" />
+    <h1 style="font-size:66px">Seu WhatsApp vende<br/>enquanto você <em>dorme?</em></h1>
+    <p class="sub" style="margin:26px auto 0;max-width:none;font-size:34px">Com o <b style="color:#fff">Zayed AI</b>, vende.</p>
+  </div>
+</section>
+
+<!-- 2 · conectar -->
+<section class="scene">
+  <div><span class="kicker">Passo 1 · Conectar</span><h1>Leia o QR Code<br/>e <em>pronto</em></h1><p class="sub">Seu número conectado em segundos, sem instalar nada.</p></div>
+  <div class="card"><div class="qr" id="qr"></div><div class="ok">✓ WhatsApp conectado</div></div>
+</section>
+
+<!-- 3 · fluxos -->
+<section class="scene">
+  <div><span class="kicker">Fluxos de automação</span><h1>Desenhe a conversa<br/>uma vez. <em>O robô repete.</em></h1><p class="sub">Resposta na hora para cada cliente, 24 horas por dia.</p></div>
+  <div class="flow">
+    <svg viewBox="0 0 560 430"><path d="M135 92 V150 M135 150 H60 V200 M135 150 H400 V200 M60 290 V330 M400 290 V330" stroke="#2b3c63" stroke-width="3" fill="none"/></svg>
+    <div class="node" style="left:10px;top:20px"><b>Cliente chama</b>“Oi, quero saber o preço”</div>
+    <div class="node" style="left:0;top:200px;width:240px"><b>Robô responde</b>Manda o catálogo 📎</div>
+    <div class="node" style="left:290px;top:200px;width:240px"><b>Robô pergunta</b>“Qual cor você prefere?”</div>
+    <div class="node" style="left:0;top:330px;width:240px;border-color:#22c55e"><b style="color:#4ade80">Venda</b>Envia o Pix ✓</div>
+    <div class="node" style="left:290px;top:330px;width:240px"><b>Etiqueta</b>Interessado · Kit azul</div>
+  </div>
+</section>
+
+<!-- 4 · voz -->
+<section class="scene">
+  <div><span class="kicker">Vozes com IA</span><h1>Áudios que parecem<br/><em>gravados por você</em></h1><p class="sub">O robô manda áudio com voz natural, e o cliente sente que está falando com gente.</p></div>
+  <div class="card chat">
+    <div class="bub in">Isso entrega em Salvador?</div>
+    <div class="bub out" style="width:80%"><div class="row"><span style="font-size:26px">▶</span><div class="wave" id="wave"></div><small style="opacity:.8">0:12</small></div></div>
+    <div class="bub in">Adorei o áudio, pode mandar o Pix 😄</div>
+  </div>
+</section>
+
+<!-- 5 · equipe -->
+<section class="scene">
+  <div><span class="kicker">Chat ao vivo com equipe</span><h1>Todo mundo sabe<br/><em>quem está atendendo</em></h1><p class="sub">Transferência com aviso, histórico completo e um recado para o próximo atendente.</p></div>
+  <div class="card chat">
+    <div class="row"><span class="av" style="--c1:#a78bfa;--c2:#6366f1">C</span><div style="flex:1;font-size:19px;font-weight:700">Camila Torres</div><span class="tag t-bot">Robô atendendo</span></div>
+    <div class="row"><span class="av" style="--c1:#f59e0b;--c2:#f97316">L</span><div style="flex:1;font-size:19px;font-weight:700">Lucas Andrade</div><span class="tag t-none">Cliente sem atendimento</span></div>
+    <div class="row"><span class="av" style="--c1:#22c55e;--c2:#0ea5e9">F</span><div style="flex:1;font-size:19px;font-weight:700">Fernanda Rocha</div><span class="tag t-me">Você está atendendo</span></div>
+    <div class="pop"><div style="font-weight:800;font-size:19px">⇄ Transferência de contato</div><div style="color:var(--muted);font-size:17px;margin-top:6px">Bruno quer transferir <b style="color:#fff">Ricardo Lima</b> para você.</div><i style="display:block;margin-top:6px;font-size:16px">“Ele quer o kit azul, já mandei a tabela.”</i><div style="text-align:right;margin-top:10px"><span style="color:var(--muted);font-weight:700;margin-right:16px">Recusar</span><span class="btn" style="padding:8px 18px;font-size:16px">Aceitar</span></div></div>
+  </div>
+</section>
+
+<!-- 6 · funil -->
+<section class="scene">
+  <div><span class="kicker">Funil e etiquetas</span><h1>Saiba em que etapa<br/><em>cada cliente está</em></h1><p class="sub">Arraste o card, marque com etiquetas e nunca mais perca um lead.</p></div>
+  <div class="kan">
+    <div class="col"><h4>Novo <span>12</span></h4><div class="lead">Lucas A.<br/><span class="t-none">Novo lead</span></div><div class="lead">Paula M.<br/><span class="t-bot">Catálogo</span></div><div class="lead">João S.</div></div>
+    <div class="col"><h4>Negociando <span>7</span></h4><div class="lead">Fernanda R.<br/><span class="t-other">Kit azul</span></div><div class="lead">Ricardo L.<br/><span class="t-none">Aguardando Pix</span></div></div>
+    <div class="col" style="border-color:#22c55e55"><h4>Vendido <span>23</span></h4><div class="lead">Camila T.<br/><span class="t-me">Pago ✓</span></div><div class="lead">Marcos V.<br/><span class="t-me">Pago ✓</span></div></div>
+  </div>
+</section>
+
+<!-- 7 · campanhas e tráfego -->
+<section class="scene">
+  <div><span class="kicker">Campanhas e tráfego pago</span><h1>Dispare para a lista<br/>e veja os <em>anúncios</em><br/>no mesmo painel</h1></div>
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;font-size:18px;font-weight:700"><span>Campanha · Promoção de sexta</span><span style="color:#4ade80">842 / 1.000</span></div>
+    <div class="bar" style="margin-top:12px"><i style="width:84%"></i></div>
+    <div class="kpis"><div class="kpi"><small>Investido</small><b>R$ 480</b></div><div class="kpi"><small>Conversas</small><b>312</b></div><div class="kpi"><small>Custo/conversa</small><b>R$ 1,54</b></div></div>
+    <div class="row" style="margin-top:18px;font-size:16px;color:var(--muted)"><span class="tag t-other">Anúncio: Kit azul</span> trouxe 128 conversas hoje</div>
+  </div>
+</section>
+
+<!-- 8 · extras -->
+<section class="scene">
+  <div><span class="kicker">E tem mais</span><h1>Tudo o que sua<br/>operação precisa,<br/><em>num painel só</em></h1></div>
+  <div class="grid4">
+    <div class="tile"><div class="ic">⚡</div><b>Respostas rápidas</b><small>Atalhos para o que você mais manda</small></div>
+    <div class="tile"><div class="ic">📈</div><b>Métricas</b><small>Conversas, vendas e tempo de resposta</small></div>
+    <div class="tile"><div class="ic">#</div><b>Vários números</b><small>Cada número com o seu fluxo</small></div>
+    <div class="tile"><div class="ic">⧉</div><b>Extensão</b><small>Os recursos dentro do WhatsApp Web</small></div>
+  </div>
+</section>
+
+<!-- 9 · fechamento -->
+<section class="scene center">
+  <div style="align-self:center">
+    <img class="hero-logo" src="logo-mark.svg" alt="" />
+    <h1 style="font-size:72px">Zayed <em>AI</em></h1>
+    <p class="sub" style="margin:18px auto 34px;max-width:none;font-size:28px">Atendimento e vendas no WhatsApp, no automático.</p>
+    <span class="btn" style="font-size:26px;padding:18px 40px">Faça seu teste grátis</span>
+  </div>
+</section>
+
+<script>
+  const scenes = [...document.querySelectorAll('.scene')];
+  scenes.forEach((s, i) => { if (i && i < scenes.length - 1) { const b = document.createElement('div'); b.className = 'brand'; b.innerHTML = '<img src="logo-mark.svg" alt=""><span>Zayed <b>AI</b></span>'; s.prepend(b); } });
+  const n = +(new URLSearchParams(location.search).get('s') || 1);
+  scenes[n - 1].classList.add('on');
+  if (new URLSearchParams(location.search).has('capa')) scenes[0].querySelector('p.sub').style.visibility = 'hidden';
+  // QR desenhado (decorativo, não leva a lugar nenhum)
+  const qr = document.getElementById('qr'); let seed = 7;
+  const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) {
+    const f = (a, b) => x >= a && x < a + 7 && y >= b && y < b + 7;
+    let on;
+    if (f(0,0) || f(14,0) || f(0,14)) { const cx = x % 14 === x ? x : x - 14, cy = y % 14 === y ? y : y - 14; const d = Math.max(Math.abs(cx - 3), Math.abs(cy - 3)); on = d !== 2; }
+    else on = rnd() > .5;
+    const i = document.createElement('i'); if (!on) i.className = 'o'; qr.append(i);
+  }
+  const wave = document.getElementById('wave');
+  for (let i = 0; i < 34; i++) { const b = document.createElement('i'); b.style.height = (8 + Math.abs(Math.sin(i * .7) * 30) + (i % 3) * 3) + 'px'; wave.append(b); }
+</script>
+</body>
+</html>
