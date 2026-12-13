@@ -1,6 +1,6 @@
 // Página de apresentação do Zayed AI: ícones, animações ao rolar, demonstração do chat e planos reais do sistema.
-import { apiUrl, auth } from './api.js?v=202612122123';
-import { icon, esc } from './ui.js?v=202612122123';
+import { apiUrl, auth } from './api.js?v=202612122144';
+import { icon, esc } from './ui.js?v=202612122144';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];

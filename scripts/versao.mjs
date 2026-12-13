@@ -29,7 +29,9 @@ for (const file of files) {
       .replace(/(href=")(css\/[^"?]+\.css)(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`)
       .replace(/(src=")(js\/[^"?]+\.js)(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`)
       // ícone da aba: endereço novo a cada versão, senão o navegador continua mostrando o ícone antigo
-      .replace(/((?:href|src)=")(img\/[^"?]+\.(?:svg|png|ico))(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`);
+      .replace(/((?:href|src)=")(img\/[^"?]+\.(?:svg|png|ico))(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`)
+      // vídeo e capa da página inicial: o mesmo endereço faria o navegador e a Cloudflare mostrarem o vídeo antigo
+      .replace(/((?:src|poster)=")(media\/[^"?]+\.(?:mp4|jpg|webm))(?:\?v=[^"]*)?(")/g, `$1$2?v=${V}$3`);
   }
   if (s !== before) {
     fs.writeFileSync(file, s);
