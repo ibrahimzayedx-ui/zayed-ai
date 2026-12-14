@@ -7,7 +7,7 @@ import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { getContact, sendToContact, upsertWaContact, setService, autoAssign, addContactEvent } from './chat.js';
-import { platform, planActive, planAllows, requireFeature, canSpend, spendTokens, refundTokens, planGate } from './billing.js';
+import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost } from './billing.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -55,7 +55,16 @@ function claude() {
   return clientCache.client;
 }
 
-/** Chamada ao Claude. Se o Claude recusar, o próprio servidor da Anthropic tenta outro modelo (fallbacks). */
+// Preço do Claude Opus 5.5 por milhão de tokens (US$): entrada, gravação no cache, leitura do cache e saída.
+const PRICE = { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 };
+const usdOf = (u = {}) =>
+  ((u.input_tokens || 0) * PRICE.input + (u.cache_creation_input_tokens || 0) * PRICE.cacheWrite +
+    (u.cache_read_input_tokens || 0) * PRICE.cacheRead + (u.output_tokens || 0) * PRICE.output) / 1e6;
+
+/**
+ * Chamada ao Claude. Se o Claude recusar, o próprio servidor da Anthropic tenta outro modelo (fallbacks).
+ * Devolve { out, usd }: a resposta e quanto custou (só o administrador da plataforma vê esse valor).
+ */
 async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema = null }) {
   const stream = claude().beta.messages.stream({
     model: MODEL,
@@ -67,13 +76,14 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
     output_config: { effort, ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
   });
   const msg = await stream.finalMessage();
-  if (msg.stop_reason === 'refusal') throw fail(422, 'A IA não quis responder esta mensagem.');
+  const usd = usdOf(msg.usage);
+  if (msg.stop_reason === 'refusal') throw Object.assign(fail(422, 'A IA não quis responder esta mensagem.'), { usd });
   const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
-  if (!schema) return text;
+  if (!schema) return { out: text, usd };
   try {
-    return JSON.parse(text);
+    return { out: JSON.parse(text), usd };
   } catch {
-    throw fail(502, 'A IA devolveu uma resposta incompleta. Tente de novo.');
+    throw Object.assign(fail(502, 'A IA devolveu uma resposta incompleta. Tente de novo.'), { usd });
   }
 }
 
@@ -166,13 +176,12 @@ Regras:
 - Responda somente com a base de conhecimento completa, sem comentários antes ou depois.`;
 
 async function learnBatch(knowledge, batch) {
-  const text = await ask({
+  return ask({
     system: LEARN_SYSTEM,
     effort: 'medium',
     maxTokens: 16000,
     messages: [{ role: 'user', content: `BASE DE CONHECIMENTO ATUAL:\n${knowledge || '(vazia)'}\n\nCONVERSAS NOVAS:\n${batch.text}` }],
   });
-  return text.slice(0, MAX_KNOWLEDGE);
 }
 
 /** Guarda as conversas antigas trazidas do celular (sem repetir as que já estão no sistema). */
@@ -221,13 +230,16 @@ async function learn(userId, cid, { importHistory = true } = {}) {
     for (let i = 0; i < batches.length; i++) {
       setJob(userId, cid, { step: 'learn', done: i, total: batches.length, imported });
       const cost = Math.ceil((batches[i].count / 100) * per100);
-      spendTokens(userId, cost, 'ai_learn', `IA aprendeu com ${batches[i].count} mensagens`, { needVoice: false });
+      aiCanSpend(userId, cost);
+      let r;
       try {
-        knowledge = await learnBatch(knowledge, batches[i]);
+        r = await learnBatch(knowledge, batches[i]);
       } catch (e) {
-        refundTokens(userId, cost, 'IA: falha ao aprender');
+        aiCost(userId, 'ai_learn', 'Falha ao aprender', e.usd);
         throw e;
       }
+      aiSpend(userId, cost, 'ai_learn', `Aprendeu com ${batches[i].count} mensagens`, r.usd);
+      knowledge = r.out.slice(0, MAX_KNOWLEDGE);
       // Salva a cada lote: se cair no meio, o que já foi aprendido fica.
       db.prepare("UPDATE ai_brains SET knowledge = ?, updated_at = datetime('now') WHERE connection_id = ?").run(knowledge, cid);
     }
@@ -251,6 +263,9 @@ export function aiHandles(userId, contact) {
   if (!contact?.connection_id || contact.is_test || contact.bot_paused || contact.in_service) return false;
   const b = db.prepare('SELECT enabled FROM ai_brains WHERE connection_id = ? AND user_id = ?').get(contact.connection_id, userId);
   if (!b?.enabled || !configured() || !planActive(userId) || !planAllows(userId, 'ai_agent')) return false;
+  // Sem créditos da IA: o número volta a funcionar como antes (fluxos e equipe).
+  const ai = aiState(userId);
+  if (!ai.unlimited && ai.credits < platform().ai_reply_cost) return false;
   // Alguém da equipe respondeu há pouco: deixa a conversa com a pessoa.
   const human = db
     .prepare(`SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'out' AND source IN ('manual', 'phone') AND created_at > datetime('now', ?) LIMIT 1`)
@@ -327,20 +342,31 @@ async function decide(userId, brain, contactId, extra = null) {
   return ask({ system: replySystem(userId, brain), messages, maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
 }
 
+/** Avisa uma vez quando os créditos da IA acabam. */
+function creditsOut(userId) {
+  publish(userId, 'ai', { credits_out: true });
+}
+
 async function replyNow(userId, contactId, extra = null) {
   const contact = getContact(userId, contactId);
   if (!contact || !(extra || aiHandles(userId, contact))) return;
   const brain = brainRow(userId, contact.connection_id);
   const cost = platform().ai_reply_cost;
   try {
-    canSpend(userId, cost, 'o atendente com IA', { needVoice: false });
-  } catch (e) {
-    console.warn('[ia] sem tokens para responder:', e.message);
-    return;
+    aiCanSpend(userId, cost);
+  } catch {
+    return creditsOut(userId);
   }
-  const out = await decide(userId, brain, contact.id, extra);
-  if (!out) return;
-  spendTokens(userId, cost, 'ai_reply', 'Resposta do atendente com IA', { needVoice: false });
+  let r;
+  try {
+    r = await decide(userId, brain, contact.id, extra);
+  } catch (e) {
+    aiCost(userId, 'ai_reply_fail', 'Falha ao responder', e.usd);
+    throw e;
+  }
+  if (!r) return;
+  const out = r.out;
+  aiSpend(userId, cost, 'ai_reply', `Resposta para ${contact.name || contact.phone}`, r.usd);
   const text = String(out.resposta || '').trim();
   if (text) await sendToContact(userId, contact.id, text, 'ai');
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
@@ -418,10 +444,10 @@ async function suggestFlow(userId, cid) {
   const b = brainRow(userId, cid);
   if (!b.knowledge.trim()) throw fail(409, 'A IA ainda não aprendeu nada sobre este número. Clique em "Aprender com as conversas" primeiro.');
   const cost = platform().ai_reply_cost * 3;
-  spendTokens(userId, cost, 'ai_flow', 'IA montou um fluxo sugerido', { needVoice: false });
+  aiCanSpend(userId, cost);
   let f;
   try {
-    f = await ask({
+    const r = await ask({
       system: `Você monta o fluxo de boas-vindas de um WhatsApp comercial a partir da base de conhecimento do negócio.
 Crie: uma mensagem de boas-vindas curta (pode usar {{primeiro_nome}} para o nome do cliente), uma pergunta de menu e de 3 a 6 opções com os assuntos que os clientes mais procuram (produtos, preços, como funciona, entrega, pagamento...).
 Cada opção tem um título curto (até 24 caracteres) e a resposta completa que o cliente recebe ao escolher, usando só informações da base. Não inclua a opção de falar com atendente (ela é adicionada depois).
@@ -431,8 +457,10 @@ Português do Brasil, tom do negócio, formatação do WhatsApp (*negrito*).`,
       effort: 'medium',
       schema: FLOW_SCHEMA,
     });
+    aiSpend(userId, cost, 'ai_flow', 'Montou um fluxo de boas-vindas', r.usd);
+    f = r.out;
   } catch (e) {
-    refundTokens(userId, cost, 'IA: falha ao montar o fluxo');
+    aiCost(userId, 'ai_flow', 'Falha ao montar o fluxo', e.usd);
     throw e;
   }
   const opts = (f.opcoes || []).slice(0, 6).filter((o) => o.titulo?.trim() && o.resposta?.trim());
@@ -501,6 +529,7 @@ aiRouter.get('/ai/brains', (req, res) => {
     allowed: planAllows(req.user.id, 'ai_agent'),
     reply_cost: platform().ai_reply_cost,
     learn_cost: platform().ai_learn_cost,
+    ...aiState(req.user.id),
     brains: conns.map((c) => brainOut(req.user.id, c)),
   });
 });
@@ -512,6 +541,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
   if (body.enabled) {
     requireFeature(req.user.id, 'ai_agent');
     if (!configured()) claude(); // explica que falta a chave
+    aiCanSpend(req.user.id, 1); // ativar exige créditos (o adicional é pago à parte)
   }
   const val = (k, max) => (body[k] !== undefined ? String(body[k]).slice(0, max) : b[k]);
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
@@ -529,7 +559,7 @@ aiRouter.post('/ai/brains/:cid/learn', wrap(async (req, res) => {
   requireFeature(req.user.id, 'ai_agent');
   claude();
   if (running.has(conn.id)) throw fail(409, 'Este número já está aprendendo. Aguarde terminar.');
-  canSpend(req.user.id, 1, 'o atendente com IA', { needVoice: false });
+  aiCanSpend(req.user.id, 1);
   learn(req.user.id, conn.id, { importHistory: req.body?.import !== false && (conn.kind || 'qr') !== 'cloud' });
   res.json({ ok: true });
 }));
@@ -540,10 +570,10 @@ aiRouter.post('/ai/brains/:cid/test', wrap(async (req, res) => {
   const text = String(req.body?.text || '').trim().slice(0, 2000);
   if (!text) throw fail(400, 'Escreva uma pergunta de cliente para testar.');
   const cost = platform().ai_reply_cost;
-  canSpend(req.user.id, cost, 'o atendente com IA', { needVoice: false });
-  const out = await ask({ system: replySystem(req.user.id, brainRow(req.user.id, conn.id)), messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
-  spendTokens(req.user.id, cost, 'ai_test', 'Teste do atendente com IA', { needVoice: false });
-  res.json(out);
+  aiCanSpend(req.user.id, cost);
+  const r = await ask({ system: replySystem(req.user.id, brainRow(req.user.id, conn.id)), messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
+  aiSpend(req.user.id, cost, 'ai_test', 'Teste no painel', r.usd);
+  res.json(r.out);
 }));
 
 aiRouter.post('/ai/brains/:cid/flow', wrap(async (req, res) => {
@@ -579,7 +609,7 @@ export function startAiLearning() {
       .prepare("SELECT connection_id, user_id FROM ai_brains WHERE enabled = 1 AND (learned_at IS NULL OR learned_at < datetime('now', '-1 day'))")
       .all();
     for (const b of due) {
-      if (running.has(b.connection_id) || !planActive(b.user_id) || !planAllows(b.user_id, 'ai_agent')) continue;
+      if (running.has(b.connection_id) || !planActive(b.user_id) || !planAllows(b.user_id, 'ai_agent') || !aiState(b.user_id).active) continue;
       if (!pendingMessages(b.connection_id, brainRow(b.user_id, b.connection_id).learned_until).length) continue;
       learn(b.user_id, b.connection_id, { importHistory: false });
     }

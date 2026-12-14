@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612140938';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612140938';
-import { locale } from '../i18n.js?v=202612140938';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612140948';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612140948';
+import { locale } from '../i18n.js?v=202612140948';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
@@ -249,19 +249,19 @@ const maskPhone = (v) => {
 export const checkout = {
   mount(root, _p, ctx) {
     const q = query();
-    const kind = q.get('tipo') === 'creditos' ? 'pack' : q.get('tipo') === 'numeros' ? 'numbers' : 'plan';
+    const kind = q.get('tipo') === 'creditos' ? 'pack' : q.get('tipo') === 'ia' ? 'ai_pack' : q.get('tipo') === 'numeros' ? 'numbers' : 'plan';
     const id = Number(q.get('id'));
     const wantYear = kind === 'plan' && q.get('periodo') === 'anual';
     let timer = null;
     let tick = null;
     root.innerHTML = `<div class="page checkout"><div class="loading">Carregando…</div></div>`;
     const page = root.querySelector('.checkout');
-    const back = kind === 'pack' ? '/app/configuracoes/creditos' : '/app/configuracoes/assinatura';
+    const back = kind === 'pack' ? '/app/configuracoes/creditos' : kind === 'ai_pack' ? '/app/ia' : '/app/configuracoes/assinatura';
 
     api('/billing').then((b) => {
       const offer = b.numbers_offer;
       const item = kind === 'numbers' ? (offer && { ...offer, name: offer.plan, max_connections: offer.included, price_cents: offer.amount_cents, days: offer.days_left })
-        : kind === 'plan' ? b.plans.find((p) => p.id === id) : b.packs.find((p) => p.id === id);
+        : kind === 'plan' ? b.plans.find((p) => p.id === id) : kind === 'ai_pack' ? (b.ai_packs || []).find((p) => p.id === id) : b.packs.find((p) => p.id === id);
       if (!item) {
         page.innerHTML = `<div class="empty"><div><h3>${kind === 'numbers' ? 'Não há aumento de números esperando pagamento.' : `Não encontrei esse ${kind === 'plan' ? 'plano' : 'pacote'}.`}</h3><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
         return;
@@ -276,8 +276,8 @@ export const checkout = {
       const basePrice = yr ? item.annual_price : item.price;
       const days = yr ? 365 : item.days;
       const tokens = yr ? item.monthly_tokens * 12 : item.monthly_tokens;
-      const title = kind === 'numbers' ? `+${item.add} ${item.add === 1 ? 'número' : 'números'} de WhatsApp` : kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : `${num(item.tokens)} tokens`;
-      const release = kind === 'plan' ? 'O plano é liberado' : kind === 'numbers' ? 'Os novos números são liberados' : 'Os tokens entram no saldo';
+      const title = kind === 'numbers' ? `+${item.add} ${item.add === 1 ? 'número' : 'números'} de WhatsApp` : kind === 'plan' ? `Plano ${esc(item.name)}${yr ? ' anual' : ''}` : kind === 'ai_pack' ? `Atendente IA · ${num(item.credits)} respostas` : `${num(item.tokens)} tokens`;
+      const release = kind === 'plan' ? 'O plano é liberado' : kind === 'numbers' ? 'Os novos números são liberados' : kind === 'ai_pack' ? 'O Atendente IA é liberado' : 'Os tokens entram no saldo';
       const u = auth.user || {};
       page.innerHTML = `
         <div class="co-top">
@@ -319,15 +319,15 @@ export const checkout = {
           </aside>
         </div>` : `
             <div class="co-item"><b>${title}</b><span class="badge">${kind === 'plan' ? (yr ? '1 ano' : `${days} dias`) : 'Pagamento único'}</span></div>
-            <div class="muted small">${kind === 'plan' ? esc(item.description) : 'Tokens para gerar áudio com voz clonada'}</div>
-            <div class="co-line"><span>${kind === 'plan' ? (yr ? 'Assinatura anual' : 'Assinatura') : 'Pacote de tokens'}${kind === 'plan' ? ` · ${item.max_connections} ${item.max_connections === 1 ? 'número' : 'números'}` : ''}</span><b>${basePrice}</b></div>
+            <div class="muted small">${kind === 'plan' ? esc(item.description) : kind === 'ai_pack' ? 'Respostas da IA para atender seus clientes no WhatsApp' : 'Tokens para gerar áudio com voz clonada'}</div>
+            <div class="co-line"><span>${kind === 'plan' ? (yr ? 'Assinatura anual' : 'Assinatura') : kind === 'ai_pack' ? 'Pacote do Atendente IA' : 'Pacote de tokens'}${kind === 'plan' ? ` · ${item.max_connections} ${item.max_connections === 1 ? 'número' : 'números'}` : ''}</span><b>${basePrice}</b></div>
             ${extra ? `<div class="co-line"><span>${extra} ${extra === 1 ? 'número extra' : 'números extras'} (${money(xc)}/mês${yr ? ' × 12' : ''})</span><b>${money(extraCents)}</b></div>` : ''}
             ${yr && item.annual_save ? `<div class="co-line"><span>Economia no anual</span><b class="ok-text">${item.annual_save}%</b></div>` : ''}
             <div class="co-total"><span>Total</span><b>${price}</b></div>
             <ul class="plan-feats">
               ${kind === 'plan'
                 ? `<li>${icon('check', 'mini')} Vale por ${days} dias a partir do pagamento</li><li>${icon('check', 'mini')} Sem renovação automática</li>${tokens ? `<li>${icon('check', 'mini')} ${num(tokens)} tokens de voz inclusos</li>` : ''}`
-                : `<li>${icon('check', 'mini')} Pagamento único</li><li>${icon('check', 'mini')} Tokens que não vencem</li><li>${icon('check', 'mini')} Saldo liberado após a confirmação</li>`}
+                : `<li>${icon('check', 'mini')} Pagamento único</li><li>${icon('check', 'mini')} ${kind === 'ai_pack' ? 'Créditos que não vencem' : 'Tokens que não vencem'}</li><li>${icon('check', 'mini')} Saldo liberado após a confirmação</li>`}
             </ul>
             <a href="${back}" data-link class="small co-other">Escolher outro ${kind === 'plan' ? 'plano' : 'pacote'}</a>
             <a href="${back}" data-link class="small muted co-other">${icon('arrowLeft', 'mini')} Voltar ao painel</a>
@@ -487,7 +487,7 @@ export const checkout = {
         page.querySelector('.co-form').innerHTML = `<div class="paid-ok">
           <div class="v-ico big">${icon('check')}</div>
           <h1>Pagamento confirmado!</h1>
-          <p class="muted">${kind === 'numbers' ? `Agora seu plano tem ${item.total} números de WhatsApp. Conecte os novos em Conexões.` : kind === 'plan' ? `Seu plano ${esc(item.name)} está ativo.` : `${num(item.tokens)} tokens entraram no seu saldo.`}</p>
+          <p class="muted">${kind === 'numbers' ? `Agora seu plano tem ${item.total} números de WhatsApp. Conecte os novos em Conexões.` : kind === 'plan' ? `Seu plano ${esc(item.name)} está ativo.` : kind === 'ai_pack' ? `${num(item.credits)} respostas da IA entraram no seu saldo. Ligue a IA no número que você quiser.` : `${num(item.tokens)} tokens entraram no seu saldo.`}</p>
           <a class="btn btn-primary" href="${back}" data-link>Continuar</a></div>`;
       }
     }).catch((e) => (page.textContent = e.message));

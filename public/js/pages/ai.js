@@ -1,6 +1,6 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612140938';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612140938';
+import { api, auth, query } from '../api.js?v=202612140948';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612140948';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -14,6 +14,7 @@ export default {
     let cid = Number(query().get('numero')) || null;
     let questions = [];
     let dirty = false;
+    let packs = [];
 
     root.innerHTML = `
       <div class="page">
@@ -60,7 +61,44 @@ export default {
       return '';
     }
 
+    // Oferta do adicional: pacotes de respostas pagos por Pix (o custo real fica só com a plataforma).
+    function packsHtml() {
+      if (!packs.length) return '<div class="muted small">Nenhum pacote disponível no momento. Fale com o suporte.</div>';
+      return `<div class="ai-packs">${packs.map((p) => `
+        <div class="ai-pack ${p.featured ? 'featured' : ''}">
+          ${p.featured ? '<span class="badge badge-green">Mais escolhido</span>' : ''}
+          <div class="ai-pack-n">${fmt(p.credits)}</div><div class="muted small">respostas da IA</div>
+          <div class="ai-pack-price">${esc(p.price)}</div><div class="muted small">≈ ${esc(p.per_reply)} por resposta</div>
+          <button class="btn ${p.featured ? 'btn-primary' : ''}" data-buy="${p.id}">${icon('qr')} ${data.credits ? 'Comprar' : 'Ativar'} com Pix</button>
+        </div>`).join('')}</div>`;
+    }
+    function offerHtml() {
+      return `<div class="card ai-offer" style="padding:22px;margin-bottom:16px">
+        <div class="ai-offer-head">${icon('sparkle')}<div>
+          <h2 style="margin:0">Ative a inteligência no seu atendimento</h2>
+          <p class="muted" style="margin:6px 0 0">O Atendente IA é um adicional opcional. Sem ele, tudo continua funcionando como hoje: fluxos, chat ao vivo e equipe.</p>
+        </div></div>
+        <ul class="plan-feats" style="margin:14px 0">
+          <li>${icon('check', 'mini')} Lê as conversas do seu WhatsApp e aprende produtos, preços e como você responde</li>
+          <li>${icon('check', 'mini')} Responde seus clientes a qualquer hora, do seu jeito</li>
+          <li>${icon('check', 'mini')} Quando não sabe, pergunta para a sua equipe e aprende a resposta</li>
+          <li>${icon('check', 'mini')} Pagamento único por Pix, sem mensalidade. Os créditos não vencem.</li>
+        </ul>
+        ${packsHtml()}
+        <div class="muted small" style="margin-top:10px">Cada resposta que a IA manda para um cliente usa 1 crédito. Aprender com as conversas usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas.</div>
+      </div>`;
+    }
+    function bindBuy() {
+      root.querySelectorAll('[data-buy]').forEach((b) => (b.onclick = () => ctx.navigate(`/app/checkout?tipo=ia&id=${b.dataset.buy}`)));
+    }
+
     function renderBrain() {
+      const locked = !data.unlimited && !data.credits;
+      // Nunca ativou: mostra só a oferta.
+      if (locked && !data.brains.some((x) => x.learned_msgs || x.knowledge.trim())) {
+        $('#body').innerHTML = offerHtml();
+        return bindBuy();
+      }
       if (!data.brains.length) {
         $('#body').innerHTML = `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('whatsapp')}</div>
           <h3>Conecte um número primeiro</h3><div class="small">A IA aprende com as conversas de cada número de WhatsApp.</div>
@@ -73,14 +111,21 @@ export default {
       const warn = !data.configured
         ? `<div class="alert-bar" style="margin-bottom:16px">${icon('alert')} A IA ainda não foi ativada na plataforma. ${auth.user?.is_super ? 'Coloque a chave da Anthropic em Administração › Ajustes.' : 'Fale com o suporte do Zayed AI.'}</div>`
         : !data.allowed ? `<div class="alert-bar" style="margin-bottom:16px">${icon('lock')} Seu plano não inclui o Atendente com IA. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>` : '';
+      const balance = data.unlimited ? '' : locked ? offerHtml() : `
+        <div class="card ai-balance" style="padding:14px 18px;margin-bottom:16px">
+          ${icon('sparkle')}<span>Créditos da IA: <b>${fmt(data.credits)}</b> ${data.credits === 1 ? 'resposta' : 'respostas'}</span>
+          <button class="btn btn-sm" id="more" style="margin-left:auto">${icon('plus')} Comprar mais</button>
+          <div id="morePacks" hidden style="flex-basis:100%;margin-top:12px">${packsHtml()}</div>
+        </div>`;
       $('#body').innerHTML = `
         ${warn}
+        ${balance}
         <div class="card" style="padding:18px;margin-bottom:16px">
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
             <label class="muted small" for="conn">Número</label>
             <select class="input" id="conn" style="max-width:320px">${data.brains.map((x) => `<option value="${x.connection_id}" ${x.connection_id === cid ? 'selected' : ''}>${esc(x.name)}${x.phone ? ` · ${esc(x.phone)}` : ''}${x.enabled ? ' · IA ligada' : ''}</option>`).join('')}</select>
             <label class="toggle-row" style="margin:0 0 0 auto;border:0;padding:0;gap:10px"><span><b>A IA atende este número</b></span>
-              <span class="switch"><input type="checkbox" id="enabled" ${b.enabled ? 'checked' : ''} /><span></span></span></label>
+              <span class="switch"><input type="checkbox" id="enabled" ${b.enabled && !locked ? 'checked' : ''} ${locked ? 'disabled' : ''} /><span></span></span></label>
           </div>
           <p class="muted small" style="margin:12px 0 0">Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
@@ -93,9 +138,9 @@ export default {
                 ${b.pending ? ` ${b.pending === 1 ? '1 mensagem nova' : `${fmt(b.pending)} mensagens novas`} para ler.` : ''}
                 ${b.kind === 'cloud' ? ' Números da API oficial não liberam conversas antigas: ela aprende com as que chegarem.' : ' Na primeira vez ela também importa as conversas antigas do celular.'}
                 Depois, ela lê as conversas novas sozinha uma vez por dia.</div>
-              <div class="muted small" style="margin-top:4px">Custo: ${fmt(data.learn_cost)} tokens a cada 100 mensagens lidas · ${fmt(data.reply_cost)} tokens por resposta.</div>
+              ${data.unlimited ? '' : `<div class="muted small" style="margin-top:4px">Usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas e ${fmt(data.reply_cost)} por resposta.</div>`}
             </div>
-            <button class="btn btn-primary" id="learn" ${busy || !data.configured ? 'disabled' : ''}>${icon('sparkle')} ${b.learned_msgs ? 'Aprender de novo' : 'Aprender com as conversas'}</button>
+            <button class="btn btn-primary" id="learn" ${busy || !data.configured || locked ? 'disabled' : ''}>${icon('sparkle')} ${b.learned_msgs ? 'Aprender de novo' : 'Aprender com as conversas'}</button>
           </div>
           <div id="job">${jobLine(b.job)}</div>
         </div>
@@ -111,11 +156,13 @@ export default {
             <div class="hint">Quando a IA não souber responder, ela manda a dúvida para este número. A dúvida também aparece na aba Dúvidas.</div></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-primary" id="save">${icon('save')} Salvar</button>
-            <button class="btn" id="test" ${!data.configured ? 'disabled' : ''}>${icon('chat')} Testar uma pergunta</button>
-            <button class="btn" id="flow" ${!data.configured || !b.knowledge.trim() ? 'disabled' : ''}>${icon('flow')} Gerar fluxo de boas-vindas</button>
+            <button class="btn" id="test" ${!data.configured || locked ? 'disabled' : ''}>${icon('chat')} Testar uma pergunta</button>
+            <button class="btn" id="flow" ${!data.configured || locked || !b.knowledge.trim() ? 'disabled' : ''}>${icon('flow')} Gerar fluxo de boas-vindas</button>
           </div>
         </div>`;
 
+      bindBuy();
+      if ($('#more')) $('#more').onclick = () => ($('#morePacks').hidden = !$('#morePacks').hidden);
       $('#conn').onchange = (e) => {
         if (dirty && !confirm('Há mudanças não salvas no conhecimento. Trocar de número mesmo assim?')) return void (e.target.value = cid);
         dirty = false;
@@ -237,7 +284,9 @@ export default {
 
     async function loadBrains() {
       if (agent) return;
-      data = await api('/ai/brains');
+      const [d, bill] = await Promise.all([api('/ai/brains'), api('/billing').catch(() => ({}))]);
+      data = d;
+      packs = bill.ai_packs || [];
     }
     async function loadQuestions() {
       questions = await api('/ai/questions');

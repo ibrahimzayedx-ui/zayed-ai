@@ -6,7 +6,7 @@ import { db } from './db.js';
 import { adminOnly } from './auth.js';
 import { onPublish } from './events.js';
 import * as wa from './whatsapp.js';
-import { billingState, platform } from './billing.js';
+import { billingState, platform, aiState } from './billing.js';
 import { voiceBalanceAlerts } from './voice.js';
 import { trackingAlerts } from './tracking.js';
 
@@ -61,7 +61,9 @@ configRouter.get('/alerts', (req, res) => {
   const flows = db.prepare('SELECT graph FROM flows WHERE user_id = ? AND active = 1 AND archived = 0').all(req.user.id);
   const chosen = Object.fromEntries(db.prepare('SELECT c.id, c.default_flow_id FROM connections c JOIN flows f ON f.id = c.default_flow_id AND f.active = 1 AND f.archived = 0 WHERE c.user_id = ?').all(req.user.id).map((r) => [r.id, r.default_flow_id]));
   // Número com o Atendente IA ligado também responde sozinho.
-  const aiOn = new Set(db.prepare('SELECT connection_id FROM ai_brains WHERE user_id = ? AND enabled = 1').all(req.user.id).map((r) => r.connection_id));
+  const aiIds = db.prepare('SELECT connection_id FROM ai_brains WHERE user_id = ? AND enabled = 1').all(req.user.id).map((r) => r.connection_id);
+  const ai = aiState(req.user.id);
+  const aiOn = new Set(ai.active ? aiIds : []);
   const covers = (cid) =>
     aiOn.has(cid) || !!chosen[cid] || flows.some((f) => {
       const st = startOf(f.graph);
@@ -74,6 +76,15 @@ configRouter.get('/alerts', (req, res) => {
     alerts.push({
       id: `noflow-${noFlow.map((c) => c.id).join('-')}`, level: 'warn', action: 'Escolher fluxo', href: '/app/automacoes/padrao',
       text: `${noFlow.length === 1 ? 'O número' : `${noFlow.length} números`} ${noFlow.map((c) => c.name).join(', ')} ${noFlow.length === 1 ? 'está conectado' : 'estão conectados'} sem nenhuma automação ativa. Quem mandar mensagem não recebe resposta automática.`,
+    });
+  }
+  // Atendente IA ligado, mas os créditos acabaram ou estão no fim.
+  if (aiIds.length && !ai.unlimited && ai.credits < 20) {
+    alerts.push({
+      id: `aicredits-${ai.credits ? 'low' : 'out'}`, level: ai.credits ? 'warn' : 'danger', action: req.role === 'agent' ? null : 'Comprar créditos', href: '/app/ia',
+      text: ai.credits
+        ? `Restam ${ai.credits} ${ai.credits === 1 ? 'resposta' : 'respostas'} do Atendente IA. Quando acabar, a IA para e o número volta a funcionar só com os fluxos.`
+        : 'Os créditos do Atendente IA acabaram. A IA parou de responder; o número continua com os fluxos e a equipe.',
     });
   }
   const down = conns.filter((c) => ['disconnected', 'error'].includes(c.status));

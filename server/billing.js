@@ -117,6 +117,34 @@ const OLD_PACKS = '10000:1990,25000:4490,50000:8490,100000:15990,150000:22990,20
   }
 }
 
+// ---------- Atendente IA: adicional pago à parte ----------
+// Cada crédito = uma resposta da IA para um cliente (aprender com 100 mensagens também gasta créditos).
+// ai_ledger guarda também o custo real de cada uso (usd), que só o administrador da plataforma vê.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_packs (
+    id          INTEGER PRIMARY KEY,
+    credits     INTEGER NOT NULL,
+    price_cents INTEGER NOT NULL,
+    featured    INTEGER NOT NULL DEFAULT 0,
+    active      INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE TABLE IF NOT EXISTS ai_ledger (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    delta      INTEGER NOT NULL,
+    kind       TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    usd        REAL NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS ai_ledger_user ON ai_ledger(user_id, id);
+`);
+addColumn('users', 'ai_credits INTEGER NOT NULL DEFAULT 0');
+if (!db.prepare('SELECT 1 FROM ai_packs LIMIT 1').get()) {
+  const ins = db.prepare('INSERT INTO ai_packs (credits, price_cents, featured) VALUES (?, ?, ?)');
+  [[200, 6990, 0], [600, 17990, 1], [1500, 39990, 0]].forEach((p) => ins.run(...p));
+}
+
 // ---------- configurações da plataforma ----------
 const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000, minimax_key: '', clone_provider: 'eleven',
   // Custos reais da voz (em R$) e margem: com o preço automático, pacotes e clonagem são calculados a partir deles.
@@ -126,7 +154,8 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Programa de parceiros: % de comissão sobre a primeira assinatura paga do indicado.
   aff_pct: 20,
   // Atendente com IA (Claude): chave da Anthropic e quanto cada uso desconta do saldo de tokens da conta.
-  anthropic_key: '', ai_reply_cost: 100, ai_learn_cost: 200 };
+  // Os créditos são vendidos à parte (pacotes do Atendente IA); o custo real em dólar fica só para o administrador.
+  anthropic_key: '', ai_reply_cost: 1, ai_learn_cost: 1, ai_usd_brl: 5.5 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -326,6 +355,40 @@ export function refundTokens(accountId, n, note) {
   ledger(accountId, n, 'refund', note);
 }
 
+// ---------- créditos do Atendente IA ----------
+function aiLedger(userId, delta, kind, note = '', usd = 0) {
+  db.prepare('INSERT INTO ai_ledger (user_id, delta, kind, note, usd) VALUES (?, ?, ?, ?, ?)').run(userId, delta, kind, String(note).slice(0, 200), Number(usd) || 0);
+}
+/** Saldo de créditos da IA (o dono da plataforma e contas liberadas não gastam). */
+export function aiState(accountId) {
+  const a = accountRow(accountId);
+  const free = !!a && (isSuper(a) || !!a.unlimited);
+  return { unlimited: free, credits: a?.ai_credits || 0, active: free || (a?.ai_credits || 0) > 0 };
+}
+/** Confere se dá para gastar créditos da IA (sem gastar). */
+export function aiCanSpend(accountId, n) {
+  const st = aiState(accountId);
+  if (st.unlimited) return st;
+  if (!planActive(accountId)) throw fail(402, 'Seu plano não está ativo. Assine um plano para usar o Atendente IA.');
+  if (st.credits < n) throw fail(402, st.credits ? `Créditos da IA insuficientes: precisa de ${n} e você tem ${st.credits}. Compre mais em Atendente IA.` : 'O Atendente IA ainda não está ativo. Ative comprando um pacote de respostas em Atendente IA.');
+  return st;
+}
+/** Desconta créditos da IA e guarda quanto custou de verdade (usd). */
+export function aiSpend(accountId, n, kind, note, usd = 0) {
+  n = Math.max(0, Math.ceil(n));
+  const st = aiCanSpend(accountId, n);
+  if (!st.unlimited && n) db.prepare('UPDATE users SET ai_credits = ai_credits - ? WHERE id = ?').run(n, accountId);
+  aiLedger(accountId, st.unlimited ? 0 : -n, kind, note, usd);
+}
+/** Só registra o custo (ex.: chamada que falhou depois de gastar no Claude). */
+export function aiCost(accountId, kind, note, usd) {
+  if (usd) aiLedger(accountId, 0, kind, note, usd);
+}
+function grantAi(accountId, n, kind, note) {
+  db.prepare('UPDATE users SET ai_credits = ai_credits + ? WHERE id = ?').run(n, accountId);
+  aiLedger(accountId, n, kind, note);
+}
+
 /** Cadastro novo: período de teste. */
 export function startTrial(accountId) {
   const p = platform();
@@ -404,6 +467,7 @@ function planOut(p) {
   };
 }
 const packOut = (p) => ({ id: p.id, tokens: p.tokens, price_cents: p.price_cents, price: reais(p.price_cents), featured: !!p.featured, active: !!p.active });
+const aiPackOut = (p) => ({ id: p.id, credits: p.credits, price_cents: p.price_cents, price: reais(p.price_cents), per_reply: reais(Math.round(p.price_cents / p.credits)), featured: !!p.featured, active: !!p.active });
 function paymentOut(p) {
   return {
     id: p.id, kind: p.kind, item_id: p.item_id, description: p.description, amount_cents: p.amount_cents, amount: reais(p.amount_cents),
@@ -632,6 +696,10 @@ export function settlePayment(paymentId, how = 'pix') {
     // Aumento de números pago: passa a valer na hora, até o fim do plano atual.
     const info = JSON.parse(p.payer || '{}');
     db.prepare("UPDATE users SET extra_numbers = ?, numbers_offer = '' WHERE id = ?").run(Math.max(0, Number(info.extra_total) || 0), p.user_id);
+  } else if (p.kind === 'ai_pack') {
+    const pack = db.prepare('SELECT * FROM ai_packs WHERE id = ?').get(p.item_id);
+    const credits = Number(JSON.parse(p.payer || '{}').credits) || pack?.credits || 0;
+    if (credits) grantAi(p.user_id, credits, 'pack', `Pacote de ${credits.toLocaleString('pt-BR')} respostas da IA (${how})`);
   } else {
     const pack = db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
     const tokens = pack?.tokens || Number(JSON.parse(p.payer || '{}').tokens) || 0;
@@ -691,6 +759,8 @@ billingRouter.get('/billing', (req, res) => {
     extra_number_price: reais(platform().extra_number_cents),
     plans: db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut),
     packs: db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
+    ai_packs: db.prepare('SELECT * FROM ai_packs WHERE active = 1 ORDER BY credits').all().map(aiPackOut),
+    ai: aiState(req.user.id),
     usage: {
       connections: db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(req.user.id).n,
       members: 1 + db.prepare('SELECT COUNT(*) AS n FROM users WHERE account_id = ?').get(req.user.id).n,
@@ -715,7 +785,7 @@ billingRouter.get('/billing/payments', ownerOnly, (req, res) => {
 billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
   if (!payReady()) throw fail(409, 'O pagamento online ainda não foi configurado. Fale com o suporte para ativar seu plano.');
   const b = req.body || {};
-  const kind = b.kind === 'pack' ? 'pack' : b.kind === 'numbers' ? 'numbers' : 'plan';
+  const kind = b.kind === 'pack' ? 'pack' : b.kind === 'ai_pack' ? 'ai_pack' : b.kind === 'numbers' ? 'numbers' : 'plan';
   let offer = null;
   if (kind === 'numbers') {
     offer = billingState(req.user.id).numbers_offer;
@@ -723,9 +793,11 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
   }
   const item = kind === 'numbers' ? db.prepare('SELECT * FROM plans WHERE id = ?').get(accountRow(req.user.id).plan_id) : kind === 'plan'
     ? db.prepare('SELECT * FROM plans WHERE id = ? AND active = 1').get(Number(b.item_id))
+    : kind === 'ai_pack' ? db.prepare('SELECT * FROM ai_packs WHERE id = ? AND active = 1').get(Number(b.item_id))
     : db.prepare('SELECT * FROM token_packs WHERE id = ? AND active = 1').get(Number(b.item_id));
   if (!item) throw fail(404, kind === 'plan' ? 'Plano não encontrado.' : 'Pacote não encontrado.');
   if (kind === 'pack' && !billingState(req.user.id).active) throw fail(402, 'Os tokens extras só podem ser usados com um plano ativo. Assine um plano primeiro.');
+  if (kind === 'ai_pack' && !billingState(req.user.id).active) throw fail(402, 'O Atendente IA só pode ser usado com um plano ativo. Assine um plano primeiro.');
   const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
   if (name.split(' ').length < 2) throw fail(400, 'Informe o nome completo.');
   const email = String(b.email || '').trim().toLowerCase();
@@ -748,8 +820,9 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
     ? `Zayed AI · ${offer.add} ${offer.add === 1 ? 'número extra' : 'números extras'} no plano ${item.name} (total ${offer.total} números, até ${String(offer.plan_until).slice(0, 10).split('-').reverse().join('/')})`
     : kind === 'plan'
     ? `Zayed AI · Plano ${item.name} (${annual ? 'anual, 365 dias' : `${item.days} dias`})${extra ? ` + ${extra} ${extra === 1 ? 'número extra' : 'números extras'}` : ''}`
+    : kind === 'ai_pack' ? `Zayed AI · Atendente IA: ${item.credits.toLocaleString('pt-BR')} respostas`
     : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
-  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}), ...(kind === 'numbers' ? { extra_total: offer.extra, numbers_total: offer.total } : {}) };
+  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(kind === 'ai_pack' ? { credits: item.credits } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}), ...(kind === 'numbers' ? { extra_total: offer.extra, numbers_total: offer.total } : {}) };
   const { lastInsertRowid } = db
     .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(req.user.id, kind, item.id, description, amount, 'pending', JSON.stringify(payer));
@@ -816,11 +889,13 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
     },
     plans: plans.map(planOut),
     packs: db.prepare('SELECT * FROM token_packs ORDER BY tokens').all().map(packOut),
+    ai_packs: db.prepare('SELECT * FROM ai_packs ORDER BY credits').all().map(aiPackOut),
+    ai_cost: aiCostReport(p),
     accounts: accounts.map((a) => {
       const st = billingState(a.id);
       return { id: a.id, name: a.name, email: a.email, created_at: a.created_at, plan: name[a.plan_id] || null, plan_until: a.plan_until,
         active: st.active, trial: st.trial, super: st.super, principal: st.principal, platform_admin: !!a.platform_admin, unlimited: !!a.unlimited,
-        tokens: a.plan_tokens + a.extra_tokens, members: members.filter((m) => m.account_id === a.id),
+        tokens: a.plan_tokens + a.extra_tokens, ai_credits: accountRow(a.id).ai_credits || 0, members: members.filter((m) => m.account_id === a.id),
         numbers: st.active && !st.unlimited && !st.super ? st.limits.connections : null, extra_numbers: st.extra_numbers || 0, numbers_offer: st.numbers_offer };
     }),
     payments: db.prepare(`SELECT p.*, u.name AS user_name, u.email AS user_email FROM payments p JOIN users u ON u.id = p.user_id
@@ -845,6 +920,7 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.anthropic_key !== undefined) setPlatform('anthropic_key', String(b.anthropic_key).trim().slice(0, 300));
   if (b.ai_reply_cost !== undefined) setPlatform('ai_reply_cost', int(b.ai_reply_cost, 0, 1e6));
   if (b.ai_learn_cost !== undefined) setPlatform('ai_learn_cost', int(b.ai_learn_cost, 0, 1e6));
+  if (b.ai_usd_brl !== undefined) setPlatform('ai_usd_brl', Math.min(50, Math.max(1, Number(String(b.ai_usd_brl).replace(',', '.')) || 5.5)));
   if (b.clone_provider !== undefined) setPlatform('clone_provider', b.clone_provider === 'minimax' ? 'minimax' : 'eleven');
   const dec = (v, max) => Math.min(max, Math.max(0, Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));
   if (b.cost_eleven_1k !== undefined) setPlatform('cost_eleven_1k', dec(b.cost_eleven_1k, 1000));
@@ -983,6 +1059,34 @@ billingRouter.put('/admin/packs/:id', superOnly, wrap(async (req, res) => {
   res.json(packOut(db.prepare('SELECT * FROM token_packs WHERE id = ?').get(req.params.id)));
 }));
 
+function aiPackFields(b) {
+  return [int(b.credits, 1, 1e7), int(b.price_cents, 100, 1e8), b.featured ? 1 : 0, b.active === false ? 0 : 1];
+}
+billingRouter.post('/admin/ai-packs', superOnly, wrap(async (req, res) => {
+  const { lastInsertRowid } = db.prepare('INSERT INTO ai_packs (credits, price_cents, featured, active) VALUES (?, ?, ?, ?)').run(...aiPackFields(req.body || {}));
+  res.status(201).json(aiPackOut(db.prepare('SELECT * FROM ai_packs WHERE id = ?').get(lastInsertRowid)));
+}));
+billingRouter.put('/admin/ai-packs/:id', superOnly, wrap(async (req, res) => {
+  const r = db.prepare('UPDATE ai_packs SET credits = ?, price_cents = ?, featured = ?, active = ? WHERE id = ?').run(...aiPackFields(req.body || {}), req.params.id);
+  if (!r.changes) throw fail(404, 'Pacote não encontrado.');
+  res.json(aiPackOut(db.prepare('SELECT * FROM ai_packs WHERE id = ?').get(req.params.id)));
+}));
+
+/** Quanto a IA custou de verdade (Claude) nos últimos 30 dias, para o administrador definir os preços. */
+function aiCostReport(p = platform()) {
+  const r = db.prepare(`SELECT COALESCE(SUM(usd), 0) AS usd,
+      COALESCE(SUM(CASE WHEN kind = 'ai_reply' THEN 1 ELSE 0 END), 0) AS replies,
+      COALESCE(SUM(CASE WHEN kind = 'ai_reply' THEN usd ELSE 0 END), 0) AS reply_usd
+    FROM ai_ledger WHERE created_at > datetime('now', '-30 days')`).get();
+  const sold = db.prepare("SELECT COALESCE(SUM(amount_cents), 0) AS c FROM payments WHERE kind = 'ai_pack' AND status = 'paid' AND paid_at > datetime('now', '-30 days')").get().c;
+  const brl = (usd) => Math.round(usd * p.ai_usd_brl * 100);
+  return {
+    cost_cents: brl(r.usd), replies: r.replies, sold_cents: sold,
+    // Média real por resposta; sem uso ainda, a estimativa (~US$ 0,03 por resposta com o Claude Opus 5.5).
+    per_reply_cents: r.replies ? brl(r.reply_usd / r.replies) : brl(0.03), estimated: !r.replies,
+  };
+}
+
 // Ajustes manuais numa conta: dar plano/dias, tokens, liberar tudo ou tirar o plano.
 billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
   const a = db.prepare('SELECT * FROM users WHERE id = ? AND account_id IS NULL').get(req.params.id);
@@ -1001,6 +1105,12 @@ billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
       db.prepare('UPDATE users SET extra_tokens = extra_tokens - ?, plan_tokens = plan_tokens - ? WHERE id = ?').run(fromExtra, take - fromExtra, a.id);
       ledger(a.id, -take, 'admin', 'Removidos pelo administrador');
     } else grantTokens(a.id, n, 'admin', 'Dados pelo administrador');
+  }
+  if (b.ai_credits_add !== undefined && Number(b.ai_credits_add)) {
+    const n = Math.round(Number(b.ai_credits_add));
+    const cur = a.ai_credits || 0;
+    const d = n < 0 ? -Math.min(cur, -n) : Math.min(n, 1e7);
+    if (d) grantAi(a.id, d, 'admin', d > 0 ? 'Dados pelo administrador' : 'Removidos pelo administrador');
   }
   if (b.unlimited !== undefined) db.prepare('UPDATE users SET unlimited = ? WHERE id = ?').run(b.unlimited ? 1 : 0, a.id);
   if (b.end_plan) db.prepare("UPDATE users SET plan_until = datetime('now', '-1 second') WHERE id = ?").run(a.id); // encerrar um teste conta como "teste acabou"

@@ -1,14 +1,14 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612140938';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612140938';
-import { locale } from '../i18n.js?v=202612140938';
+import { api, url, query, apiUrl } from '../api.js?v=202612140948';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612140948';
+import { locale } from '../i18n.js?v=202612140948';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '—');
 const cents = (v) => Math.round(Number(String(v).replace(/\./g, '').replace(',', '.')) * 100) || 0;
 const money = (c) => (c / 100).toFixed(2).replace('.', ',');
-const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['pagamentos', 'Pagamentos'], ['voz', 'Lucro da voz'], ['parceiros', 'Parceiros'], ['ajustes', 'Ajustes']];
+const TABS = [['contas', 'Clientes'], ['planos', 'Planos'], ['pacotes', 'Pacotes de tokens'], ['ia', 'Atendente IA'], ['pagamentos', 'Pagamentos'], ['voz', 'Lucro da voz'], ['parceiros', 'Parceiros'], ['ajustes', 'Ajustes']];
 const rs = (v) => Number(v || 0).toLocaleString(locale(), { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: v && Math.abs(v) < 0.01 ? 5 : 2 });
 const dec = (v) => String(v ?? 0).replace('.', ',');
 
@@ -37,7 +37,7 @@ export default {
         ['Recebido em 30 dias', brl(d.revenue_30d), 'pagamentos confirmados'],
       ].map(([l, v, s]) => `<div class="card card-pad kpi"><div class="muted small">${l}</div><div class="kpi-v">${v}</div><div class="muted small">${s}</div></div>`).join('');
       $('#tabs').innerHTML = TABS.map(([k, l]) => `<button class="${k === tab ? 'active' : ''}" data-tab="${k}">${l}</button>`).join('');
-      $('#body').innerHTML = { contas, planos, pacotes, pagamentos, ajustes, voz, parceiros }[tab]();
+      $('#body').innerHTML = { contas, planos, pacotes, ia, pagamentos, ajustes, voz, parceiros }[tab]();
       if (tab === 'voz') loadVoz();
       if (tab === 'parceiros') loadAff();
       if (tab === 'ajustes') { loadCorreios(); loadMetaApp(); }
@@ -75,6 +75,25 @@ export default {
         <td>${brl(p.price_cents / (p.tokens / 1000))}</td><td>${p.active ? '<span class="badge ok">à venda</span>' : '<span class="badge">escondido</span>'}</td>
         <td><button class="btn btn-sm" data-pack="${p.id}">${icon('edit')} Editar</button></td></tr>`).join('')}
       </tbody></table></div>`;
+
+    // Atendente IA: pacotes vendidos à parte e quanto o Claude custou de verdade (só você vê).
+    const ia = () => {
+      const c = d.ai_cost || {};
+      const margin = (p) => (c.per_reply_cents ? Math.round((1 - (c.per_reply_cents * p.credits) / p.price_cents) * 100) : null);
+      return `<div class="kpis" style="margin-bottom:16px">
+        <div class="card card-pad"><div class="muted small">Custo real por resposta${c.estimated ? ' (estimativa)' : ''}</div><div class="kpi-v">${brl(c.per_reply_cents || 0)}</div></div>
+        <div class="card card-pad"><div class="muted small">Gasto com o Claude (30 dias)</div><div class="kpi-v">${brl(c.cost_cents || 0)}</div><div class="muted small">${num(c.replies || 0)} respostas</div></div>
+        <div class="card card-pad"><div class="muted small">Pacotes vendidos (30 dias)</div><div class="kpi-v">${brl(c.sold_cents || 0)}</div></div>
+      </div>
+      <div class="notice">${icon('shield')}<span>Só você vê o custo. O cliente vê apenas o preço do pacote. ${c.estimated ? 'Enquanto ninguém usa, o custo por resposta é uma estimativa (US$ 0,03); depois passa a ser a média real.' : 'Custo calculado pelo uso real do Claude, com o dólar de Ajustes.'}</span></div>
+      <div class="row-actions"><button class="btn btn-primary" data-newaipack>${icon('plus')} Novo pacote</button></div>
+      <div class="card table-wrap"><table class="table"><thead><tr><th>Respostas</th><th>Preço</th><th>Por resposta</th><th>Margem</th><th>Situação</th><th></th></tr></thead><tbody>
+      ${(d.ai_packs || []).map((p) => `<tr><td><b>${num(p.credits)}</b>${p.featured ? ' <span class="badge ok">mais escolhido</span>' : ''}</td><td>${p.price}</td><td>${p.per_reply}</td>
+        <td>${margin(p) === null ? '—' : `<b class="${margin(p) < 20 ? 'vz-low' : 'vz-ok'}">${margin(p)}%</b>`}</td>
+        <td>${p.active ? '<span class="badge ok">à venda</span>' : '<span class="badge">escondido</span>'}</td>
+        <td><button class="btn btn-sm" data-aipack="${p.id}">${icon('edit')} Editar</button></td></tr>`).join('')}
+      </tbody></table></div>`;
+    };
 
     const STATUS = { paid: ['ok', 'Pago'], pending: ['warn', 'Aguardando'], expired: ['', 'Expirado'], failed: ['danger', 'Falhou'] };
     // Recebimento: Access Token do Mercado Pago colado aqui (guardado no servidor, nunca volta para a tela).
@@ -245,13 +264,13 @@ export default {
             <input class="input" type="password" autocomplete="off" name="minimax_key" placeholder="${s.minimax_key_hint ? 'Deixe vazio para manter' : 'chave da API da MiniMax'}" /></div>
         </div>
         <h2>Atendente com IA</h2>
-        <p class="muted small">A IA (Claude, da Anthropic) aprende com as conversas de cada número e responde os clientes. Uma chave só, da sua conta na Anthropic (console.anthropic.com › API Keys): os clientes gastam os tokens da conta deles. Libere por plano em Planos › Funções liberadas.</p>
+        <p class="muted small">A IA (Claude, da Anthropic) aprende com as conversas de cada número e responde os clientes. Uma chave só, da sua conta na Anthropic (console.anthropic.com › API Keys): os clientes compram pacotes de respostas à parte (aba Atendente IA), por Pix.</p>
         <div class="grid-2">
           <div class="field"><label>Chave da Anthropic ${s.anthropic_key_hint ? `(atual: ${esc(s.anthropic_key_hint)})` : s.anthropic_env ? '(usando a do .env)' : '(não configurada)'}</label>
             <input class="input" type="password" autocomplete="off" name="anthropic_key" placeholder="${s.anthropic_key_hint ? 'Deixe vazio para manter' : 'sk-ant-…'}" /></div>
           <div></div>
-          <div class="field"><label>Tokens por resposta da IA</label><input class="input" type="number" min="0" name="ai_reply_cost" value="${s.ai_reply_cost}" /><span class="hint">Descontado a cada mensagem que a IA manda para um cliente.</span></div>
-          <div class="field"><label>Tokens a cada 100 mensagens lidas</label><input class="input" type="number" min="0" name="ai_learn_cost" value="${s.ai_learn_cost}" /><span class="hint">Quando a IA aprende com as conversas de um número.</span></div>
+          <div class="field"><label>Créditos a cada 100 mensagens lidas</label><input class="input" type="number" min="0" name="ai_learn_cost" value="${s.ai_learn_cost}" /><span class="hint">Quando a IA aprende com as conversas de um número. Cada resposta para um cliente gasta 1 crédito. Os pacotes ficam na aba Atendente IA.</span></div>
+          <div class="field"><label>Dólar (R$) para calcular o custo</label><input class="input" inputmode="decimal" name="ai_usd_brl" value="${String(s.ai_usd_brl).replace('.', ',')}" /><span class="hint">A Anthropic cobra em dólar. Usado só no relatório de custo da aba Atendente IA.</span></div>
         </div>
         <h2>Pagamento</h2>
         <div class="notice">${icon(d.payment.mercadopago ? 'check' : 'alert')}<span>${d.payment.mercadopago
@@ -408,7 +427,7 @@ export default {
       <div class="field"><label>Funções (uma por linha)</label><textarea class="input" name="features" rows="7" placeholder="Uma função por linha">${esc(p.custom_features ? (p.features || []).join('\n') : '')}</textarea>
         <span class="hint">Aparecem no card do plano com um ✓. Deixe vazio para usar a lista padrão${p.features?.length && !p.custom_features ? ': ' + esc(p.features.join(' · ')) : ''}.</span></div>
       <div class="field"><label>Funções liberadas neste plano</label>
-        <div class="feat-checks">${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA (ElevenLabs)'], ['voice_clone', 'Clonagem de voz (MiniMax)']]
+        <div class="feat-checks">${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA (ElevenLabs)'], ['voice_clone', 'Clonagem de voz (MiniMax)'], ['ai_agent', 'Pode comprar o Atendente IA']]
           .map(([k, l]) => `<label class="check-row"><input type="checkbox" name="allow_${k}" ${p.allows?.[k] === false ? '' : 'checked'} /> <span>${l}</span></label>`).join('')}</div>
         <span class="hint">Desmarque o que este plano não inclui. Quem tiver o plano vê a função travada, com o convite para mudar de plano.</span></div>
       <label class="check-row"><input type="checkbox" name="voice" ${p.voice ? 'checked' : ''} /> <span>Inclui voz com IA</span></label>
@@ -419,7 +438,7 @@ export default {
       name: f.name.value, description: f.description.value, price_cents: cents(f.price.value), days: f.days.value, position: f.position.value,
       max_connections: f.max_connections.value, max_members: f.max_members.value, max_voices: f.max_voices.value, monthly_tokens: f.monthly_tokens.value,
       voice: f.voice.checked, featured: f.featured.checked, active: f.active.checked, features: f.features.value, annual_price_cents: cents(f.annual_price.value),
-      allows: Object.fromEntries(['flows', 'tags', 'audio', 'image', 'file', 'ai_voice', 'voice_clone'].map((k) => [k, f[`allow_${k}`].checked])),
+      allows: Object.fromEntries(['flows', 'tags', 'audio', 'image', 'file', 'ai_voice', 'voice_clone', 'ai_agent'].map((k) => [k, f[`allow_${k}`].checked])),
     });
     const packForm = (p = {}) => `<div class="grid-2">
         <div class="field"><label>Tokens</label><input class="input" type="number" name="tokens" value="${p.tokens || ''}" placeholder="10000" /></div>
@@ -427,6 +446,11 @@ export default {
       <label class="check-row"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''} /> <span>Destacar como "mais vendido"</span></label>
       <label class="check-row"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''} /> <span>À venda</span></label>`;
     const packBody = (f) => ({ tokens: f.tokens.value, price_cents: cents(f.price.value), featured: f.featured.checked, active: f.active.checked });
+    const aiPackForm = (p = {}) => `<div class="grid-2">
+        <div class="field"><label>Respostas da IA</label><input class="input" type="number" name="credits" value="${p.credits || ''}" placeholder="600" /></div>
+        <div class="field"><label>Preço (R$)</label><input class="input" name="price" inputmode="decimal" value="${p.price_cents ? money(p.price_cents) : ''}" placeholder="179,90" /></div></div>
+      <label class="check-row"><input type="checkbox" name="featured" ${p.featured ? 'checked' : ''} /> <span>Destacar como "mais escolhido"</span></label>
+      <label class="check-row"><input type="checkbox" name="active" ${p.active !== false ? 'checked' : ''} /> <span>À venda</span></label>`;
 
     root.addEventListener('click', async (e) => {
       const t = e.target.closest('[data-tab]');
@@ -497,6 +521,14 @@ export default {
             await load();
           } });
         }
+        if (e.target.closest('[data-newaipack]') || e.target.closest('[data-aipack]')) {
+          const p = (d.ai_packs || []).find((x) => x.id === Number(e.target.closest('[data-aipack]')?.dataset.aipack));
+          return modal({ title: p ? 'Editar pacote da IA' : 'Novo pacote da IA', body: aiPackForm(p), confirm: 'Salvar', onConfirm: async (f) => {
+            await api(p ? `/admin/ai-packs/${p.id}` : '/admin/ai-packs', { method: p ? 'PUT' : 'POST', body: { credits: f.credits.value, price_cents: cents(f.price.value), featured: f.featured.checked, active: f.active.checked } });
+            toast('Pacote salvo.');
+            await load();
+          } });
+        }
         const nb = e.target.closest('[data-nums]');
         if (nb) return numbersModal(d.accounts.find((x) => x.id === Number(nb.dataset.nums)));
         const acc = e.target.closest('[data-acc]');
@@ -504,11 +536,12 @@ export default {
           const a = d.accounts.find((x) => x.id === Number(acc.dataset.acc));
           return modal({
             title: a.name,
-            body: `<p class="muted small">${esc(a.email)} · ${a.active ? `plano ${esc(a.plan || '')} até ${date(a.plan_until)}` : 'sem plano ativo'} · ${num(a.tokens)} tokens</p>
+            body: `<p class="muted small">${esc(a.email)} · ${a.active ? `plano ${esc(a.plan || '')} até ${date(a.plan_until)}` : 'sem plano ativo'} · ${num(a.tokens)} tokens · ${num(a.ai_credits || 0)} respostas da IA</p>
               <div class="grid-2">
                 <div class="field"><label>Dar plano</label><select class="select" name="plan_id"><option value="">Não mudar</option>${d.plans.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
                 <div class="field"><label>Por quantos dias</label><input class="input" type="number" name="days" placeholder="o padrão do plano" /></div>
                 <div class="field"><label>Somar tokens</label><input class="input" type="number" name="tokens" placeholder="ex.: 5000 (ou -5000 para tirar)" /></div>
+                <div class="field"><label>Somar respostas da IA</label><input class="input" type="number" name="ai_credits" placeholder="ex.: 100 (ou -100 para tirar)" /></div>
               </div>
               <label class="check-row"><input type="checkbox" name="unlimited" ${a.unlimited ? 'checked' : ''} /> <span>Liberar tudo (sem limites e sem gastar tokens)</span></label>
               ${d.me_principal ? `<label class="check-row"><input type="checkbox" name="padmin" ${a.platform_admin ? 'checked' : ''} /> <span><b>Administrador da plataforma</b>: acesso total, inclusive a esta tela de Administração</span></label>` : ''}
@@ -518,7 +551,7 @@ export default {
               if (f.padmin && f.padmin.checked !== a.platform_admin) await api(`/admin/accounts/${a.id}/role`, { method: 'POST', body: { admin: f.padmin.checked } });
               await api(`/admin/accounts/${a.id}`, { method: 'POST', body: {
                 plan_id: f.plan_id.value ? Number(f.plan_id.value) : undefined, days: f.days.value || undefined,
-                tokens: Number(f.tokens.value) || undefined, unlimited: f.unlimited.checked, end_plan: f.end_plan.checked,
+                tokens: Number(f.tokens.value) || undefined, ai_credits_add: Number(f.ai_credits.value) || undefined, unlimited: f.unlimited.checked, end_plan: f.end_plan.checked,
               } });
               toast('Conta atualizada.');
               await load();
@@ -667,7 +700,7 @@ export default {
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
           ...(f.minimax_key.value.trim() ? { minimax_key: f.minimax_key.value.trim() } : {}),
           ...(f.anthropic_key.value.trim() ? { anthropic_key: f.anthropic_key.value.trim() } : {}),
-          ai_reply_cost: f.ai_reply_cost.value, ai_learn_cost: f.ai_learn_cost.value,
+          ai_learn_cost: f.ai_learn_cost.value, ai_usd_brl: f.ai_usd_brl.value,
         } });
         toast('Ajustes salvos.');
         await load();
