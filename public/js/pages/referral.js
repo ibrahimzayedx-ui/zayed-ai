@@ -1,7 +1,7 @@
 // Indique e Ganhe: pedido para virar parceiro, aprovação pelo administrador, link e comissões.
-import { api, url } from '../api.js?v=202612132353';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612132353';
-import { locale } from '../i18n.js?v=202612132353';
+import { api, url } from '../api.js?v=202612132358';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612132358';
+import { locale } from '../i18n.js?v=202612132358';
 
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '');

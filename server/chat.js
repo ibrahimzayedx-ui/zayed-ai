@@ -112,12 +112,12 @@ export const SIGN_TITLES = ['Consultor', 'Consultora', 'Atendente'];
 // Quem ainda não escolheu como assina fica com Consultor ou Consultora conforme o primeiro nome.
 export const signTitle = (t, nome) => (SIGN_TITLES.includes(t) ? t : tituloPeloNome(nome));
 
-/** Assinatura: embaixo da mensagem do atendente, o cliente vê "Consultor Nome" (ou Consultora / Atendente, como a pessoa escolher). */
+/** Assinatura: em cima da mensagem do atendente, em negrito, o cliente vê "Consultor Nome:" (ou Consultora / Atendente, como a pessoa escolher). */
 function signed(userId, sentBy, text) {
   if (!sentBy || !getSettings(userId).signature) return text;
   const u = db.prepare('SELECT name, sign_title FROM users WHERE id = ?').get(sentBy);
   const name = String(u?.name || '').trim();
-  return name ? `${text}\n\n_${signTitle(u.sign_title, name)} ${name}_` : text;
+  return name ? `*${signTitle(u.sign_title, name)} ${name}:*\n${text}` : text;
 }
 
 /** Envia uma mensagem a um contato (pelo WhatsApp, ou só registra se for o simulador). */
@@ -402,7 +402,7 @@ export async function editMessage(userId, messageId, body) {
   if (!text) throw err(400, 'A mensagem está vazia.');
   if (m.media_id) throw err(400, 'Só dá para editar mensagens de texto.');
   // Mantém a assinatura de quem mandou (o campo de edição mostra o texto sem ela).
-  text = signed(userId, m.sent_by, text.replace(/\n\n_(?:Consultora?|Atendente) [^\n]+_$/, ''));
+  text = signed(userId, m.sent_by, text.replace(/^\*(?:Consultora?|Atendente) [^\n]+:\*\n/, '').replace(/\n\n_(?:Consultora?|Atendente) [^\n]+_$/, ''));
   const ageMin = (Date.now() - Date.parse(m.created_at.replace(' ', 'T') + 'Z')) / 60000;
   if (ageMin > EDIT_WINDOW_MIN) throw err(400, `O WhatsApp só deixa editar nos primeiros ${EDIT_WINDOW_MIN} minutos.`);
   const contact = getContact(userId, m.contact_id);
