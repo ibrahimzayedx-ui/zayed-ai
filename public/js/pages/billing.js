@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612140948';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612140948';
-import { locale } from '../i18n.js?v=202612140948';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612140958';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612140958';
+import { locale } from '../i18n.js?v=202612140958';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
@@ -262,6 +262,10 @@ export const checkout = {
       const offer = b.numbers_offer;
       const item = kind === 'numbers' ? (offer && { ...offer, name: offer.plan, max_connections: offer.included, price_cents: offer.amount_cents, days: offer.days_left })
         : kind === 'plan' ? b.plans.find((p) => p.id === id) : kind === 'ai_pack' ? (b.ai_packs || []).find((p) => p.id === id) : b.packs.find((p) => p.id === id);
+      if (kind === 'ai_pack' && !b.ai_ready) {
+        page.innerHTML = `<div class="empty"><div><h3>Atendente IA em fase de teste</h3><p class="muted">O Atendente IA está em fase de teste e ainda não pode ser comprado. Avisaremos quando estiver liberado.</p><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
+        return;
+      }
       if (!item) {
         page.innerHTML = `<div class="empty"><div><h3>${kind === 'numbers' ? 'Não há aumento de números esperando pagamento.' : `Não encontrei esse ${kind === 'plan' ? 'plano' : 'pacote'}.`}</h3><a class="btn" href="${back}" data-link>Voltar</a></div></div>`;
         return;

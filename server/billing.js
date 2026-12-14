@@ -174,6 +174,9 @@ export function applyAutoPrice() {
   setPlatform('clone_cost', clone);
   return { token_price: tp, packs: packs.length, clone_cost: clone };
 }
+// IA liberada para venda só quando a chave da Anthropic estiver configurada (até lá: fase de teste).
+const aiReady = () => !!(platform().anthropic_key || process.env.ANTHROPIC_API_KEY);
+
 export function platform() {
   const out = { ...PLATFORM_DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM platform').all()) {
@@ -761,6 +764,7 @@ billingRouter.get('/billing', (req, res) => {
     packs: db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
     ai_packs: db.prepare('SELECT * FROM ai_packs WHERE active = 1 ORDER BY credits').all().map(aiPackOut),
     ai: aiState(req.user.id),
+    ai_ready: aiReady(),
     usage: {
       connections: db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(req.user.id).n,
       members: 1 + db.prepare('SELECT COUNT(*) AS n FROM users WHERE account_id = ?').get(req.user.id).n,
@@ -797,6 +801,7 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
     : db.prepare('SELECT * FROM token_packs WHERE id = ? AND active = 1').get(Number(b.item_id));
   if (!item) throw fail(404, kind === 'plan' ? 'Plano não encontrado.' : 'Pacote não encontrado.');
   if (kind === 'pack' && !billingState(req.user.id).active) throw fail(402, 'Os tokens extras só podem ser usados com um plano ativo. Assine um plano primeiro.');
+  if (kind === 'ai_pack' && !aiReady()) throw fail(403, 'O Atendente IA está em fase de teste e ainda não pode ser comprado. Avisaremos quando estiver liberado.');
   if (kind === 'ai_pack' && !billingState(req.user.id).active) throw fail(402, 'O Atendente IA só pode ser usado com um plano ativo. Assine um plano primeiro.');
   const name = String(b.name || '').trim().replace(/\s+/g, ' ').slice(0, 120);
   if (name.split(' ').length < 2) throw fail(400, 'Informe o nome completo.');

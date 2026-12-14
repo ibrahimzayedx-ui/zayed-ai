@@ -1,6 +1,6 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612140948';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612140948';
+import { api, auth, query } from '../api.js?v=202612140958';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612140958';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -69,7 +69,7 @@ export default {
           ${p.featured ? '<span class="badge badge-green">Mais escolhido</span>' : ''}
           <div class="ai-pack-n">${fmt(p.credits)}</div><div class="muted small">respostas da IA</div>
           <div class="ai-pack-price">${esc(p.price)}</div><div class="muted small">≈ ${esc(p.per_reply)} por resposta</div>
-          <button class="btn ${p.featured ? 'btn-primary' : ''}" data-buy="${p.id}">${icon('qr')} ${data.credits ? 'Comprar' : 'Ativar'} com Pix</button>
+          ${data.configured ? `<button class="btn ${p.featured ? 'btn-primary' : ''}" data-buy="${p.id}">${icon('qr')} ${data.credits ? 'Comprar' : 'Ativar'} com Pix</button>` : `<button class="btn" disabled>${icon('clock')} Em breve</button>`}
         </div>`).join('')}</div>`;
     }
     function offerHtml() {
@@ -84,6 +84,7 @@ export default {
           <li>${icon('check', 'mini')} Quando não sabe, pergunta para a sua equipe e aprende a resposta</li>
           <li>${icon('check', 'mini')} Pagamento único por Pix, sem mensalidade. Os créditos não vencem.</li>
         </ul>
+        ${data.configured ? '' : `<div class="alert-bar" style="margin-bottom:14px">${icon('clock')} <span><b>Em fase de teste.</b> O Atendente IA está em fase de teste e ainda não pode ser comprado. Avisaremos quando estiver liberado.</span></div>`}
         ${packsHtml()}
         <div class="muted small" style="margin-top:10px">Cada resposta que a IA manda para um cliente usa 1 crédito. Aprender com as conversas usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas.</div>
       </div>`;
