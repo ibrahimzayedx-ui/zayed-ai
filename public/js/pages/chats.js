@@ -1,9 +1,9 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612132358';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612132358';
-import { dispatchFlow } from '../dispatch.js?v=202612132358';
-import { openSendPicker } from '../sendPicker.js?v=202612132358';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612132358';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612140938';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612140938';
+import { dispatchFlow } from '../dispatch.js?v=202612140938';
+import { openSendPicker } from '../sendPicker.js?v=202612140938';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612140938';
 
 const TABS = [
   ['all', 'Todas'],
@@ -422,13 +422,13 @@ export default {
     }
 
     function messageHtml(m) {
-      const who = m.direction === 'out' ? (m.source === 'flow' ? `${icon('bot', 'mini')} robô · ` : m.sender_name ? `${m.sent_by ? memberPic(m.sent_by, 'user') : ''} ${esc(m.sender_name)} · ` : '') : '';
+      const who = m.direction === 'out' ? (m.source === 'ai' ? `${icon('sparkle', 'mini')} IA · ` : m.source === 'flow' ? `${icon('bot', 'mini')} robô · ` : m.sender_name ? `${m.sent_by ? memberPic(m.sent_by, 'user') : ''} ${esc(m.sender_name)} · ` : '') : '';
       if (m.deleted) {
         return `<div class="msg ${m.direction} deleted" id="m${m.id}">${icon('ban', 'mini')} Mensagem apagada<div class="info">${clock(m.created_at)}</div></div>`;
       }
       const canEdit = m.direction === 'out' && !m.media_id && !contact.is_test && Date.now() - parseDate(m.created_at) < EDIT_WINDOW_MS;
       const text = textOf(m);
-      return `<div class="msg ${m.direction} ${m.source === 'flow' ? 'flow' : ''} ${m.media ? 'has-media' : ''}" id="m${m.id}" data-mid="${m.id}">
+      return `<div class="msg ${m.direction} ${m.source === 'flow' || m.source === 'ai' ? 'flow' : ''} ${m.media ? 'has-media' : ''}" id="m${m.id}" data-mid="${m.id}">
         <div class="msg-actions">
           <button type="button" data-act="reply" title="Responder">${icon('reply')}</button>
           ${canEdit ? `<button type="button" data-act="edit" title="Editar">${icon('edit')}</button>` : ''}

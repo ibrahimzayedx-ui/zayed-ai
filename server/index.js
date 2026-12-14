@@ -24,6 +24,7 @@ const { metaRouter, metaPublic } = await import('./metaAds.js');
 const { inHookRouter } = await import('./inHooks.js');
 const { startTracking } = await import('./tracking.js');
 const { cloudPublicRouter } = await import('./waCloud.js');
+const { aiRouter, startAiLearning } = await import('./ai.js');
 
 const app = express();
 app.disable('x-powered-by');
@@ -53,6 +54,7 @@ app.use('/api/public', cloudPublicRouter); // API oficial do WhatsApp (webhook d
 app.use('/api/public', publicRouter);
 app.use('/api/hooks', hookRouter); // avisos dos checkouts (sem login; o endereço tem um código secreto)
 app.use('/api', teamRouter);
+app.use('/api', aiRouter);
 app.use('/api', configRouter);
 app.use('/api', voiceRouter);
 app.use('/api', billingRouter);
@@ -83,4 +85,5 @@ app.listen(PORT, () => {
   restoreSessions();
   startScheduler();
   startTracking(); // confere os rastreios dos Correios de tempos em tempos
+  startAiLearning(); // a IA lê as conversas novas uma vez por dia
 });

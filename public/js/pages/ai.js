@@ -1,0 +1,269 @@
+// Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
+import { api, auth, query } from '../api.js?v=202612140938';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612140938';
+
+const isAgent = () => auth.user?.role === 'agent';
+const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
+const msgs = (n) => `${fmt(n)} ${Number(n) === 1 ? 'mensagem' : 'mensagens'}`;
+
+export default {
+  mount(root, _params, ctx) {
+    const agent = isAgent();
+    let tab = agent || query().get('aba') === 'duvidas' ? 'questions' : 'brain';
+    let data = null; // { configured, allowed, brains, reply_cost, learn_cost }
+    let cid = Number(query().get('numero')) || null;
+    let questions = [];
+    let dirty = false;
+
+    root.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div>
+            <h1>Atendente IA</h1>
+            <p>A IA lê as conversas do seu WhatsApp, aprende sobre o seu negócio (produtos, preços, como funciona, o que pode e o que não pode) e responde os clientes. Quando não sabe, pergunta para a equipe e guarda a resposta.</p>
+          </div>
+        </div>
+        ${agent ? '' : `<div class="seg" id="tabs" style="margin-bottom:16px">
+          <button type="button" data-tab="brain">${icon('sparkle')} Números</button>
+          <button type="button" data-tab="questions">${icon('question')} Dúvidas <span class="badge" id="qcount" hidden></span></button>
+        </div>`}
+        <div id="body"><div class="card"><div class="loading">Carregando…</div></div></div>
+      </div>`;
+    const $ = (s) => root.querySelector(s);
+
+    function paintTabs() {
+      root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+      const n = questions.filter((q) => q.status === 'open').length;
+      const qc = $('#qcount');
+      if (qc) {
+        qc.hidden = !n;
+        qc.textContent = n;
+      }
+    }
+    root.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => {
+      if (dirty && !confirm('Há mudanças não salvas no conhecimento. Sair mesmo assim?')) return;
+      dirty = false;
+      tab = b.dataset.tab;
+      render();
+    }));
+
+    const brain = () => data?.brains.find((b) => b.connection_id === cid) || null;
+
+    function jobLine(j) {
+      if (!j) return '';
+      if (j.step === 'import') return `<div class="ai-job">${icon('download')} Importando conversas antigas do WhatsApp… ${j.total ? `${j.done} de ${j.total} conversas` : ''}
+        <div class="bar"><span style="width:${j.total ? Math.round((j.done / j.total) * 100) : 5}%"></span></div></div>`;
+      if (j.step === 'learn') return `<div class="ai-job">${icon('sparkle')} Aprendendo… parte ${j.done + 1} de ${j.total}${j.imported ? ` · ${fmt(j.imported)} mensagens antigas importadas` : ''}
+        <div class="bar"><span style="width:${Math.round(((j.done + 0.5) / j.total) * 100)}%"></span></div></div>`;
+      if (j.step === 'done') return `<div class="ai-job ok">${icon('check')} <span>Pronto: leu ${msgs(j.read)}${j.imported ? ` (${fmt(j.imported)} importadas do celular)` : ''}. Confira abaixo o que ela aprendeu.</span></div>`;
+      if (j.step === 'error') return `<div class="ai-job err">${icon('alert')}<span>${esc(j.error)}</span></div>`;
+      return '';
+    }
+
+    function renderBrain() {
+      if (!data.brains.length) {
+        $('#body').innerHTML = `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('whatsapp')}</div>
+          <h3>Conecte um número primeiro</h3><div class="small">A IA aprende com as conversas de cada número de WhatsApp.</div>
+          <a class="btn btn-primary" href="/app/configuracoes/conexoes" data-link style="margin-top:12px">${icon('wifi')} Conexões</a></div></div></div>`;
+        return;
+      }
+      if (!brain()) cid = data.brains[0].connection_id;
+      const b = brain();
+      const busy = b.job && (b.job.step === 'import' || b.job.step === 'learn');
+      const warn = !data.configured
+        ? `<div class="alert-bar" style="margin-bottom:16px">${icon('alert')} A IA ainda não foi ativada na plataforma. ${auth.user?.is_super ? 'Coloque a chave da Anthropic em Administração › Ajustes.' : 'Fale com o suporte do Zayed AI.'}</div>`
+        : !data.allowed ? `<div class="alert-bar" style="margin-bottom:16px">${icon('lock')} Seu plano não inclui o Atendente com IA. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>` : '';
+      $('#body').innerHTML = `
+        ${warn}
+        <div class="card" style="padding:18px;margin-bottom:16px">
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <label class="muted small" for="conn">Número</label>
+            <select class="input" id="conn" style="max-width:320px">${data.brains.map((x) => `<option value="${x.connection_id}" ${x.connection_id === cid ? 'selected' : ''}>${esc(x.name)}${x.phone ? ` · ${esc(x.phone)}` : ''}${x.enabled ? ' · IA ligada' : ''}</option>`).join('')}</select>
+            <label class="toggle-row" style="margin:0 0 0 auto;border:0;padding:0;gap:10px"><span><b>A IA atende este número</b></span>
+              <span class="switch"><input type="checkbox" id="enabled" ${b.enabled ? 'checked' : ''} /><span></span></span></label>
+          </div>
+          <p class="muted small" style="margin:12px 0 0">Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
+        </div>
+
+        <div class="card" style="padding:18px;margin-bottom:16px">
+          <div style="display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap">
+            <div style="flex:1;min-width:240px">
+              <h3 style="margin:0 0 4px">1. Aprender com as conversas</h3>
+              <div class="muted small">${b.learned_msgs ? `Já leu ${msgs(b.learned_msgs)}${b.learned_at ? ` · última vez ${timeLabel(b.learned_at)}` : ''}.` : 'Ainda não leu nenhuma conversa deste número.'}
+                ${b.pending ? ` ${b.pending === 1 ? '1 mensagem nova' : `${fmt(b.pending)} mensagens novas`} para ler.` : ''}
+                ${b.kind === 'cloud' ? ' Números da API oficial não liberam conversas antigas: ela aprende com as que chegarem.' : ' Na primeira vez ela também importa as conversas antigas do celular.'}
+                Depois, ela lê as conversas novas sozinha uma vez por dia.</div>
+              <div class="muted small" style="margin-top:4px">Custo: ${fmt(data.learn_cost)} tokens a cada 100 mensagens lidas · ${fmt(data.reply_cost)} tokens por resposta.</div>
+            </div>
+            <button class="btn btn-primary" id="learn" ${busy || !data.configured ? 'disabled' : ''}>${icon('sparkle')} ${b.learned_msgs ? 'Aprender de novo' : 'Aprender com as conversas'}</button>
+          </div>
+          <div id="job">${jobLine(b.job)}</div>
+        </div>
+
+        <div class="card" style="padding:18px;margin-bottom:16px">
+          <h3 style="margin:0 0 4px">2. O que ela sabe sobre o seu negócio</h3>
+          <div class="muted small" style="margin-bottom:10px">Confira e corrija. Pode escrever o que quiser aqui: preços, produtos, regras. É isso que a IA usa para responder.</div>
+          <textarea class="input" id="knowledge" rows="16" style="min-height:340px;resize:vertical" maxlength="40000" placeholder="Depois de aprender, o conhecimento aparece aqui. Você também pode escrever à mão.">${esc(b.knowledge)}</textarea>
+          <div class="field" style="margin-top:14px"><label>Orientações para a IA (opcional)</label>
+            <textarea class="input" id="instructions" rows="3" style="min-height:76px;resize:vertical" maxlength="4000" placeholder="Ex.: sempre ofereça o kit completo; não dê desconto; chame o cliente pelo nome.">${esc(b.instructions)}</textarea></div>
+          <div class="field"><label>Avisar dúvidas no WhatsApp (opcional)</label>
+            <input class="input" id="notify" inputmode="tel" maxlength="20" placeholder="ex.: 5571999999999" value="${esc(b.notify_phone)}" style="max-width:260px" />
+            <div class="hint">Quando a IA não souber responder, ela manda a dúvida para este número. A dúvida também aparece na aba Dúvidas.</div></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="save">${icon('save')} Salvar</button>
+            <button class="btn" id="test" ${!data.configured ? 'disabled' : ''}>${icon('chat')} Testar uma pergunta</button>
+            <button class="btn" id="flow" ${!data.configured || !b.knowledge.trim() ? 'disabled' : ''}>${icon('flow')} Gerar fluxo de boas-vindas</button>
+          </div>
+        </div>`;
+
+      $('#conn').onchange = (e) => {
+        if (dirty && !confirm('Há mudanças não salvas no conhecimento. Trocar de número mesmo assim?')) return void (e.target.value = cid);
+        dirty = false;
+        cid = Number(e.target.value);
+        render();
+      };
+      ['#knowledge', '#instructions', '#notify'].forEach((s) => ($(s).oninput = () => (dirty = true)));
+      $('#enabled').onchange = async (e) => {
+        try {
+          Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { enabled: e.target.checked } }));
+          toast(b.enabled ? 'A IA passou a atender este número.' : 'A IA parou de atender este número.');
+        } catch (err) {
+          e.target.checked = !e.target.checked;
+          toast(err.message, 'error');
+        }
+      };
+      $('#save').onclick = async () => {
+        try {
+          Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { knowledge: $('#knowledge').value, instructions: $('#instructions').value, notify_phone: $('#notify').value } }));
+          dirty = false;
+          toast('Salvo.');
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+      $('#learn').onclick = async () => {
+        if (dirty) return toast('Salve o conhecimento antes de aprender de novo.', 'error');
+        try {
+          await api(`/ai/brains/${cid}/learn`, { method: 'POST', body: {} });
+          b.job = { step: b.kind === 'cloud' ? 'learn' : 'import', done: 0, total: 0 };
+          render();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+      $('#test').onclick = () =>
+        modal({
+          title: 'Testar a IA',
+          wide: true,
+          body: `<div class="field"><label>Mensagem do cliente</label><textarea class="input" name="text" rows="3" style="min-height:76px" placeholder="Ex.: quanto custa o bronzeamento a jato?"></textarea>
+            <div class="hint">Usa o conhecimento salvo. Nada é enviado para ninguém.</div></div><div id="testOut"></div>`,
+          confirm: 'Perguntar',
+          onConfirm: async (f) => {
+            const out = f.closest('.modal').querySelector('#testOut');
+            out.innerHTML = '<div class="loading">Pensando…</div>';
+            const r = await api(`/ai/brains/${cid}/test`, { method: 'POST', body: { text: f.text.value } });
+            const label = { responder: 'Responderia', perguntar_atendente: 'Perguntaria para a equipe', transferir: 'Passaria para um atendente' }[r.acao] || r.acao;
+            out.innerHTML = `<div class="ai-test"><div class="muted small">${esc(label)}</div><div class="bubble">${esc(r.resposta).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>')}</div>
+              ${r.duvida ? `<div class="muted small" style="margin-top:8px">Dúvida para a equipe: <b>${esc(r.duvida)}</b></div>` : ''}</div>`;
+            return 'keep'; // mantém aberto para testar outras perguntas
+          },
+        });
+      $('#flow').onclick = async () => {
+        const btn = $('#flow');
+        btn.disabled = true;
+        btn.innerHTML = `${icon('hourglass')} Montando…`;
+        try {
+          const f = await api(`/ai/brains/${cid}/flow`, { method: 'POST', body: {} });
+          toast(`Fluxo "${f.name}" criado como rascunho. Confira e ative em Automações.`);
+          ctx.navigate(`/app/automacoes/${f.id}`);
+        } catch (err) {
+          toast(err.message, 'error');
+          btn.disabled = false;
+          btn.innerHTML = `${icon('flow')} Gerar fluxo de boas-vindas`;
+        }
+      };
+    }
+
+    function renderQuestions() {
+      const open = questions.filter((q) => q.status === 'open');
+      if (!open.length) {
+        $('#body').innerHTML = `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('check')}</div>
+          <h3>Nenhuma dúvida pendente</h3><div class="small">Quando a IA não souber responder um cliente, a pergunta aparece aqui. A sua resposta vai para o cliente e fica guardada no conhecimento.</div></div></div></div>`;
+        return;
+      }
+      $('#body').innerHTML = open.map((q) => `
+        <div class="card ai-q" data-id="${q.id}" style="padding:16px;margin-bottom:12px">
+          <div class="muted small">${q.contact ? `<a href="/app/conversas/${q.contact.id}" data-link>${esc(contactName(q.contact))}</a> · ` : ''}${timeLabel(q.created_at)}</div>
+          ${q.client_text ? `<div class="small" style="margin:6px 0">Cliente: “${esc(q.client_text)}”</div>` : ''}
+          <div style="margin:6px 0 10px"><b>${esc(q.question)}</b></div>
+          <textarea class="input" rows="2" style="min-height:64px;resize:vertical" placeholder="Sua resposta (a IA repassa ao cliente e aprende)"></textarea>
+          <div style="display:flex;gap:8px;margin-top:8px">
+            <button class="btn btn-primary btn-sm" data-answer>${icon('send')} Responder</button>
+            <button class="btn btn-ghost btn-sm" data-dismiss>Descartar</button>
+          </div>
+        </div>`).join('');
+      root.querySelectorAll('.ai-q').forEach((el) => {
+        const id = el.dataset.id;
+        el.querySelector('[data-answer]').onclick = async (e) => {
+          const answer = el.querySelector('textarea').value.trim();
+          if (!answer) return toast('Escreva a resposta.', 'error');
+          e.target.disabled = true;
+          try {
+            await api(`/ai/questions/${id}/answer`, { method: 'POST', body: { answer } });
+            toast('Respondido. A IA avisou o cliente e guardou a informação.');
+            await loadQuestions();
+          } catch (err) {
+            e.target.disabled = false;
+            toast(err.message, 'error');
+          }
+        };
+        el.querySelector('[data-dismiss]').onclick = async () => {
+          try {
+            await api(`/ai/questions/${id}/dismiss`, { method: 'POST', body: {} });
+            await loadQuestions();
+          } catch (err) {
+            toast(err.message, 'error');
+          }
+        };
+      });
+    }
+
+    function render() {
+      paintTabs();
+      if (tab === 'questions') return renderQuestions();
+      if (data) renderBrain();
+    }
+
+    async function loadBrains() {
+      if (agent) return;
+      data = await api('/ai/brains');
+    }
+    async function loadQuestions() {
+      questions = await api('/ai/questions');
+      render();
+    }
+    Promise.all([loadBrains(), api('/ai/questions').then((q) => (questions = q))])
+      .then(render)
+      .catch((err) => ($('#body').innerHTML = `<div class="card"><div class="empty small">${esc(err.message)}</div></div>`));
+
+    return {
+      onEvent(name, d) {
+        if (name === 'ai' && data) {
+          const b = data.brains.find((x) => x.connection_id === d.connection_id);
+          if (!b) return;
+          b.job = d.job;
+          if (d.job?.step === 'done' || d.job?.step === 'error') {
+            // Recarrega o conhecimento novo (sem apagar o que a pessoa está digitando).
+            if (dirty) return void (tab === 'brain' && b.connection_id === cid && ($('#job').innerHTML = jobLine(b.job)));
+            loadBrains().then(render).catch(() => {});
+          } else if (tab === 'brain' && b.connection_id === cid && $('#job')) {
+            $('#job').innerHTML = jobLine(b.job);
+            $('#learn').disabled = true;
+          }
+        }
+        if (name === 'ai_question') loadQuestions().catch(() => {});
+      },
+    };
+  },
+};

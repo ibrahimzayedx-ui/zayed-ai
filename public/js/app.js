@@ -1,26 +1,28 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612132358';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612132358';
-import { canUse, lockedFeature } from './plan.js?v=202612132358';
-import overview from './pages/overview.js?v=202612132358';
-import chats from './pages/chats.js?v=202612132358';
-import contacts from './pages/contacts.js?v=202612132358';
-import flows from './pages/flows.js?v=202612132358';
-import editor from './pages/editor.js?v=202612132358';
-import flowDefaults from './pages/flowDefaults.js?v=202612132358';
-import metrics from './pages/metrics.js?v=202612132358';
-import orders from './pages/orders.js?v=202612132358';
-import config from './pages/config.js?v=202612132358';
-import referral from './pages/referral.js?v=202612132358';
-import news from './pages/news.js?v=202612132358';
-import help from './pages/help.js?v=202612132358';
-import admin from './pages/admin.js?v=202612132358';
-import { checkout, lockedPage } from './pages/billing.js?v=202612132358';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612140938';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612140938';
+import { canUse, lockedFeature } from './plan.js?v=202612140938';
+import overview from './pages/overview.js?v=202612140938';
+import chats from './pages/chats.js?v=202612140938';
+import contacts from './pages/contacts.js?v=202612140938';
+import flows from './pages/flows.js?v=202612140938';
+import editor from './pages/editor.js?v=202612140938';
+import flowDefaults from './pages/flowDefaults.js?v=202612140938';
+import metrics from './pages/metrics.js?v=202612140938';
+import orders from './pages/orders.js?v=202612140938';
+import config from './pages/config.js?v=202612140938';
+import referral from './pages/referral.js?v=202612140938';
+import news from './pages/news.js?v=202612140938';
+import help from './pages/help.js?v=202612140938';
+import admin from './pages/admin.js?v=202612140938';
+import aiPage from './pages/ai.js?v=202612140938';
+import { checkout, lockedPage } from './pages/billing.js?v=202612140938';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
   { path: '/app', label: 'Visão geral', icon: 'trend', admin: true },
   { path: '/app/automacoes', label: 'Automações', icon: 'flow', admin: true, feature: 'flows' },
+  { path: '/app/ia', label: 'Atendente IA', icon: 'sparkle', feature: 'ai_agent' },
   { path: '/app/conversas', label: 'Chat ao vivo', icon: 'chat', badge: 'unread' },
   { path: '/app/contatos', label: 'Contatos', icon: 'contact' },
   { path: '/app/configuracoes/conexoes', label: 'Conexões', icon: 'wifi', admin: true },
@@ -48,6 +50,7 @@ const ROUTES = [
   { re: /^\/app\/automacoes\/?$/, page: flows, admin: true, feature: 'flows' },
   { re: /^\/app\/automacoes\/padrao\/?$/, page: flowDefaults, admin: true, feature: 'flows' },
   { re: /^\/app\/automacoes\/(\d+)\/?$/, page: editor, admin: true, mini: true, feature: 'flows' },
+  { re: /^\/app\/ia\/?$/, page: aiPage, feature: 'ai_agent' },
   { re: /^\/app\/indique\/?$/, page: referral, admin: true },
   { re: /^\/app\/novidades\/?$/, page: news },
   { re: /^\/app\/ajuda\/?$/, page: help },
@@ -496,6 +499,12 @@ function boot() {
       refreshAlerts();
     },
     webhook: (d) => current?.onEvent?.('webhook', d),
+    ai: (d) => current?.onEvent?.('ai', d),
+    // A IA não soube responder um cliente: avisa quem estiver em qualquer tela.
+    ai_question: (d) => {
+      current?.onEvent?.('ai_question', d);
+      if (d.question?.status === 'open' && !location.pathname.endsWith('/ia')) toast(`🤖 A IA tem uma dúvida: ${d.question.question}`);
+    },
     wa: (d) => {
       state.wa = d;
       refreshAlerts();

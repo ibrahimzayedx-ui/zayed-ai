@@ -1968,3 +1968,14 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .svc-tag.bot { background: rgba(167, 139, 250, .16); color: #a78bfa; }
 [data-theme="light"] .svc-tag.bot { color: #6d28d9; }
 
+
+/* Atendente IA */
+.ai-job { margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-3); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.ai-job.ok, .ai-job.err { flex-direction: row; align-items: center; }
+.ai-job.ok { background: var(--accent-soft); color: var(--accent-strong); }
+.ai-job.err { background: var(--danger-soft); color: var(--danger); }
+.ai-job .bar { height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.ai-job .bar span { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+.ai-test { margin-top: 12px; }
+.ai-test .bubble { margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface-3); line-height: 1.45; }
+#knowledge { font-family: inherit; line-height: 1.5; }

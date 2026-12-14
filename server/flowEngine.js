@@ -23,6 +23,7 @@ import { planActive, planAllows, requireFeature } from './billing.js';
 import { sendToContact, sendMediaToContact, autoAssign } from './chat.js';
 import { addTags, removeTags, hasTag, getFields, setField, updateContact, parseTags } from './leads.js';
 import { execStart, execVisit, execNodeError, execSet, execStop, execFail } from './metrics.js';
+import { aiHandles, scheduleReply } from './ai.js';
 
 const MAX_STEPS = 80;
 const INLINE_WAIT_SECONDS = 20; // pausas até isso rodam na hora; maiores ficam agendadas
@@ -109,6 +110,7 @@ function activeFlows(userId) {
 
 /** Há automação ligada que responde neste número? (para mostrar "Robô atendendo" nas conversas). */
 export function botCovers(userId, connectionId) {
+  if (connectionId && db.prepare('SELECT 1 FROM ai_brains WHERE connection_id = ? AND enabled = 1').get(connectionId)) return true;
   return activeFlows(userId).some((f) => {
     const st = startNode(parseGraph(f));
     return st && trigger(st) !== 'manual' && (!Number(st.data?.connection_id) || !connectionId || Number(st.data.connection_id) === connectionId);
@@ -137,6 +139,14 @@ function pickFlow(userId, text, { exactOnly = false, isNew = false, connectionId
   // Sem escolha: o fluxo com estrela do número; um padrão de "todos os números" cobre os que não têm.
   const defaults = flows.filter((x) => x.flow.is_default && trigger(x.start) !== 'manual');
   return (defaults.find((x) => connectionId && Number(x.start.data?.connection_id) === connectionId) || defaults.find((x) => !Number(x.start.data?.connection_id)))?.flow || null;
+}
+
+/** Fluxo cuja palavra-chave aparece na mensagem (com a IA ligada, só esses fluxos ainda disparam sozinhos). */
+function keywordFlow(userId, text, connectionId) {
+  return activeFlows(userId)
+    .map((f) => ({ flow: f, start: startNode(parseGraph(f)) }))
+    .filter((x) => x.start && trigger(x.start) === 'keyword' && (!Number(x.start.data?.connection_id) || !connectionId || Number(x.start.data.connection_id) === connectionId))
+    .find((x) => matchesStart(x.start, text))?.flow || null;
 }
 
 // ---------- execução salva (quando o fluxo espera algo) ----------
@@ -491,8 +501,14 @@ async function processMessage(userId, contact, text, { testFlowId, isNew } = {})
   if (!testFlowId && contact.connection_id && db.prepare('SELECT paused FROM connections WHERE id = ?').get(contact.connection_id)?.paused) return;
   // Sem plano ativo o robô não responde (o simulador continua funcionando para testar).
   if (!testFlowId && !planActive(userId)) return;
-  if (!testFlowId && !planAllows(userId, 'flows')) return; // plano sem fluxos de automação
   const run = db.prepare('SELECT * FROM flow_runs WHERE contact_id = ?').get(contact.id);
+  // Atendente com IA ligado neste número: responde tudo, menos as palavras-chave de fluxos e os fluxos em andamento.
+  let forced = null;
+  if (!testFlowId && !run && aiHandles(userId, contact)) {
+    forced = planAllows(userId, 'flows') ? keywordFlow(userId, text, contact.connection_id) : null;
+    if (!forced) return void scheduleReply(userId, contact.id);
+  }
+  if (!testFlowId && !planAllows(userId, 'flows')) return; // plano sem fluxos de automação
 
   // No teste do editor, qualquer mensagem inicia o fluxo aberto (mesmo pausado).
   const testFlow = testFlowId ? getFlowRow(userId, testFlowId) : null;
@@ -507,7 +523,7 @@ async function processMessage(userId, contact, text, { testFlowId, isNew } = {})
     endRun(contact.id);
   }
 
-  const flow = testFlow || pickFlow(userId, text, { isNew, connectionId: contact.connection_id });
+  const flow = testFlow || forced || pickFlow(userId, text, { isNew, connectionId: contact.connection_id });
   if (!flow) return;
   const ctx = contextFor(userId, contact, flow, !!testFlow);
   await execute(ctx, startNode(ctx.graph));

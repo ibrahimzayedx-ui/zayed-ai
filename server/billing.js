@@ -124,7 +124,9 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Saldo da MiniMax informado na última recarga (o sistema desconta o uso a partir daí) e limites dos avisos.
   minimax_balance: 0, minimax_balance_at: '', minimax_low: 20, eleven_low_pct: 10,
   // Programa de parceiros: % de comissão sobre a primeira assinatura paga do indicado.
-  aff_pct: 20 };
+  aff_pct: 20,
+  // Atendente com IA (Claude): chave da Anthropic e quanto cada uso desconta do saldo de tokens da conta.
+  anthropic_key: '', ai_reply_cost: 100, ai_learn_cost: 200 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -191,6 +193,7 @@ export const PLAN_FEATURES = {
   file: 'Envio de arquivos',
   ai_voice: 'Vozes com IA',
   voice_clone: 'Clonagem de voz',
+  ai_agent: 'Atendente com IA',
 };
 const ALL_FEATURES = Object.fromEntries(Object.keys(PLAN_FEATURES).map((k) => [k, true]));
 const planFeatureMap = (p) => {
@@ -296,19 +299,19 @@ function ledger(userId, delta, kind, note = '') {
 }
 
 /** Confere se dá para gastar (sem gastar). */
-export function canSpend(accountId, n, what = 'isso') {
+export function canSpend(accountId, n, what = 'isso', { needVoice = true } = {}) {
   const st = billingState(accountId);
   if (st.unlimited) return st;
   if (!st.active) throw fail(402, `Seu plano não está ativo. Assine um plano para usar ${what}.`);
-  if (!st.limits.voice) throw fail(402, `Seu plano não inclui voz com IA. Mude para um plano com voz para usar ${what}.`);
+  if (needVoice && !st.limits.voice) throw fail(402, `Seu plano não inclui voz com IA. Mude para um plano com voz para usar ${what}.`);
   if (st.tokens.total < n) throw fail(402, `Tokens insuficientes: precisa de ${n.toLocaleString('pt-BR')} e você tem ${st.tokens.total.toLocaleString('pt-BR')}. Compre mais em Configurações › Créditos.`);
   return st;
 }
 
 /** Desconta tokens (primeiro os do plano, depois os extras). O dono da plataforma não gasta. */
-export function spendTokens(accountId, n, kind, note) {
+export function spendTokens(accountId, n, kind, note, { needVoice = true } = {}) {
   n = Math.max(0, Math.ceil(n));
-  const st = canSpend(accountId, n, note || 'a voz');
+  const st = canSpend(accountId, n, note || 'a voz', { needVoice });
   if (st.unlimited || !n) return;
   const fromPlan = Math.min(st.tokens.plan, n);
   db.prepare('UPDATE users SET plan_tokens = plan_tokens - ?, extra_tokens = extra_tokens - ? WHERE id = ?').run(fromPlan, n - fromPlan, accountId);
@@ -797,6 +800,7 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
   res.json({
     me_principal: isPrincipal(req.user),
     settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY,
+      anthropic_key: undefined, anthropic_key_hint: p.anthropic_key ? `••••${p.anthropic_key.slice(-4)}` : '', anthropic_env: !!process.env.ANTHROPIC_API_KEY,
       minimax_key: undefined, minimax_key_hint: p.minimax_key ? `••••${p.minimax_key.slice(-4)}` : '', minimax_env: !!process.env.MINIMAX_API_KEY },
     payment: {
       mercadopago: !!MP_TOKEN(),
@@ -838,6 +842,9 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.extra_number_price !== undefined) setPlatform('extra_number_cents', int(Number(String(b.extra_number_price).replace(',', '.')) * 100, 0, 1e7));
   if (b.eleven_key !== undefined) setPlatform('eleven_key', String(b.eleven_key).trim().slice(0, 200));
   if (b.minimax_key !== undefined) setPlatform('minimax_key', String(b.minimax_key).trim().slice(0, 600));
+  if (b.anthropic_key !== undefined) setPlatform('anthropic_key', String(b.anthropic_key).trim().slice(0, 300));
+  if (b.ai_reply_cost !== undefined) setPlatform('ai_reply_cost', int(b.ai_reply_cost, 0, 1e6));
+  if (b.ai_learn_cost !== undefined) setPlatform('ai_learn_cost', int(b.ai_learn_cost, 0, 1e6));
   if (b.clone_provider !== undefined) setPlatform('clone_provider', b.clone_provider === 'minimax' ? 'minimax' : 'eleven');
   const dec = (v, max) => Math.min(max, Math.max(0, Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));
   if (b.cost_eleven_1k !== undefined) setPlatform('cost_eleven_1k', dec(b.cost_eleven_1k, 1000));

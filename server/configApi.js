@@ -60,8 +60,10 @@ configRouter.get('/alerts', (req, res) => {
   const conns = wa.listConnections(req.user.id);
   const flows = db.prepare('SELECT graph FROM flows WHERE user_id = ? AND active = 1 AND archived = 0').all(req.user.id);
   const chosen = Object.fromEntries(db.prepare('SELECT c.id, c.default_flow_id FROM connections c JOIN flows f ON f.id = c.default_flow_id AND f.active = 1 AND f.archived = 0 WHERE c.user_id = ?').all(req.user.id).map((r) => [r.id, r.default_flow_id]));
+  // Número com o Atendente IA ligado também responde sozinho.
+  const aiOn = new Set(db.prepare('SELECT connection_id FROM ai_brains WHERE user_id = ? AND enabled = 1').all(req.user.id).map((r) => r.connection_id));
   const covers = (cid) =>
-    !!chosen[cid] || flows.some((f) => {
+    aiOn.has(cid) || !!chosen[cid] || flows.some((f) => {
       const st = startOf(f.graph);
       const fc = Number(st?.data?.connection_id) || 0;
       return st && st.data?.trigger !== 'manual' && (!fc || fc === cid);

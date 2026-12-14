@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612132358';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612132358';
-import { locale } from '../i18n.js?v=202612132358';
+import { api, url, query, apiUrl } from '../api.js?v=202612140938';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612140938';
+import { locale } from '../i18n.js?v=202612140938';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -243,6 +243,15 @@ export default {
             <input class="input" type="password" autocomplete="off" name="eleven_key" placeholder="${s.eleven_key_hint ? 'Deixe vazio para manter' : 'sk_…'}" /></div>
           <div class="field"><label>Chave da MiniMax (clonagem) ${s.minimax_key_hint ? `(atual: ${esc(s.minimax_key_hint)})` : s.minimax_env ? '(usando a do .env)' : '(não configurada)'}</label>
             <input class="input" type="password" autocomplete="off" name="minimax_key" placeholder="${s.minimax_key_hint ? 'Deixe vazio para manter' : 'chave da API da MiniMax'}" /></div>
+        </div>
+        <h2>Atendente com IA</h2>
+        <p class="muted small">A IA (Claude, da Anthropic) aprende com as conversas de cada número e responde os clientes. Uma chave só, da sua conta na Anthropic (console.anthropic.com › API Keys): os clientes gastam os tokens da conta deles. Libere por plano em Planos › Funções liberadas.</p>
+        <div class="grid-2">
+          <div class="field"><label>Chave da Anthropic ${s.anthropic_key_hint ? `(atual: ${esc(s.anthropic_key_hint)})` : s.anthropic_env ? '(usando a do .env)' : '(não configurada)'}</label>
+            <input class="input" type="password" autocomplete="off" name="anthropic_key" placeholder="${s.anthropic_key_hint ? 'Deixe vazio para manter' : 'sk-ant-…'}" /></div>
+          <div></div>
+          <div class="field"><label>Tokens por resposta da IA</label><input class="input" type="number" min="0" name="ai_reply_cost" value="${s.ai_reply_cost}" /><span class="hint">Descontado a cada mensagem que a IA manda para um cliente.</span></div>
+          <div class="field"><label>Tokens a cada 100 mensagens lidas</label><input class="input" type="number" min="0" name="ai_learn_cost" value="${s.ai_learn_cost}" /><span class="hint">Quando a IA aprende com as conversas de um número.</span></div>
         </div>
         <h2>Pagamento</h2>
         <div class="notice">${icon(d.payment.mercadopago ? 'check' : 'alert')}<span>${d.payment.mercadopago
@@ -657,6 +666,8 @@ export default {
           trial_hours: f.trial_hours.value, trial_plan_id: Number(f.trial_plan_id.value), trial_tokens: f.trial_tokens.value, clone_cost: f.clone_cost.value, extra_number_price: f.extra_number_price.value,
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
           ...(f.minimax_key.value.trim() ? { minimax_key: f.minimax_key.value.trim() } : {}),
+          ...(f.anthropic_key.value.trim() ? { anthropic_key: f.anthropic_key.value.trim() } : {}),
+          ai_reply_cost: f.ai_reply_cost.value, ai_learn_cost: f.ai_learn_cost.value,
         } });
         toast('Ajustes salvos.');
         await load();

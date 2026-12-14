@@ -404,6 +404,38 @@ function tipoMidia(type) {
   return { image: 'imagem', video: 'vídeo', ptt: 'áudio', audio: 'áudio', document: 'documento', sticker: 'figurinha', location: 'localização' }[type] || type || 'mídia';
 }
 
+/**
+ * Conversas antigas que já estão no WhatsApp deste número (só conexão por QR Code; a API oficial
+ * da Meta não entrega mensagens antigas). Devolve [{ chatId, name, messages: [{ id, fromMe, body, t }] }].
+ */
+export async function fetchHistory(cid, { maxChats = 300, perChat = 150, onProgress } = {}) {
+  if (FAKE) return [];
+  const row = connRow(cid);
+  if (row?.kind === 'cloud') throw Object.assign(new Error('Números da API oficial da Meta não liberam as conversas antigas. A IA aprende com as conversas que chegarem daqui em diante.'), { status: 409 });
+  const s = state(cid);
+  if (!s.client || s.status !== 'connected') throw Object.assign(new Error('Conecte este número para importar as conversas antigas.'), { status: 409 });
+  const chats = ((await withTimeout(s.client.listChats({ onlyUsers: true, count: maxChats }), 60000)) || [])
+    .map((c) => ({ c, id: idOf(c.id) }))
+    .filter((x) => x.id && /@(c\.us|lid)$/.test(x.id));
+  const out = [];
+  for (let i = 0; i < chats.length; i++) {
+    const { c, id } = chats[i];
+    const msgs = (await withTimeout(s.client.getMessages(id, { count: perChat }).catch(() => []), 30000)) || [];
+    const messages = msgs
+      .filter((m) => m && !IGNORED_TYPES.has(m.type) && !m.isGroupMsg)
+      .map((m) => ({
+        id: idOf(m.id),
+        fromMe: !!m.fromMe,
+        t: Number(m.t) || 0,
+        body: m.type === 'chat' ? String(m.body || '') : `[${tipoMidia(m.type)}]${m.caption ? `\n${m.caption}` : ''}`,
+      }))
+      .filter((m) => m.id && m.body.trim());
+    if (messages.length) out.push({ chatId: id, name: c.contact?.pushname || c.contact?.name || c.name || null, messages });
+    onProgress?.(i + 1, chats.length);
+  }
+  return out;
+}
+
 function cleanup(cid) {
   const s = state(cid);
   const { client, browser } = s;

@@ -120,6 +120,7 @@ const AGENT_ALLOWED = [
   ['POST', /^\/transfers\/\d+\/(seen|accept|reject)$/],
   ['POST', /^\/me\/photo$/], ['DELETE', /^\/me\/photo$/], // a própria foto
   ['DELETE', /^\/messages\/\d+$/],
+  ['GET', /^\/ai\/questions$/], ['POST', /^\/ai\/questions\/\d+\/(answer|dismiss)$/], // dúvidas da IA
 ];
 
 export function roleGuard(req, res, next) {
