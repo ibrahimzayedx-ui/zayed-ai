@@ -89,22 +89,9 @@ api.post('/whatsapp/disconnect', wrap(async (req, res) => {
   res.json(wa.getStatus(req.user.id));
 }));
 
-/**
- * Pessoa da equipe começa com o chat limpo: só vê o que chegou depois que entrou na equipe.
- * Conversa transferida para ela (ou que ela assumiu) vem com todo o histórico.
- * Devolve a data de corte, ou null quando não há corte (o dono, ou a conversa é dela).
- */
-function historyFrom(req, c) {
-  if (req.role === 'owner' || !req.member?.created_at) return null;
-  if (c && c.assigned_to === req.member.id) return null;
-  return req.member.created_at;
-}
-
-/** Atendente com "ver só as minhas" não abre conversa de outra pessoa; quem entrou depois não vê conversa antiga. */
+/** Atendente com "ver só as minhas" não abre conversa de outra pessoa. Todo mundo vê o histórico inteiro. */
 function canSee(req, c) {
   if (!c) return false;
-  const cut = historyFrom(req, c);
-  if (cut && !(c.last_message_at && c.last_message_at >= cut)) return false;
   if (req.role !== 'agent' || getSettings(req.user.id).agents_see_all) return true;
   return !c.assigned_to || c.assigned_to === req.member.id;
 }
@@ -144,13 +131,12 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
   const contact = getContact(req.user.id, req.params.id);
   if (!canSee(req, contact)) throw fail(404, 'Conversa não encontrada.');
   const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
-  const cut = historyFrom(req, contact) || '0000'; // pessoa nova na equipe: só o que chegou depois que entrou
   const rows = db
-    .prepare('SELECT * FROM messages WHERE contact_id = ? AND id < ? AND created_at >= ? ORDER BY id DESC LIMIT 100')
-    .all(contact.id, before, cut);
+    .prepare('SELECT * FROM messages WHERE contact_id = ? AND id < ? ORDER BY id DESC LIMIT 100')
+    .all(contact.id, before);
   // Registros da equipe (transferências) do mesmo trecho da conversa.
   const list = rows.reverse();
-  const from = list.length === 100 ? list[0].created_at : cut; // ainda há mensagens mais antigas: só deste trecho
+  const from = list.length === 100 ? list[0].created_at : '0000'; // ainda há mensagens mais antigas: só deste trecho
   const until = req.query.before ? db.prepare('SELECT created_at FROM messages WHERE id = ?').get(before)?.created_at || '9999' : '9999';
   const who = db.prepare('SELECT name FROM users WHERE id = ?');
   const events = db.prepare("SELECT * FROM contact_events WHERE contact_id = ? AND kind <> 'transfer_req' AND created_at >= ? AND created_at < ? ORDER BY id")
@@ -513,8 +499,7 @@ api.get('/contacts', (req, res) => {
         ORDER BY COALESCE(last_message_at, created_at) DESC LIMIT 1000`
     )
     .all(req.user.id, q, q, q);
-  // Pessoa nova na equipe: só os leads que falaram depois que ela entrou (ou que são dela).
-  res.json(rows.filter((c) => { const cut = historyFrom(req, c); return !cut || (c.last_message_at || c.created_at) >= cut; }));
+  res.json(rows);
 });
 
 // Extensão do Chrome: acha o cliente da conversa aberta no WhatsApp Web (pelo telefone ou, sem ele, pelo nome).
