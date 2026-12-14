@@ -36,7 +36,7 @@ const memberOut = (u) => ({
   role: u.account_id ? u.role : 'owner',
   active: !!u.active,
   created_at: u.created_at,
-  sign_title: signTitle(u.sign_title),
+  sign_title: signTitle(u.sign_title, u.name),
   photo: u.photo_media || null,
   open_chats: db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE assigned_to = ?').get(u.id).n,
 });

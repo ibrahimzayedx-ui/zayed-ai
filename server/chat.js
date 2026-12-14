@@ -8,6 +8,7 @@ import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { handleIncoming, resetRun } from './flowEngine.js';
 import { getSettings } from './auth.js';
+import { tituloPeloNome } from './genero.js';
 import { requireFeature } from './billing.js';
 
 export const TEST_PHONE = 'simulador';
@@ -108,14 +109,15 @@ function quotedWaId(userId, contact, quotedId) {
 }
 
 export const SIGN_TITLES = ['Consultor', 'Consultora', 'Atendente'];
-export const signTitle = (t) => (SIGN_TITLES.includes(t) ? t : 'Consultor');
+// Quem ainda não escolheu como assina fica com Consultor ou Consultora conforme o primeiro nome.
+export const signTitle = (t, nome) => (SIGN_TITLES.includes(t) ? t : tituloPeloNome(nome));
 
 /** Assinatura: embaixo da mensagem do atendente, o cliente vê "Consultor Nome" (ou Consultora / Atendente, como a pessoa escolher). */
 function signed(userId, sentBy, text) {
   if (!sentBy || !getSettings(userId).signature) return text;
   const u = db.prepare('SELECT name, sign_title FROM users WHERE id = ?').get(sentBy);
   const name = String(u?.name || '').trim();
-  return name ? `${text}\n\n_${signTitle(u.sign_title)} ${name}_` : text;
+  return name ? `${text}\n\n_${signTitle(u.sign_title, name)} ${name}_` : text;
 }
 
 /** Envia uma mensagem a um contato (pelo WhatsApp, ou só registra se for o simulador). */
@@ -310,7 +312,7 @@ export async function introduceAgent(userId, contactId, memberId) {
     if (!u?.photo_media) return null;
     const first = String(u.name || '').trim();
     return await sendMediaToContact(userId, contactId, u.photo_media, {
-      caption: `Oi! A partir de agora quem vai te atender é ${signTitle(u.sign_title) === 'Consultora' ? 'a' : 'o'} ${signTitle(u.sign_title)} ${first}. 😊`,
+      caption: `Oi! A partir de agora quem vai te atender é ${signTitle(u.sign_title, u.name) === 'Consultora' ? 'a' : 'o'} ${signTitle(u.sign_title, u.name)} ${first}. 😊`,
       source: 'manual',
       sentBy: memberId,
     });

@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { tituloPeloNome } from './genero.js';
 
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -270,6 +271,15 @@ addColumn('contact_events', 'seen INTEGER NOT NULL DEFAULT 0'); // quem recebeu 
 addColumn('contact_events', 'after_msg INTEGER'); // última mensagem da conversa quando o registro foi feito (para ficar no lugar certo)
 addColumn('messages', 'sent_by INTEGER'); // membro da equipe que enviou
 addColumn('users', "sign_title TEXT");
+// Uma vez só: antes todo mundo começava como "Consultor". Quem tem nome feminino e ficou com esse padrão passa a Consultora.
+db.exec('CREATE TABLE IF NOT EXISTS app_flags (k TEXT PRIMARY KEY)');
+if (!db.prepare("SELECT 1 FROM app_flags WHERE k = 'sign_title_by_name'").get()) {
+  const fix = db.prepare("UPDATE users SET sign_title = 'Consultora' WHERE id = ?");
+  for (const u of db.prepare("SELECT id, name FROM users WHERE sign_title IS NULL OR sign_title = 'Consultor'").all()) {
+    if (tituloPeloNome(u.name) === 'Consultora') fix.run(u.id);
+  }
+  db.prepare("INSERT INTO app_flags (k) VALUES ('sign_title_by_name')").run();
+}
 addColumn('users', 'photo_media INTEGER'); // foto da pessoa da equipe (fica na biblioteca, escondida) // como assina no WhatsApp: Consultor, Consultora ou Atendente
 // Conversas de antes da etiqueta de atendimento: quem respondeu por último fica como responsável (se ainda em atendimento)
 // e como "atendido por". Só mexe onde está vazio.

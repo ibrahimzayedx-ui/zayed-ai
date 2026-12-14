@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'node:crypto';
 import { db, getSecret } from './db.js';
+import { tituloPeloNome } from './genero.js';
 import { isSuper, isPrincipal, startTrial, billingState } from './billing.js';
 
 const SECRET = getSecret();
@@ -65,7 +66,7 @@ export function publicUser(u) {
     email: u.email,
     created_at: u.created_at,
     photo: u.photo_media || null,
-    sign_title: ['Consultor', 'Consultora', 'Atendente'].includes(u.sign_title) ? u.sign_title : 'Consultor',
+    sign_title: ['Consultor', 'Consultora', 'Atendente'].includes(u.sign_title) ? u.sign_title : tituloPeloNome(u.name),
     role: u.account_id ? u.role : 'owner',
     role_label: ROLE_LABEL[u.account_id ? u.role : 'owner'],
     account_id: account.id,
