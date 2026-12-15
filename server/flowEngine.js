@@ -498,7 +498,10 @@ async function onDue(run) {
 async function processMessage(userId, contact, text, { testFlowId, isNew } = {}) {
   if (contact.bot_paused) return;
   // Robô desligado no número desta conversa (Configurações > Conexões): só a equipe responde.
-  if (!testFlowId && contact.connection_id && db.prepare('SELECT paused FROM connections WHERE id = ?').get(contact.connection_id)?.paused) return;
+  const cn = !testFlowId && contact.connection_id ? db.prepare('SELECT paused, wa_ai FROM connections WHERE id = ?').get(contact.connection_id) : null;
+  if (cn?.paused) return;
+  // A IA grátis do WhatsApp responde por este número (no app do celular): o robô não responde junto.
+  if (cn?.wa_ai) return;
   // Sem plano ativo o robô não responde (o simulador continua funcionando para testar).
   if (!testFlowId && !planActive(userId)) return;
   const run = db.prepare('SELECT * FROM flow_runs WHERE contact_id = ?').get(contact.id);

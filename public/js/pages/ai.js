@@ -1,6 +1,6 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612140958';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612140958';
+import { api, auth, query } from '../api.js?v=202612151255';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612151255';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -21,7 +21,7 @@ export default {
         <div class="page-head">
           <div>
             <h1>Atendente IA</h1>
-            <p>A IA lê as conversas do seu WhatsApp, aprende sobre o seu negócio (produtos, preços, como funciona, o que pode e o que não pode) e responde os clientes. Quando não sabe, pergunta para a equipe e guarda a resposta.</p>
+            <p>Coloque uma IA para responder seus clientes. A IA do WhatsApp já vem grátis no seu plano. Se quiser mais, o Atendente IA Zayed aprende com todas as suas conversas e pergunta para a equipe quando não sabe.</p>
           </div>
         </div>
         ${agent ? '' : `<div class="seg" id="tabs" style="margin-bottom:16px">
@@ -93,13 +93,61 @@ export default {
       root.querySelectorAll('[data-buy]').forEach((b) => (b.onclick = () => ctx.navigate(`/app/checkout?tipo=ia&id=${b.dataset.buy}`)));
     }
 
+    // IA grátis do WhatsApp (Business AI da Meta, no app do celular). Incluída em todos os planos.
+    function freeHtml(b) {
+      const cloud = b.kind === 'cloud';
+      return `<div class="card ai-free" style="padding:18px;margin-bottom:16px">
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <label class="muted small" for="conn">Número</label>
+          <select class="input" id="conn" style="max-width:320px">${data.brains.map((x) => `<option value="${x.connection_id}" ${x.connection_id === b.connection_id ? 'selected' : ''}>${esc(x.name)}${x.phone ? ` · ${esc(x.phone)}` : ''}${x.enabled ? ' · IA Zayed' : x.wa_ai ? ' · IA do WhatsApp' : ''}</option>`).join('')}</select>
+        </div>
+        <div class="ai-free-head">
+          <div class="ai-free-ico">${icon('whatsapp')}</div>
+          <div style="flex:1;min-width:220px">
+            <h3 style="margin:0">IA grátis do WhatsApp <span class="badge ok">Incluída no seu plano</span></h3>
+            <div class="muted small" style="margin-top:4px">O próprio WhatsApp Business tem uma IA que responde seus clientes, sem custo. Ela aprende com o seu catálogo e o perfil da empresa.</div>
+          </div>
+          <label class="toggle-row" style="margin:0;border:0;padding:0;gap:10px"><span><b>Este número usa a IA do WhatsApp</b></span>
+            <span class="switch"><input type="checkbox" id="waai" ${b.wa_ai ? 'checked' : ''} ${cloud ? 'disabled' : ''} /><span></span></span></label>
+        </div>
+        ${cloud ? `<div class="muted small" style="margin-top:10px">${icon('alert', 'mini')} Números da API oficial não usam o app WhatsApp Business, então a IA do WhatsApp não funciona neles.</div>` : `
+        ${b.wa_ai ? `<div class="alert-bar" style="margin-top:12px">${icon('check')} <span>Marcado: o robô do Zayed AI não responde neste número, para o cliente não receber resposta dupla. O chat ao vivo, a equipe e as etiquetas continuam funcionando.</span></div>` : ''}
+        <details class="ai-howto" ${b.wa_ai ? '' : 'open'}>
+          <summary>Como ligar a IA no celular</summary>
+          <ol>
+            <li>Atualize o <b>WhatsApp Business</b> no celular deste número e deixe o app em <b>português</b>.</li>
+            <li>Cadastre pelo menos <b>um produto ou serviço no Catálogo</b> (Ferramentas › Catálogo). Quanto mais completo o catálogo e o perfil da empresa, melhor ela responde.</li>
+            <li>Vá em <b>Ferramentas</b> e abra a opção de <b>IA / agente de IA</b> da empresa. Siga os passos do app e escolha se ela responde sozinha ou só sugere respostas.</li>
+            <li>Volte aqui e marque <b>"Este número usa a IA do WhatsApp"</b>.</li>
+          </ol>
+          <div class="muted small">A Meta está liberando essa IA aos poucos. Se a opção ainda não aparecer no seu app, ela deve chegar nas próximas atualizações. O nome do menu pode mudar um pouco de uma versão para outra.</div>
+        </details>`}
+      </div>`;
+    }
+
+    function bindTop(b) {
+      $('#conn').onchange = (e) => {
+        if (dirty && !confirm('Há mudanças não salvas no conhecimento. Trocar de número mesmo assim?')) return void (e.target.value = cid);
+        dirty = false;
+        cid = Number(e.target.value);
+        render();
+      };
+      const w = $('#waai');
+      if (w) w.onchange = async () => {
+        if (w.checked && b.enabled && !confirm('O Atendente IA Zayed está ligado neste número. Usar a IA do WhatsApp desliga o Atendente IA Zayed aqui. Continuar?')) return void (w.checked = false);
+        try {
+          Object.assign(b, await api(`/ai/whatsapp-ai/${cid}`, { method: 'PUT', body: { on: w.checked } }));
+          toast(b.wa_ai ? 'Pronto: a IA do WhatsApp responde por este número e o robô do Zayed fica quieto aqui.' : 'Desmarcado: o robô do Zayed volta a responder neste número.');
+          render();
+        } catch (err) {
+          w.checked = !w.checked;
+          toast(err.message, 'error');
+        }
+      };
+    }
+
     function renderBrain() {
       const locked = !data.unlimited && !data.credits;
-      // Nunca ativou: mostra só a oferta.
-      if (locked && !data.brains.some((x) => x.learned_msgs || x.knowledge.trim())) {
-        $('#body').innerHTML = offerHtml();
-        return bindBuy();
-      }
       if (!data.brains.length) {
         $('#body').innerHTML = `<div class="card"><div class="empty"><div><div class="icon-wrap">${icon('whatsapp')}</div>
           <h3>Conecte um número primeiro</h3><div class="small">A IA aprende com as conversas de cada número de WhatsApp.</div>
@@ -108,6 +156,14 @@ export default {
       }
       if (!brain()) cid = data.brains[0].connection_id;
       const b = brain();
+      const upHead = `<h2 class="ai-up-head">${icon('sparkle')} Atendente IA Zayed <span class="badge">Upgrade</span></h2>
+        <p class="muted small" style="margin:-4px 0 14px">Quer mais que a IA do WhatsApp? A nossa IA lê todo o histórico de conversas, aprende como você responde, pergunta para a equipe quando não sabe e monta fluxos.</p>`;
+      // Nunca ativou o Zayed: mostra a IA grátis e a oferta do upgrade.
+      if (locked && !data.brains.some((x) => x.learned_msgs || x.knowledge.trim())) {
+        $('#body').innerHTML = freeHtml(b) + upHead + offerHtml();
+        bindBuy();
+        return bindTop(b);
+      }
       const busy = b.job && (b.job.step === 'import' || b.job.step === 'learn');
       const warn = !data.configured
         ? `<div class="alert-bar" style="margin-bottom:16px">${icon('alert')} A IA ainda não foi ativada na plataforma. ${auth.user?.is_super ? 'Coloque a chave da Anthropic em Administração › Ajustes.' : 'Fale com o suporte do Zayed AI.'}</div>`
@@ -119,16 +175,16 @@ export default {
           <div id="morePacks" hidden style="flex-basis:100%;margin-top:12px">${packsHtml()}</div>
         </div>`;
       $('#body').innerHTML = `
+        ${freeHtml(b)}
+        ${upHead}
         ${warn}
         ${balance}
         <div class="card" style="padding:18px;margin-bottom:16px">
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-            <label class="muted small" for="conn">Número</label>
-            <select class="input" id="conn" style="max-width:320px">${data.brains.map((x) => `<option value="${x.connection_id}" ${x.connection_id === cid ? 'selected' : ''}>${esc(x.name)}${x.phone ? ` · ${esc(x.phone)}` : ''}${x.enabled ? ' · IA ligada' : ''}</option>`).join('')}</select>
-            <label class="toggle-row" style="margin:0 0 0 auto;border:0;padding:0;gap:10px"><span><b>A IA atende este número</b></span>
+            <label class="toggle-row" style="margin:0 0 0 auto;border:0;padding:0;gap:10px"><span><b>O Atendente IA Zayed atende este número</b></span>
               <span class="switch"><input type="checkbox" id="enabled" ${b.enabled && !locked ? 'checked' : ''} ${locked ? 'disabled' : ''} /><span></span></span></label>
           </div>
-          <p class="muted small" style="margin:12px 0 0">Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
+          <p class="muted small" style="margin:12px 0 0">${b.wa_ai ? 'Ligar aqui desmarca a IA do WhatsApp neste número (desligue também no app do celular). ' : ''}Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
 
         <div class="card" style="padding:18px;margin-bottom:16px">
@@ -163,18 +219,14 @@ export default {
         </div>`;
 
       bindBuy();
+      bindTop(b);
       if ($('#more')) $('#more').onclick = () => ($('#morePacks').hidden = !$('#morePacks').hidden);
-      $('#conn').onchange = (e) => {
-        if (dirty && !confirm('Há mudanças não salvas no conhecimento. Trocar de número mesmo assim?')) return void (e.target.value = cid);
-        dirty = false;
-        cid = Number(e.target.value);
-        render();
-      };
       ['#knowledge', '#instructions', '#notify'].forEach((s) => ($(s).oninput = () => (dirty = true)));
       $('#enabled').onchange = async (e) => {
         try {
           Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { enabled: e.target.checked } }));
           toast(b.enabled ? 'A IA passou a atender este número.' : 'A IA parou de atender este número.');
+          render();
         } catch (err) {
           e.target.checked = !e.target.checked;
           toast(err.message, 'error');

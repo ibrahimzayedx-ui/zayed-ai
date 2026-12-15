@@ -64,8 +64,9 @@ configRouter.get('/alerts', (req, res) => {
   const aiIds = db.prepare('SELECT connection_id FROM ai_brains WHERE user_id = ? AND enabled = 1').all(req.user.id).map((r) => r.connection_id);
   const ai = aiState(req.user.id);
   const aiOn = new Set(ai.active ? aiIds : []);
+  const waAi = new Set(db.prepare('SELECT id FROM connections WHERE user_id = ? AND wa_ai = 1').all(req.user.id).map((r) => r.id));
   const covers = (cid) =>
-    aiOn.has(cid) || !!chosen[cid] || flows.some((f) => {
+    aiOn.has(cid) || waAi.has(cid) || !!chosen[cid] || flows.some((f) => {
       const st = startOf(f.graph);
       const fc = Number(st?.data?.connection_id) || 0;
       return st && st.data?.trigger !== 'manual' && (!fc || fc === cid);

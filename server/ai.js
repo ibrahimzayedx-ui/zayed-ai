@@ -15,6 +15,10 @@ const BATCH_CHARS = 60000; // conversas lidas por chamada ao aprender
 const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 8000; // espera o cliente terminar de digitar
 const HUMAN_QUIET_MIN = 30; // alguém da equipe respondeu há pouco: a IA não se mete
 
+// IA grátis do WhatsApp (Business AI da Meta, ligada no app do celular): o número marca que ela responde,
+// e o robô do Zayed fica quieto ali para o cliente não receber resposta dupla.
+if (!db.prepare('PRAGMA table_info(connections)').all().some((c) => c.name === 'wa_ai')) db.exec('ALTER TABLE connections ADD COLUMN wa_ai INTEGER NOT NULL DEFAULT 0');
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS ai_brains (
     connection_id INTEGER PRIMARY KEY REFERENCES connections(id) ON DELETE CASCADE,
@@ -515,7 +519,7 @@ function brainOut(userId, conn) {
     .get(conn.id, b.learned_until).n;
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
-    connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr',
+    connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
     enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone,
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : jobOf(b)?.step === 'done' || jobOf(b)?.step === 'error' ? jobOf(b) : null,
@@ -551,8 +555,18 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     body.notify_phone !== undefined ? String(body.notify_phone).replace(/\D/g, '').slice(0, 15) : b.notify_phone,
     conn.id
   );
-  res.json(brainOut(req.user.id, conn));
+  if (body.enabled) db.prepare('UPDATE connections SET wa_ai = 0 WHERE id = ?').run(conn.id); // o Atendente IA Zayed assume
+  res.json(brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)));
 }));
+
+// Liga/desliga "este número usa a IA grátis do WhatsApp". Incluído em todos os planos, sem custo.
+aiRouter.put('/ai/whatsapp-ai/:cid', (req, res) => {
+  const conn = connectionOf(req.user.id, req.params.cid);
+  const on = !!req.body?.on;
+  db.prepare('UPDATE connections SET wa_ai = ? WHERE id = ?').run(on ? 1 : 0, conn.id);
+  if (on) db.prepare('UPDATE ai_brains SET enabled = 0 WHERE connection_id = ?').run(conn.id);
+  res.json(brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)));
+});
 
 aiRouter.post('/ai/brains/:cid/learn', wrap(async (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);
