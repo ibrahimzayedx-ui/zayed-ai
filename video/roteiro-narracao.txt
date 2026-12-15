@@ -6,6 +6,9 @@ Monte o fluxo de atendimento arrastando blocos, e o robô atende cada cliente na
 
 E ele fala como gente: manda áudios com vozes de inteligência artificial, ou com a sua voz clonada.
 
+E tem inteligência artificial: a IA do WhatsApp já vem grátis no seu plano. Quer mais? O Atendente IA do Za-iédi êi-ái lê suas conversas, aprende seus produtos e preços, responde seus clientes e, quando não sabe, pergunta para a sua equipe.
+(gravado à parte: video/trecho-ia.mp3; o nome foi trocado pelo da narração original em trecho-ia-corrigido.wav; narração final: narracao-v2.mp3)
+
 Quando o cliente pede uma pessoa, sua equipe assume no chat ao vivo, sabendo quem está atendendo, com transferência, histórico e recado.
 
 No funil, cada cliente na etapa certa.
