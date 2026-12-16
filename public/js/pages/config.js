@@ -1,16 +1,16 @@
 // Configurações: submenu à esquerda (Conta, Atendimento, Avançado) e a seção escolhida à direita.
-import { auth } from '../api.js?v=202612160648';
-import { icon } from '../ui.js?v=202612160648';
-import { canUse, lockedFeature } from '../plan.js?v=202612160648';
-import team from './team.js?v=202612160648';
-import tags from './tags.js?v=202612160648';
-import quickReplies from './quickReplies.js?v=202612160648';
-import connection from './connection.js?v=202612160648';
-import webhooks from './webhooks.js?v=202612160648';
-import inHooks from './inHooks.js?v=202612160648';
-import voices from './voices.js?v=202612160648';
-import { profile, security, devices, service } from './settings.js?v=202612160648';
-import { myPlan, subscription, credits } from './billing.js?v=202612160648';
+import { auth } from '../api.js?v=202612160742';
+import { icon } from '../ui.js?v=202612160742';
+import { canUse, lockedFeature } from '../plan.js?v=202612160742';
+import team from './team.js?v=202612160742';
+import tags from './tags.js?v=202612160742';
+import quickReplies from './quickReplies.js?v=202612160742';
+import connection from './connection.js?v=202612160742';
+import webhooks from './webhooks.js?v=202612160742';
+import inHooks from './inHooks.js?v=202612160742';
+import voices from './voices.js?v=202612160742';
+import { profile, security, devices, service } from './settings.js?v=202612160742';
+import { myPlan, subscription, credits } from './billing.js?v=202612160742';
 
 const GROUPS = [
   { label: 'Conta', items: [
