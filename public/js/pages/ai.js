@@ -1,10 +1,11 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612160938';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160938';
+import { api, auth, query } from '../api.js?v=202612161700';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612161700';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
 const msgs = (n) => `${fmt(n)} ${Number(n) === 1 ? 'mensagem' : 'mensagens'}`;
+const convs = (n) => `${fmt(n)} ${Number(n) === 1 ? 'conversa' : 'conversas'}`;
 
 export default {
   mount(root, _params, ctx) {
@@ -57,7 +58,9 @@ export default {
         <div class="bar"><span style="width:${j.total ? Math.round((j.done / j.total) * 100) : 5}%"></span></div></div>`;
       if (j.step === 'learn') return `<div class="ai-job">${icon('sparkle')} Aprendendo… parte ${j.done + 1} de ${j.total}${j.imported ? ` · ${fmt(j.imported)} mensagens antigas importadas` : ''} ${stopBtn}
         <div class="bar"><span style="width:${Math.round(((j.done + 0.5) / j.total) * 100)}%"></span></div></div>`;
-      if (j.step === 'done') return `<div class="ai-job ok">${icon('check')} <span>Pronto: leu ${msgs(j.read)}${j.imported ? ` (${fmt(j.imported)} importadas do celular)` : ''}. Confira abaixo o que ela aprendeu.</span></div>`;
+      if (j.step === 'report') return `<div class="ai-job">${icon('sparkle')} Leu ${j.chats ? convs(j.chats) : msgs(j.read)}. Agora está escrevendo o que aprendeu e montando o seu fluxo…
+        <div class="bar"><span style="width:92%"></span></div></div>`;
+      if (j.step === 'done') return `<div class="ai-job ok">${icon('check')} <span>Pronto: leu ${j.chats ? `${convs(j.chats)} (${msgs(j.read)})` : msgs(j.read)}${j.imported ? `, ${fmt(j.imported)} importadas do celular` : ''}. ${j.report ? 'Veja abaixo o que ela aprendeu e teste com perguntas sobre essas conversas.' : 'Confira abaixo o que ela aprendeu.'}</span></div>`;
       if (j.step === 'canceled') return `<div class="ai-job ok">${icon('check')} <span>Leitura cancelada. Ela ficou com o que aprendeu até ali (${msgs(j.read)}). Confira abaixo.</span></div>`;
       if (j.step === 'stopping') return `<div class="ai-job">${icon('sparkle')} Parando a leitura… termina a parte atual e para.</div>`;
       if (j.step === 'error') return `<div class="ai-job err">${icon('alert')}<span>${esc(j.error)}</span></div>`;
@@ -88,7 +91,7 @@ export default {
           <li>${icon('check', 'mini')} Pagamento único por Pix, sem mensalidade. Os créditos não vencem.</li>
         </ul>
         ${data.configured && data.trial_block ? `<div class="alert-bar" style="margin-bottom:14px">${icon('sparkle')} <span>${
-          data.trial_block === 'plan' ? `<b>Teste grátis para assinantes.</b> Quem assina um plano ganha ${fmt(data.trial_credits)} respostas de teste, e a IA lê as ${fmt(data.trial_msgs)} mensagens mais recentes. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a>`
+          data.trial_block === 'plan' ? `<b>Teste grátis para assinantes.</b> Quem assina um plano ganha ${fmt(data.trial_credits)} respostas de teste, e a IA lê as suas ${convs(data.trial_chats)} mais recentes. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a>`
           : data.trial_block === 'number' ? `<b>Teste grátis.</b> Conecte um número de WhatsApp para ganhar ${fmt(data.trial_credits)} respostas de teste. <a href="/app/configuracoes/conexoes" data-link>Conexões</a>`
           : 'Este número de WhatsApp já usou o teste grátis do Atendente IA em outra conta. Para usar a IA, escolha um pacote abaixo.'}</span></div>` : ''}
         ${data.configured ? '' : `<div class="alert-bar" style="margin-bottom:14px">${icon('clock')} <span><b>Em fase de teste.</b> O Atendente IA está em fase de teste e ainda não pode ser comprado. Avisaremos quando estiver liberado.</span></div>`}
@@ -134,6 +137,49 @@ export default {
       };
     }
 
+    // O que a IA aprendeu na última leitura, com perguntas prontas para testar e o fluxo criado.
+    function reportHtml(b) {
+      const r = b.report;
+      if (!r || (b.job && ['import', 'learn', 'report'].includes(b.job.step))) return '';
+      return `<div class="card ai-report" style="padding:18px;margin-bottom:16px">
+        <h3 style="margin:0 0 6px">${icon('sparkle')} O que eu aprendi lendo ${convs(r.chats)}</h3>
+        ${r.resumo ? `<p style="margin:0 0 10px">${esc(r.resumo)}</p>` : ''}
+        ${r.aprendizados.length ? `<ul class="plan-feats" style="margin:0 0 14px">${r.aprendizados.map((a) => `<li>${icon('check', 'mini')} ${esc(a)}</li>`).join('')}</ul>` : ''}
+        <div class="alert-bar" style="margin-bottom:12px">${icon('chat')} <span><b>Agora me teste.</b> Pergunte como se fosse um cliente, sobre os assuntos dessas conversas, e veja como eu responderia. Nada é enviado para ninguém.</span></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${r.perguntas.map((q, i) => `<button class="btn btn-sm" data-ask="${i}">${icon('chat')} ${esc(q)}</button>`).join('')}
+          <button class="btn btn-sm btn-primary" data-ask="">${icon('edit')} Fazer outra pergunta</button>
+        </div>
+        ${r.flow ? `<div class="ai-job ok" style="margin-top:14px">${icon('flow')} <span>${r.flow.created ? 'Criei' : 'Este número já tem'} o fluxo <b>${esc(r.flow.name)}</b> na Automação, com base no que aprendi. Ele está desligado: confira e ative quando quiser.</span>
+          <a class="btn btn-sm" href="/app/automacoes/${r.flow.id}" data-link style="margin-left:auto">${icon('flow')} Abrir fluxo</a></div>` : ''}
+      </div>`;
+    }
+
+    function testModal(question = '') {
+      const m = modal({
+        title: 'Testar a IA',
+        wide: true,
+        body: `<div class="field"><label>Mensagem do cliente</label><textarea class="input" name="text" rows="3" style="min-height:76px" placeholder="Ex.: quanto custa o bronzeamento a jato?">${esc(question)}</textarea>
+          <div class="hint">Usa o que ela aprendeu. Nada é enviado para ninguém.${data.unlimited ? '' : ` Cada pergunta usa ${fmt(data.reply_cost)} ${data.reply_cost === 1 ? 'crédito' : 'créditos'}.`}</div></div><div id="testOut"></div>`,
+        confirm: 'Perguntar',
+        onConfirm: async (f) => {
+          const out = f.closest('.modal').querySelector('#testOut');
+          out.innerHTML = '<div class="loading">Pensando…</div>';
+          try {
+            const r = await api(`/ai/brains/${cid}/test`, { method: 'POST', body: { text: f.text.value } });
+            const label = { responder: 'Responderia', perguntar_atendente: 'Perguntaria para a equipe', transferir: 'Passaria para um atendente' }[r.acao] || r.acao;
+            out.innerHTML = `<div class="ai-test"><div class="muted small">${esc(label)}</div><div class="bubble">${esc(r.resposta).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>')}</div>
+              ${r.duvida ? `<div class="muted small" style="margin-top:8px">Dúvida para a equipe: <b>${esc(r.duvida)}</b></div>` : ''}</div>`;
+          } catch (err) {
+            out.innerHTML = '';
+            throw err;
+          }
+          return 'keep'; // mantém aberto para testar outras perguntas
+        },
+      });
+      return m;
+    }
+
     function renderBrain() {
       const locked = !data.unlimited && !data.credits;
       if (!data.brains.length) {
@@ -151,7 +197,7 @@ export default {
         bindBuy();
         return bindTop(b);
       }
-      const busy = b.job && ['import', 'learn', 'stopping'].includes(b.job.step);
+      const busy = b.job && ['import', 'learn', 'report', 'stopping'].includes(b.job.step);
       const warn = !data.configured
         ? `<div class="alert-bar" style="margin-bottom:16px">${icon('alert')} A IA ainda não foi ativada na plataforma. ${auth.user?.is_super ? 'Coloque a chave da Anthropic em Administração › Ajustes.' : 'Fale com o suporte do Zayed AI.'}</div>`
         : !data.allowed ? `<div class="alert-bar" style="margin-bottom:16px">${icon('lock')} Seu plano não inclui o Atendente com IA. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>` : '';
@@ -162,7 +208,7 @@ export default {
           <div id="morePacks" hidden style="flex-basis:100%;margin-top:12px">${packsHtml()}</div>
         </div>`;
       // Teste grátis: avisa que a leitura do histórico é limitada.
-      const trialBar = data.trial ? `<div class="alert-bar" style="margin-bottom:16px">${icon('sparkle')} <span><b>Teste grátis do Atendente IA.</b> No teste, a IA lê só as <b>${fmt(data.trial_msgs)} mensagens mais recentes</b> das suas conversas (somando todos os números), para você ver como ela aprende e responde. ${data.trial_left ? `Ainda pode ler ${fmt(data.trial_left)}.` : 'Esse limite já foi usado.'} Comprando um pacote, ela lê todo o histórico e continua aprendendo sozinha todos os dias.</span></div>` : '';
+      const trialBar = data.trial ? `<div class="alert-bar" style="margin-bottom:16px">${icon('sparkle')} <span><b>Teste grátis do Atendente IA.</b> No teste, a IA lê só as <b>${convs(data.trial_chats)} mais recentes</b> (somando todos os números) e conta o que aprendeu. Depois é só fazer perguntas sobre essas conversas para ver como ela responde. ${data.trial_left ? (data.trial_left < data.trial_chats ? `Ainda pode ler ${convs(data.trial_left)}.` : '') : 'Essa leitura já foi usada.'} Comprando um pacote, ela lê todo o histórico e continua aprendendo sozinha todos os dias.</span></div>` : '';
       $('#body').innerHTML = `
         ${freeHtml(b)}
         ${upHead}
@@ -184,13 +230,15 @@ export default {
               <div class="muted small">${b.learned_msgs ? `Já leu ${msgs(b.learned_msgs)}${b.learned_at ? ` · última vez ${timeLabel(b.learned_at)}` : ''}.` : 'Ainda não leu nenhuma conversa deste número.'}
                 ${b.pending ? ` ${b.pending === 1 ? '1 mensagem nova' : `${fmt(b.pending)} mensagens novas`} para ler.` : ''}
                 ${b.kind === 'cloud' ? ' Números da API oficial não liberam conversas antigas: ela aprende com as que chegarem.' : ` Na primeira vez ela também importa as conversas antigas do celular.${data.learn_max && !data.trial ? ` Ela lê as ${fmt(data.learn_max)} mensagens mais recentes; as mais antigas ficam de fora.` : ''}`}
-                ${data.trial ? `No teste grátis ela lê só as ${fmt(data.trial_msgs)} mensagens mais recentes.` : 'Depois, ela lê as conversas novas sozinha uma vez por dia.'}</div>
+                ${data.trial ? `No teste grátis ela lê só as ${convs(data.trial_chats)} mais recentes, leva poucos minutos.` : 'Depois, ela lê as conversas novas sozinha uma vez por dia.'}
+                Ao terminar, ela conta o que aprendeu e já cria um fluxo de boas-vindas na Automação.</div>
               ${data.unlimited ? '' : `<div class="muted small" style="margin-top:4px">Usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas e ${fmt(data.reply_cost)} por resposta.</div>`}
             </div>
             <button class="btn btn-primary" id="learn" ${busy || !data.configured || locked || (data.trial && !data.trial_left) ? 'disabled' : ''}>${icon('sparkle')} ${b.learned_msgs ? 'Aprender de novo' : 'Aprender com as conversas'}</button>
           </div>
           <div id="job">${jobLine(b.job)}</div>
         </div>
+        ${reportHtml(b)}
 
         <div class="card" style="padding:18px;margin-bottom:16px">
           <h3 style="margin:0 0 4px">2. O que ela sabe sobre o seu negócio</h3>
@@ -242,23 +290,8 @@ export default {
           toast(err.message, 'error');
         }
       };
-      $('#test').onclick = () =>
-        modal({
-          title: 'Testar a IA',
-          wide: true,
-          body: `<div class="field"><label>Mensagem do cliente</label><textarea class="input" name="text" rows="3" style="min-height:76px" placeholder="Ex.: quanto custa o bronzeamento a jato?"></textarea>
-            <div class="hint">Usa o conhecimento salvo. Nada é enviado para ninguém.</div></div><div id="testOut"></div>`,
-          confirm: 'Perguntar',
-          onConfirm: async (f) => {
-            const out = f.closest('.modal').querySelector('#testOut');
-            out.innerHTML = '<div class="loading">Pensando…</div>';
-            const r = await api(`/ai/brains/${cid}/test`, { method: 'POST', body: { text: f.text.value } });
-            const label = { responder: 'Responderia', perguntar_atendente: 'Perguntaria para a equipe', transferir: 'Passaria para um atendente' }[r.acao] || r.acao;
-            out.innerHTML = `<div class="ai-test"><div class="muted small">${esc(label)}</div><div class="bubble">${esc(r.resposta).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>')}</div>
-              ${r.duvida ? `<div class="muted small" style="margin-top:8px">Dúvida para a equipe: <b>${esc(r.duvida)}</b></div>` : ''}</div>`;
-            return 'keep'; // mantém aberto para testar outras perguntas
-          },
-        });
+      $('#test').onclick = () => testModal();
+      root.querySelectorAll('[data-ask]').forEach((btn) => (btn.onclick = () => testModal(btn.dataset.ask === '' ? '' : b.report.perguntas[Number(btn.dataset.ask)])));
       $('#flow').onclick = async () => {
         const btn = $('#flow');
         btn.disabled = true;

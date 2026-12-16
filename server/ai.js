@@ -91,6 +91,11 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
   }
 }
 
+// Depois de cada leitura: o relatório do que a IA aprendeu (mostrado na tela) e o fluxo criado na Automação.
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER']]) {
+  if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
+}
+
 // ---------- cérebro de cada número ----------
 function connectionOf(userId, cid) {
   const c = db.prepare('SELECT * FROM connections WHERE id = ? AND user_id = ?').get(Number(cid), userId);
@@ -215,37 +220,56 @@ function saveHistory(userId, cid, chats) {
   return added;
 }
 
+const trialUsed = (st) =>
+  `No teste grátis a IA lê ${st.trial_chats} ${st.trial_chats === 1 ? 'conversa' : 'conversas'}, e esse limite já foi usado. Compre um pacote para ela ler todo o histórico.`;
+
+/** Só as `n` conversas com mensagem mais recente, e as últimas `perChat` mensagens de cada uma. */
+function recentChats(rows, n, perChat) {
+  const by = new Map();
+  for (const r of rows) {
+    if (!by.has(r.contact_id)) by.set(r.contact_id, []);
+    by.get(r.contact_id).push(r);
+  }
+  return [...by.values()]
+    .sort((a, z) => z.at(-1).id - a.at(-1).id)
+    .slice(0, n)
+    .flatMap((list) => list.slice(-perChat));
+}
+
 /** Importa as conversas antigas (se pedir) e aprende com tudo que ainda não foi lido. */
-async function learn(userId, cid, { importHistory = true } = {}) {
+async function learn(userId, cid, { importHistory = true, report = false } = {}) {
   if (running.has(cid)) throw fail(409, 'Este número já está aprendendo. Aguarde terminar.');
   running.add(cid);
   canceled.delete(cid);
   const stop = () => canceled.has(cid);
   let read = 0;
-  let st = null;
+  let st = aiState(userId);
   try {
+    if (st.trial && !st.trial_left) throw fail(402, trialUsed(st));
     let imported = 0;
     if (importHistory && !wa.FAKE) {
       setJob(userId, cid, { step: 'import', done: 0, total: 0 });
-      const chats = await wa.fetchHistory(cid, { stop, onProgress: (done, total) => setJob(userId, cid, { step: 'import', done, total }) });
+      // No teste só traz do celular as conversas mais recentes: é rápido e barato.
+      const lim = st.trial ? { maxChats: st.trial_left, perChat: st.trial_per_chat } : {};
+      const chats = await wa.fetchHistory(cid, { ...lim, stop, onProgress: (done, total) => setJob(userId, cid, { step: 'import', done, total }) });
       imported = saveHistory(userId, cid, chats);
     }
     const b = brainRow(userId, cid);
     let rows = pendingMessages(cid, b.learned_until);
     const lastId = rows.reduce((m, r) => Math.max(m, r.id), b.learned_until);
-    // Teste grátis: lê só as mensagens mais recentes, até o limite do teste. Não marca o histórico como lido,
-    // para que, depois de comprar um pacote, "Aprender de novo" leia o histórico completo.
-    st = aiState(userId);
+    let chats = new Set(rows.map((r) => r.contact_id)).size;
     if (st.trial) {
-      if (!st.trial_left) throw fail(402, `No teste grátis a IA lê até ${st.trial_msgs} mensagens, e esse limite já foi usado. Compre um pacote para ela ler todo o histórico.`);
-    }
-    // Lê só as mensagens mais recentes: até o limite de cada leitura (Ajustes) e, no teste, o que sobra do teste.
-    // Fora do teste, as mais antigas que ficaram de fora são puladas (o histórico fica marcado como lido).
-    const max = Math.min(platform().ai_learn_max || Infinity, st.trial ? st.trial_left : Infinity);
-    if (rows.length > max) {
-      const keep = new Set(rows.map((r) => r.id).sort((a, z) => z - a).slice(0, max));
+      // Teste grátis: lê só as conversas mais recentes (e as últimas mensagens de cada uma). Não marca o histórico
+      // como lido, para que, depois de comprar um pacote, "Aprender de novo" leia o histórico completo.
+      rows = recentChats(rows, st.trial_left, st.trial_per_chat);
+      chats = new Set(rows.map((r) => r.contact_id)).size;
+    } else if (platform().ai_learn_max && rows.length > platform().ai_learn_max) {
+      // Lê só as mensagens mais recentes, até o limite de cada leitura (Ajustes); as mais antigas são puladas.
+      const keep = new Set(rows.map((r) => r.id).sort((a, z) => z - a).slice(0, platform().ai_learn_max));
       rows = rows.filter((r) => keep.has(r.id));
+      chats = new Set(rows.map((r) => r.contact_id)).size;
     }
+    if (!rows.length) throw fail(409, 'Não há conversas novas para ler neste número. Quando os clientes mandarem mensagens, tente de novo.');
     const batches = transcripts(rows);
     let knowledge = b.knowledge;
     const per100 = platform().ai_learn_cost;
@@ -269,20 +293,29 @@ async function learn(userId, cid, { importHistory = true } = {}) {
     }
     if (stop()) {
       // Cancelado: guarda o que já aprendeu e não marca o resto como lido.
-      if (st.trial) aiTrialRead(userId, read);
+      if (st.trial && read) aiTrialRead(userId, chats);
       db.prepare("UPDATE ai_brains SET learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?").run(read, cid);
       setJob(userId, cid, { step: 'canceled', read, imported, at: new Date().toISOString() });
       return;
     }
     if (st.trial) {
-      aiTrialRead(userId, rows.length);
+      aiTrialRead(userId, chats);
       db.prepare("UPDATE ai_brains SET learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?").run(rows.length, cid);
     } else {
       db.prepare(
         "UPDATE ai_brains SET learned_until = ?, learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?"
       ).run(lastId, rows.length, cid);
     }
-    setJob(userId, cid, { step: 'done', read: rows.length, imported, at: new Date().toISOString() });
+    let rep = null;
+    if (report) {
+      // Conta o que aprendeu e já deixa um fluxo pronto na Automação (falhar aqui não estraga a leitura).
+      setJob(userId, cid, { step: 'report', read: rows.length, chats, imported });
+      rep = await learnReport(userId, cid, batches.at(-1)?.text || '', chats).catch((e) => {
+        if (!e.status) console.error('[ia] relatório:', e);
+        return null;
+      });
+    }
+    setJob(userId, cid, { step: 'done', read: rows.length, chats, imported, report: !!rep, flow: rep?.flow || null, at: new Date().toISOString() });
   } catch (e) {
     if (!e.status) console.error('[ia] aprender:', e);
     setJob(userId, cid, { step: 'error', error: e.status ? e.message : 'Não deu para terminar. Tente de novo.' });
@@ -477,6 +510,63 @@ const FLOW_SCHEMA = {
   },
 };
 
+const REPORT_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['resumo', 'aprendizados', 'perguntas', 'fluxo'],
+  properties: {
+    resumo: { type: 'string' },
+    aprendizados: { type: 'array', items: { type: 'string' } },
+    perguntas: { type: 'array', items: { type: 'string' } },
+    fluxo: FLOW_SCHEMA,
+  },
+};
+
+/** Depois de ler: conta o que identificou, sugere perguntas para testar e cria o fluxo na Automação (uma vez). */
+async function learnReport(userId, cid, sample, chats) {
+  const b = brainRow(userId, cid);
+  if (!b.knowledge.trim()) return null;
+  let r;
+  try {
+    r = await ask({
+      system: `Você é o Atendente IA de um WhatsApp comercial e acabou de ler ${chats} ${chats === 1 ? 'conversa' : 'conversas'} entre o negócio e os clientes.
+Responda em português do Brasil, falando com o dono do negócio, em primeira pessoa ("Li…", "Percebi…"):
+- resumo: 1 ou 2 frases dizendo o que você identificou nessas conversas (o que o negócio vende e o que os clientes mais perguntam).
+- aprendizados: de 3 a 6 frases curtas, cada uma com algo concreto que você aprendeu (produto, preço, prazo, regra, jeito de falar). Comece com "Aprendi que…" ou "Vi que…". Só o que está nas conversas ou na base.
+- perguntas: 3 perguntas curtas que um cliente faria sobre esses assuntos, para o dono me testar. Escreva como o cliente escreveria no WhatsApp.
+- fluxo: o fluxo de boas-vindas do WhatsApp: mensagem de boas-vindas curta (pode usar {{primeiro_nome}}), uma pergunta de menu e de 3 a 6 opções com os assuntos que os clientes mais procuram. Cada opção tem um título curto (até 24 caracteres) e a resposta completa, usando só informações da base. Não inclua a opção de falar com atendente (ela é adicionada depois). Formatação do WhatsApp (*negrito*).
+Nunca cite nomes, telefones ou dados pessoais de clientes.`,
+      messages: [{ role: 'user', content: `BASE DE CONHECIMENTO:\n${b.knowledge}\n\nCONVERSAS LIDAS AGORA (trecho):\n${String(sample).slice(0, 30000)}` }],
+      maxTokens: 8000,
+      effort: 'medium',
+      schema: REPORT_SCHEMA,
+    });
+  } catch (e) {
+    aiCost(userId, 'ai_report', 'Falha no resumo da leitura', e.usd);
+    throw e;
+  }
+  aiCost(userId, 'ai_report', 'Resumo da leitura e fluxo', r.usd); // faz parte da leitura: não gasta créditos
+  const o = r.out;
+  // Cria o fluxo só se este número ainda não tem um fluxo da IA (não mexe no que a pessoa já editou).
+  let flow = b.flow_id ? db.prepare('SELECT id, name FROM flows WHERE id = ? AND user_id = ?').get(b.flow_id, userId) : null;
+  let created = false;
+  if (!flow && planAllows(userId, 'flows')) {
+    flow = createFlow(userId, cid, o.fluxo);
+    created = true;
+    db.prepare('UPDATE ai_brains SET flow_id = ? WHERE connection_id = ?').run(flow.id, cid);
+  }
+  const report = {
+    chats,
+    resumo: String(o.resumo || '').slice(0, 600),
+    aprendizados: (o.aprendizados || []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 6),
+    perguntas: (o.perguntas || []).map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 3),
+    flow: flow ? { id: flow.id, name: flow.name, created } : null,
+    at: new Date().toISOString(),
+  };
+  db.prepare('UPDATE ai_brains SET report = ? WHERE connection_id = ?').run(JSON.stringify(report), cid);
+  return report;
+}
+
 async function suggestFlow(userId, cid) {
   const b = brainRow(userId, cid);
   if (!b.knowledge.trim()) throw fail(409, 'A IA ainda não aprendeu nada sobre este número. Clique em "Aprender com as conversas" primeiro.');
@@ -500,6 +590,11 @@ Português do Brasil, tom do negócio, formatação do WhatsApp (*negrito*).`,
     aiCost(userId, 'ai_flow', 'Falha ao montar o fluxo', e.usd);
     throw e;
   }
+  return createFlow(userId, cid, f);
+}
+
+/** Grava o fluxo de boas-vindas (como rascunho, desligado) a partir do que a IA montou. */
+function createFlow(userId, cid, f) {
   const opts = (f.opcoes || []).slice(0, 6).filter((o) => o.titulo?.trim() && o.resposta?.trim());
   const nodes = [
     { id: 'start', type: 'start', x: 80, y: 200, data: { trigger: 'keyword', keywords: 'oi, olá, ola, bom dia, boa tarde, boa noite, menu', match: 'contains', connection_id: cid } },
@@ -556,6 +651,13 @@ function brainOut(userId, conn) {
     enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone,
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
+    report: (() => {
+      try {
+        return JSON.parse(b.report || 'null');
+      } catch {
+        return null;
+      }
+    })(),
   };
 }
 
@@ -617,8 +719,8 @@ aiRouter.post('/ai/brains/:cid/learn', wrap(async (req, res) => {
   if (running.has(conn.id)) throw fail(409, 'Este número já está aprendendo. Aguarde terminar.');
   aiCanSpend(req.user.id, 1);
   const st = aiState(req.user.id);
-  if (st.trial && !st.trial_left) throw fail(402, `No teste grátis a IA lê até ${st.trial_msgs} mensagens, e esse limite já foi usado. Compre um pacote para ela ler todo o histórico.`);
-  learn(req.user.id, conn.id, { importHistory: req.body?.import !== false && (conn.kind || 'qr') !== 'cloud' });
+  if (st.trial && !st.trial_left) throw fail(402, trialUsed(st));
+  learn(req.user.id, conn.id, { importHistory: req.body?.import !== false && (conn.kind || 'qr') !== 'cloud', report: true });
   res.json({ ok: true });
 }));
 

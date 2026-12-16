@@ -143,6 +143,8 @@ addColumn('users', 'ai_credits INTEGER NOT NULL DEFAULT 0');
 // Teste grátis do Atendente IA: quando recebeu os créditos de teste e quantas mensagens a IA já leu no teste.
 addColumn('users', "ai_trial_at TEXT NOT NULL DEFAULT ''");
 addColumn('users', 'ai_trial_read INTEGER NOT NULL DEFAULT 0');
+// Conversas que a IA já leu no teste (o teste conta conversas, não mensagens).
+addColumn('users', 'ai_trial_convs INTEGER NOT NULL DEFAULT 0');
 // Números de WhatsApp que já usaram o teste grátis da IA: o mesmo número em outra conta não ganha de novo.
 db.exec(`CREATE TABLE IF NOT EXISTS ai_trial_phones (phone TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
 if (!db.prepare('SELECT 1 FROM ai_packs LIMIT 1').get()) {
@@ -161,8 +163,9 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Atendente com IA (Claude): chave da Anthropic e quanto cada uso desconta do saldo de tokens da conta.
   // Os créditos são vendidos à parte (pacotes do Atendente IA); o custo real em dólar fica só para o administrador.
   anthropic_key: '', ai_reply_cost: 1, ai_learn_cost: 1, ai_usd_brl: 5.5,
-  // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste) e limite de mensagens lidas no teste.
-  ai_trial_credits: 20, ai_trial_msgs: 100,
+  // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste), quantas conversas a IA lê no teste
+  // (as mais recentes) e até quantas mensagens de cada uma.
+  ai_trial_credits: 20, ai_trial_chats: 5, ai_trial_per_chat: 40,
   // Saldo da Anthropic (US$) informado na última recarga; o sistema desconta o custo real de cada uso. E o limite do aviso.
   anthropic_balance: 0, anthropic_balance_at: '', anthropic_balance_from: 0, anthropic_low: 2,
   // Máximo de mensagens que a IA lê de uma vez ao aprender (as mais recentes). 0 = sem limite.
@@ -378,11 +381,12 @@ export function aiState(accountId) {
   const a = accountRow(accountId);
   const free = !!a && (isSuper(a) || !!a.unlimited);
   const trial = !free && !!a?.ai_trial_at && !db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId);
-  const trialMsgs = platform().ai_trial_msgs;
+  const trialChats = platform().ai_trial_chats;
   return {
     unlimited: free, credits: a?.ai_credits || 0, active: free || (a?.ai_credits || 0) > 0,
-    // No teste (ganhou os créditos de teste e ainda não comprou pacote) a IA lê só as mensagens mais recentes.
-    trial, trial_msgs: trialMsgs, trial_left: trial ? Math.max(0, trialMsgs - (a.ai_trial_read || 0)) : null,
+    // No teste (ganhou os créditos de teste e ainda não comprou pacote) a IA lê só as conversas mais recentes.
+    trial, trial_chats: trialChats, trial_per_chat: platform().ai_trial_per_chat,
+    trial_left: trial ? Math.max(0, trialChats - (a.ai_trial_convs || 0)) : null,
     trial_credits: platform().ai_trial_credits, trial_block: free ? null : aiTrialBlock(accountId),
   };
 }
@@ -413,9 +417,9 @@ export function aiTrialGrant(accountId) {
   grantAi(accountId, n, 'trial', `Teste grátis: ${n} créditos`);
   return true;
 }
-/** Conta as mensagens lidas no teste. */
+/** Conta as conversas lidas no teste. */
 export function aiTrialRead(accountId, n) {
-  if (n) db.prepare('UPDATE users SET ai_trial_read = ai_trial_read + ? WHERE id = ?').run(n, accountId);
+  if (n) db.prepare('UPDATE users SET ai_trial_convs = ai_trial_convs + ? WHERE id = ?').run(n, accountId);
 }
 /** Confere se dá para gastar créditos da IA (sem gastar). */
 export function aiCanSpend(accountId, n) {
@@ -983,7 +987,8 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   }
   if (b.ai_learn_max !== undefined) setPlatform('ai_learn_max', int(b.ai_learn_max, 0, 1e6));
   if (b.ai_trial_credits !== undefined) setPlatform('ai_trial_credits', int(b.ai_trial_credits, 0, 1e5));
-  if (b.ai_trial_msgs !== undefined) setPlatform('ai_trial_msgs', int(b.ai_trial_msgs, 0, 1e6));
+  if (b.ai_trial_chats !== undefined) setPlatform('ai_trial_chats', int(b.ai_trial_chats, 0, 1000));
+  if (b.ai_trial_per_chat !== undefined) setPlatform('ai_trial_per_chat', int(b.ai_trial_per_chat, 5, 1000));
   if (b.ai_usd_brl !== undefined) setPlatform('ai_usd_brl', Math.min(50, Math.max(1, Number(String(b.ai_usd_brl).replace(',', '.')) || 5.5)));
   if (b.clone_provider !== undefined) setPlatform('clone_provider', b.clone_provider === 'minimax' ? 'minimax' : 'eleven');
   const dec = (v, max) => Math.min(max, Math.max(0, Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));
