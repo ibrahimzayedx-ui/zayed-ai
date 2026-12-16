@@ -1,7 +1,7 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161737';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161737';
-import { mountPanel } from './flowsPanel.js?v=202612161737';
+import { api, auth, apiUrl } from '../api.js?v=202612161745';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161745';
+import { mountPanel } from './flowsPanel.js?v=202612161745';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -361,9 +361,10 @@ export default {
           <label class="btn btn-sm upload-btn">${icon('upload')} Enviar arquivo do computador
             <input type="file" id="upload" hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" />
           </label>`, 'Até 16 MB: imagem, vídeo, áudio, PDF ou documento.')}
-        ${!current || isAudio ? recBlock(n) : ''}
+        ${!current || isAudio ? recBlock() : ''}
         ${current?.mime.startsWith('image/') ? `<img class="media-thumb" src="${apiUrl(`/api/media/${current.id}/file?token=${encodeURIComponent(auth.token)}`)}" alt="" />` : ''}
-        ${isAudio ? `<audio controls preload="none" style="width:100%;margin:4px 0 10px" src="${apiUrl(`/api/media/${current.id}/file?token=${encodeURIComponent(auth.token)}`)}"></audio>` : ''}
+        ${isAudio ? `<div style="display:flex;align-items:center;gap:6px;margin:4px 0 10px"><audio controls preload="none" style="flex:1;min-width:0" src="${apiUrl(`/api/media/${current.id}/file?token=${encodeURIComponent(auth.token)}`)}"></audio>
+          <button class="btn btn-ghost btn-icon btn-danger" id="delAudio" title="Excluir este áudio do bloco">${icon('x')}</button></div>` : ''}
         ${isAudio ? `<label class="check-row"><input type="checkbox" data-f="as_voice" data-rerender ${d.as_voice ? 'checked' : ''} /> Enviar como gravação de voz (aparece como áudio gravado na hora)</label>` : ''}
         ${!(isAudio && d.as_voice) ? field('Legenda (opcional)', `<textarea class="textarea" data-f="caption" rows="3" placeholder="Texto que vai junto do arquivo">${esc(d.caption || '')}</textarea>${varChips('caption')}`) : ''}`;
     }
@@ -391,7 +392,7 @@ export default {
           return mediaPicker(n);
         case 'tts': {
           const vs = refs.voices || [];
-          const rec1 = `${field('Gravar sua voz', recBlock(n), 'Grave pelo microfone do notebook ou do celular. O áudio chega no WhatsApp como gravação de voz.')}
+          const rec1 = `${field('Gravar sua voz', recBlock(), 'Grave pelo microfone do notebook ou do celular. O áudio chega no WhatsApp como gravação de voz.')}
             <div class="muted small" style="margin:14px 0 8px;font-weight:600">Ou use uma voz clonada</div>`;
           if (!vs.length) return `${rec1}<div class="notice">${icon('mic')}<span>Nenhuma voz clonada ainda. Clone uma em <a href="/app/configuracoes/vozes" data-link>Configurações › Agentes de voz</a> para transformar texto em áudio.</span></div>`;
           return `${rec1}
@@ -460,18 +461,54 @@ export default {
     }
 
     // ---------- gravar áudio pelo microfone (bloco Áudio com voz / Arquivo ou áudio) ----------
-    let rec = null; // { nodeId, recorder, stream, chunks, started, timer }
+    // O gravador fica num quadro fixo sobre o editor (não some ao clicar em outro bloco). Depois de parar,
+    // dá para ouvir e escolher: adicionar ao fluxo, gravar de novo ou descartar.
+    let rec = null; // { nodeId, phase: 'recording' | 'review' | 'saving', recorder, stream, chunks, started, timer, blob, url, mime }
     const recTime = () => {
-      const t = Math.floor((Date.now() - rec.started) / 1000);
+      const t = Math.floor(((rec.ended || Date.now()) - rec.started) / 1000);
       return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     };
-    function recBlock(n) {
-      if (rec?.nodeId === n.id) {
-        return `<div class="rec-bar card" style="padding:10px 12px;margin-bottom:10px"><span class="rec-dot"></span><span id="recTime">${recTime()}</span><span class="muted small">Gravando…</span>
-          <button class="btn btn-sm btn-primary" id="recSave">${icon('check')} Parar e usar</button>
-          <button class="btn btn-sm btn-ghost" id="recCancel">${icon('x')}</button></div>`;
+    function recBlock() {
+      if (rec) return `<div class="hint" style="margin-bottom:10px">${icon('mic')} Há uma gravação em andamento no quadro do gravador, no editor.</div>`;
+      return `<button class="btn btn-block" id="recStart" style="margin-bottom:10px">${icon('mic')} Gravar áudio pelo microfone</button>`;
+    }
+    function drawRec() {
+      let box = $('#recPanel');
+      if (!rec) return box?.remove();
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'recPanel';
+        box.className = 'rec-panel card';
+        box.style.cssText = 'position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:8;padding:12px 14px;width:min(420px,calc(100% - 24px));box-shadow:0 10px 30px rgba(0,0,0,.45)';
+        $('#wrap').append(box);
       }
-      return `<button class="btn btn-block" id="recStart" style="margin-bottom:10px" ${rec ? 'disabled' : ''}>${icon('mic')} Gravar áudio pelo microfone</button>`;
+      if (rec.phase === 'recording') {
+        box.innerHTML = `<div style="display:flex;align-items:center;gap:10px"><span class="rec-dot"></span><b id="recTime">${recTime()}</b><span class="muted small">Gravando…</span>
+          <button class="btn btn-sm btn-primary" data-rec="stop" style="margin-left:auto">${icon('check')} Parar</button>
+          <button class="btn btn-sm btn-ghost" data-rec="discard" title="Cancelar">${icon('x')}</button></div>`;
+      } else {
+        const saving = rec.phase === 'saving';
+        box.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><span class="small" style="font-weight:600">${icon('mic')} Áudio gravado (${recTime()}). Ouça antes de usar:</span>
+            <button class="btn btn-sm btn-ghost btn-icon" data-rec="discard" title="Excluir este áudio" style="margin-left:auto" ${saving ? 'disabled' : ''}>${icon('x')}</button></div>
+          <audio controls src="${rec.url}" style="width:100%;margin-bottom:10px"></audio>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-sm btn-primary" data-rec="add" ${saving ? 'disabled' : ''}>${icon(saving ? 'hourglass' : 'plus')} ${saving ? 'Adicionando…' : 'Adicionar ao fluxo'}</button>
+            <button class="btn btn-sm" data-rec="again" ${saving ? 'disabled' : ''}>${icon('mic')} Gravar de novo</button>
+            <button class="btn btn-sm btn-ghost btn-danger" data-rec="discard" ${saving ? 'disabled' : ''} style="margin-left:auto">${icon('trash')} Excluir áudio</button>
+          </div>`;
+      }
+      box.querySelectorAll('[data-rec]').forEach((btn) => (btn.onclick = (e) => {
+        e.stopPropagation();
+        const k = btn.dataset.rec;
+        if (k === 'stop') stopRec();
+        else if (k === 'discard') discardRec();
+        else if (k === 'again') {
+          const id = rec.nodeId;
+          discardRec();
+          const n = graph.nodes.find((x) => x.id === id);
+          startRec(n || { id });
+        } else if (k === 'add') addRec();
+      }));
     }
     async function startRec(n) {
       if (rec) return;
@@ -487,41 +524,74 @@ export default {
       const chunks = [];
       recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       recorder.start(250);
-      rec = { nodeId: n.id, recorder, stream, chunks, started: Date.now(), timer: setInterval(() => {
+      rec = { nodeId: n?.id, phase: 'recording', recorder, stream, chunks, started: Date.now(), timer: setInterval(() => {
         const el = $('#recTime');
         if (el) el.textContent = recTime();
-        if (Date.now() - rec.started >= 300000) stopRec(true); // até 5 minutos
+        if (Date.now() - rec.started >= 300000) stopRec(); // até 5 minutos
       }, 250) };
-      if (selected?.kind === 'node' && selected.id === n.id) renderInspector();
+      drawRec();
+      renderInspector();
     }
-    function stopRec(save) {
-      if (!rec) return;
-      const { nodeId, recorder, stream, chunks, started, timer } = rec;
-      rec = null;
-      clearInterval(timer);
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const n = graph.nodes.find((x) => x.id === nodeId);
-        if (!save || !n) return n && selected?.id === nodeId && renderInspector();
-        if (Date.now() - started < 800) {
+    function stopRec() {
+      if (rec?.phase !== 'recording') return;
+      const r = rec;
+      clearInterval(r.timer);
+      r.ended = Date.now();
+      r.recorder.onstop = () => {
+        r.stream.getTracks().forEach((t) => t.stop());
+        if (rec !== r) return;
+        if (r.ended - r.started < 800) {
           toast('Áudio curto demais.', 'error');
-          return selected?.id === nodeId && renderInspector();
+          return discardRec();
         }
-        const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
-        const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
-        const name = `audio-gravado-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
-        const m = await uploadMedia(new Blob(chunks, { type: mime }), name);
-        if (!m) return selected?.id === nodeId && renderInspector();
-        // O áudio gravado vira um bloco "Arquivo ou áudio" enviado como gravação de voz.
-        n.type = 'media';
-        n.data = { media_id: m.id, caption: '', as_voice: true };
-        renderNodes();
-        select({ kind: 'node', id: n.id });
-        changed();
-        toast('Áudio gravado. Ele vai como gravação de voz.');
+        r.mime = (r.recorder.mimeType || 'audio/webm').split(';')[0];
+        r.blob = new Blob(r.chunks, { type: r.mime });
+        r.url = URL.createObjectURL(r.blob);
+        r.phase = 'review';
+        drawRec();
       };
-      recorder.stop();
-      if (selected?.id === nodeId) renderInspector();
+      r.recorder.stop();
+    }
+    function discardRec() {
+      if (!rec) return;
+      const r = rec;
+      rec = null;
+      clearInterval(r.timer);
+      if (r.recorder.state !== 'inactive') {
+        r.recorder.onstop = () => r.stream.getTracks().forEach((t) => t.stop());
+        r.recorder.stop();
+      }
+      if (r.url) URL.revokeObjectURL(r.url);
+      drawRec();
+      renderInspector();
+    }
+    async function addRec() {
+      const r = rec;
+      r.phase = 'saving';
+      drawRec();
+      const ext = r.mime.includes('ogg') ? 'ogg' : r.mime.includes('mp4') ? 'm4a' : 'webm';
+      const m = await uploadMedia(r.blob, `audio-gravado-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`);
+      if (rec !== r) return;
+      if (!m) {
+        r.phase = 'review';
+        return drawRec();
+      }
+      // Usa o bloco de onde a gravação começou (se ainda existir); senão cria um bloco novo.
+      let n = graph.nodes.find((x) => x.id === r.nodeId && ['tts', 'media'].includes(x.type));
+      if (!n) {
+        addNode('media');
+        n = graph.nodes.at(-1);
+      }
+      // O áudio gravado vira um bloco "Arquivo ou áudio" enviado como gravação de voz.
+      n.type = 'media';
+      n.data = { media_id: m.id, caption: '', as_voice: true };
+      rec = null;
+      URL.revokeObjectURL(r.url);
+      drawRec();
+      renderNodes();
+      select({ kind: 'node', id: n.id });
+      changed();
+      toast('Áudio adicionado ao fluxo. Ele vai como gravação de voz.');
     }
     async function uploadMedia(file, name) {
       if (file.size > 16 * 1024 * 1024) return void toast('Arquivo maior que 16 MB.', 'error');
@@ -642,8 +712,19 @@ export default {
         toast('Arquivo enviado.');
       });
       $('#recStart')?.addEventListener('click', () => startRec(n));
-      $('#recSave')?.addEventListener('click', () => stopRec(true));
-      $('#recCancel')?.addEventListener('click', () => stopRec(false));
+      $('#delAudio')?.addEventListener('click', async () => {
+        const m = refs.media.find((x) => x.id === d.media_id);
+        if (!(await confirmDialog('Excluir áudio?', 'Tirar este áudio do bloco? Depois você pode gravar outro.'))) return;
+        d.media_id = null;
+        d.as_voice = false;
+        // Áudio gravado aqui no editor e que nenhum outro bloco usa: apaga também da biblioteca.
+        if (m && /^audio-gravado-/.test(m.original_name) && !graph.nodes.some((x) => x !== n && x.data?.media_id === m.id)) {
+          api(`/media/${m.id}`, { method: 'DELETE' }).then(() => (refs.media = refs.media.filter((x) => x.id !== m.id))).catch(() => {});
+        }
+        refreshNode(n);
+        renderInspector();
+        changed();
+      });
       $('#delNode')?.addEventListener('click', () => deleteSelected());
       $('#dupNode')?.addEventListener('click', () => {
         const copy = { id: uid('n'), type: n.type, x: n.x + 40, y: n.y + 40, data: JSON.parse(JSON.stringify(n.data)) };
@@ -829,7 +910,7 @@ export default {
       };
 
       on(wrap, 'mousedown', (e) => {
-        if (e.button !== 0 || e.target.closest('.palette, .zoom-ctl')) return;
+        if (e.button !== 0 || e.target.closest('.palette, .zoom-ctl, .rec-panel')) return;
         const port = e.target.closest('.port.out');
         const nodeEl = e.target.closest('.node');
         const edgeEl = e.target.closest('path[data-edge]');
@@ -1070,7 +1151,7 @@ export default {
         }
       },
       destroy() {
-        if (rec) stopRec(false);
+        if (rec) discardRec();
         if (dirty) save();
         cleanups.forEach((fn) => fn());
       },

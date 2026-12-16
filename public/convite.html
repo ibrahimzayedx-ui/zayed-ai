@@ -21,8 +21,8 @@
       document.write('<base href="' + base + '/">');
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612161737" />
-  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612161737" />
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612161745" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612161745" />
   <meta name="theme-color" content="#2563eb" />
   <script>
     (function () {
@@ -31,12 +31,12 @@
       document.documentElement.setAttribute('data-theme', t);
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=202612161737" />
+  <link rel="stylesheet" href="css/style.css?v=202612161745" />
 </head>
 <body>
   <main class="auth-page">
     <div class="auth-box">
-      <a class="brand brand-home" href="./" title="Voltar para a página inicial" onclick="if (window.ZHASH) this.href = 'inicio.html'"><img src="img/logo-mark.svg?v=202612161737" alt="" /> <span>Zayed <b>AI</b></span></a>
+      <a class="brand brand-home" href="./" title="Voltar para a página inicial" onclick="if (window.ZHASH) this.href = 'inicio.html'"><img src="img/logo-mark.svg?v=202612161745" alt="" /> <span>Zayed <b>AI</b></span></a>
 
       <section class="card auth-card">
         <h1 id="title">Carregando convite…</h1>
@@ -67,8 +67,8 @@
   </main>
 
   <script type="module">
-    import { api, auth } from './js/api.js?v=202612161737';
-    import { lang, setLang } from './js/i18n.js?v=202612161737';
+    import { api, auth } from './js/api.js?v=202612161745';
+    import { lang, setLang } from './js/i18n.js?v=202612161745';
     document.querySelectorAll('[data-lang]').forEach((b) => { b.classList.toggle('on', b.dataset.lang === lang()); b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang); });
 
     const $ = (id) => document.getElementById(id);
