@@ -1,6 +1,6 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612160805';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160805';
+import { api, auth, query } from '../api.js?v=202612160853';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160853';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -154,10 +154,13 @@ export default {
           <button class="btn btn-sm" id="more" style="margin-left:auto">${icon('plus')} Comprar mais</button>
           <div id="morePacks" hidden style="flex-basis:100%;margin-top:12px">${packsHtml()}</div>
         </div>`;
+      // Teste grátis: avisa que a leitura do histórico é limitada.
+      const trialBar = data.trial ? `<div class="alert-bar" style="margin-bottom:16px">${icon('sparkle')} <span><b>Teste grátis do Atendente IA.</b> No teste, a IA lê só as <b>${fmt(data.trial_msgs)} mensagens mais recentes</b> das suas conversas (somando todos os números), para você ver como ela aprende e responde. ${data.trial_left ? `Ainda pode ler ${fmt(data.trial_left)}.` : 'Esse limite já foi usado.'} Comprando um pacote, ela lê todo o histórico e continua aprendendo sozinha todos os dias.</span></div>` : '';
       $('#body').innerHTML = `
         ${freeHtml(b)}
         ${upHead}
         ${warn}
+        ${trialBar}
         ${balance}
         <div class="card" style="padding:18px;margin-bottom:16px">
           <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
@@ -174,10 +177,10 @@ export default {
               <div class="muted small">${b.learned_msgs ? `Já leu ${msgs(b.learned_msgs)}${b.learned_at ? ` · última vez ${timeLabel(b.learned_at)}` : ''}.` : 'Ainda não leu nenhuma conversa deste número.'}
                 ${b.pending ? ` ${b.pending === 1 ? '1 mensagem nova' : `${fmt(b.pending)} mensagens novas`} para ler.` : ''}
                 ${b.kind === 'cloud' ? ' Números da API oficial não liberam conversas antigas: ela aprende com as que chegarem.' : ' Na primeira vez ela também importa as conversas antigas do celular.'}
-                Depois, ela lê as conversas novas sozinha uma vez por dia.</div>
+                ${data.trial ? `No teste grátis ela lê só as ${fmt(data.trial_msgs)} mensagens mais recentes.` : 'Depois, ela lê as conversas novas sozinha uma vez por dia.'}</div>
               ${data.unlimited ? '' : `<div class="muted small" style="margin-top:4px">Usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas e ${fmt(data.reply_cost)} por resposta.</div>`}
             </div>
-            <button class="btn btn-primary" id="learn" ${busy || !data.configured || locked ? 'disabled' : ''}>${icon('sparkle')} ${b.learned_msgs ? 'Aprender de novo' : 'Aprender com as conversas'}</button>
+            <button class="btn btn-primary" id="learn" ${busy || !data.configured || locked || (data.trial && !data.trial_left) ? 'disabled' : ''}>${icon('sparkle')} ${b.learned_msgs ? 'Aprender de novo' : 'Aprender com as conversas'}</button>
           </div>
           <div id="job">${jobLine(b.job)}</div>
         </div>

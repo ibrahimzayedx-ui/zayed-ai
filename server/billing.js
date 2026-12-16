@@ -140,6 +140,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS ai_ledger_user ON ai_ledger(user_id, id);
 `);
 addColumn('users', 'ai_credits INTEGER NOT NULL DEFAULT 0');
+// Teste grátis do Atendente IA: quando recebeu os créditos de teste e quantas mensagens a IA já leu no teste.
+addColumn('users', "ai_trial_at TEXT NOT NULL DEFAULT ''");
+addColumn('users', 'ai_trial_read INTEGER NOT NULL DEFAULT 0');
 if (!db.prepare('SELECT 1 FROM ai_packs LIMIT 1').get()) {
   const ins = db.prepare('INSERT INTO ai_packs (credits, price_cents, featured) VALUES (?, ?, ?)');
   [[200, 6990, 0], [600, 17990, 1], [1500, 39990, 0]].forEach((p) => ins.run(...p));
@@ -155,7 +158,9 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   aff_pct: 20,
   // Atendente com IA (Claude): chave da Anthropic e quanto cada uso desconta do saldo de tokens da conta.
   // Os créditos são vendidos à parte (pacotes do Atendente IA); o custo real em dólar fica só para o administrador.
-  anthropic_key: '', ai_reply_cost: 1, ai_learn_cost: 1, ai_usd_brl: 5.5 };
+  anthropic_key: '', ai_reply_cost: 1, ai_learn_cost: 1, ai_usd_brl: 5.5,
+  // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste) e limite de mensagens lidas no teste.
+  ai_trial_credits: 30, ai_trial_msgs: 500 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -366,7 +371,27 @@ function aiLedger(userId, delta, kind, note = '', usd = 0) {
 export function aiState(accountId) {
   const a = accountRow(accountId);
   const free = !!a && (isSuper(a) || !!a.unlimited);
-  return { unlimited: free, credits: a?.ai_credits || 0, active: free || (a?.ai_credits || 0) > 0 };
+  const trial = !free && !!a?.ai_trial_at && !db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId);
+  const trialMsgs = platform().ai_trial_msgs;
+  return {
+    unlimited: free, credits: a?.ai_credits || 0, active: free || (a?.ai_credits || 0) > 0,
+    // No teste (ganhou os créditos de teste e ainda não comprou pacote) a IA lê só as mensagens mais recentes.
+    trial, trial_msgs: trialMsgs, trial_left: trial ? Math.max(0, trialMsgs - (a.ai_trial_read || 0)) : null,
+  };
+}
+/** Dá os créditos de teste do Atendente IA, uma vez por conta (só com a IA ligada na plataforma e o plano ativo). */
+export function aiTrialGrant(accountId) {
+  const a = accountRow(accountId);
+  const n = platform().ai_trial_credits;
+  if (!a || a.ai_trial_at || !n || isSuper(a) || a.unlimited || !aiReady() || !planActive(accountId)) return false;
+  if (db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId)) return false;
+  db.prepare("UPDATE users SET ai_trial_at = datetime('now') WHERE id = ? AND ai_trial_at = ''").run(accountId);
+  grantAi(accountId, n, 'trial', `Teste grátis: ${n} créditos`);
+  return true;
+}
+/** Conta as mensagens lidas no teste. */
+export function aiTrialRead(accountId, n) {
+  if (n) db.prepare('UPDATE users SET ai_trial_read = ai_trial_read + ? WHERE id = ?').run(n, accountId);
 }
 /** Confere se dá para gastar créditos da IA (sem gastar). */
 export function aiCanSpend(accountId, n) {
@@ -925,6 +950,8 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.anthropic_key !== undefined) setPlatform('anthropic_key', String(b.anthropic_key).trim().slice(0, 300));
   if (b.ai_reply_cost !== undefined) setPlatform('ai_reply_cost', int(b.ai_reply_cost, 0, 1e6));
   if (b.ai_learn_cost !== undefined) setPlatform('ai_learn_cost', int(b.ai_learn_cost, 0, 1e6));
+  if (b.ai_trial_credits !== undefined) setPlatform('ai_trial_credits', int(b.ai_trial_credits, 0, 1e5));
+  if (b.ai_trial_msgs !== undefined) setPlatform('ai_trial_msgs', int(b.ai_trial_msgs, 0, 1e6));
   if (b.ai_usd_brl !== undefined) setPlatform('ai_usd_brl', Math.min(50, Math.max(1, Number(String(b.ai_usd_brl).replace(',', '.')) || 5.5)));
   if (b.clone_provider !== undefined) setPlatform('clone_provider', b.clone_provider === 'minimax' ? 'minimax' : 'eleven');
   const dec = (v, max) => Math.min(max, Math.max(0, Number(String(v).replace(/\./g, '').replace(',', '.')) || 0));

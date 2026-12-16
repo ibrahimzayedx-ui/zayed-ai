@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612160805';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612160805';
-import { locale } from '../i18n.js?v=202612160805';
+import { api, url, query, apiUrl } from '../api.js?v=202612160853';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612160853';
+import { locale } from '../i18n.js?v=202612160853';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -270,6 +270,8 @@ export default {
             <input class="input" type="password" autocomplete="off" name="anthropic_key" placeholder="${s.anthropic_key_hint ? 'Deixe vazio para manter' : 'sk-ant-…'}" /></div>
           <div></div>
           <div class="field"><label>Créditos a cada 100 mensagens lidas</label><input class="input" type="number" min="0" name="ai_learn_cost" value="${s.ai_learn_cost}" /><span class="hint">Quando a IA aprende com as conversas de um número. Cada resposta para um cliente gasta 1 crédito. Os pacotes ficam na aba Atendente IA.</span></div>
+          <div class="field"><label>Créditos do teste grátis da IA</label><input class="input" type="number" min="0" name="ai_trial_credits" value="${s.ai_trial_credits}" /><span class="hint">Cada conta ganha uma vez, ao abrir o Atendente IA (só depois que a chave da Anthropic estiver colocada). 0 desliga o teste.</span></div>
+          <div class="field"><label>Mensagens que a IA lê no teste</label><input class="input" type="number" min="0" name="ai_trial_msgs" value="${s.ai_trial_msgs}" /><span class="hint">No teste ela lê só as mensagens mais recentes, até este total por conta. É o que mais pesa no custo. O cliente vê esse limite na tela.</span></div>
           <div class="field"><label>Dólar (R$) para calcular o custo</label><input class="input" inputmode="decimal" name="ai_usd_brl" value="${String(s.ai_usd_brl).replace('.', ',')}" /><span class="hint">A Anthropic cobra em dólar. Usado só no relatório de custo da aba Atendente IA.</span></div>
         </div>
         <h2>Pagamento</h2>
@@ -767,7 +769,7 @@ export default {
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
           ...(f.minimax_key.value.trim() ? { minimax_key: f.minimax_key.value.trim() } : {}),
           ...(f.anthropic_key.value.trim() ? { anthropic_key: f.anthropic_key.value.trim() } : {}),
-          ai_learn_cost: f.ai_learn_cost.value, ai_usd_brl: f.ai_usd_brl.value,
+          ai_learn_cost: f.ai_learn_cost.value, ai_usd_brl: f.ai_usd_brl.value, ai_trial_credits: f.ai_trial_credits.value, ai_trial_msgs: f.ai_trial_msgs.value,
         } });
         toast('Ajustes salvos.');
         await load();

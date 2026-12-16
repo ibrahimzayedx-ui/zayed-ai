@@ -7,7 +7,7 @@ import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { getContact, sendToContact, upsertWaContact, setService, autoAssign, addContactEvent } from './chat.js';
-import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost } from './billing.js';
+import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -226,8 +226,18 @@ async function learn(userId, cid, { importHistory = true } = {}) {
       imported = saveHistory(userId, cid, chats);
     }
     const b = brainRow(userId, cid);
-    const rows = pendingMessages(cid, b.learned_until);
+    let rows = pendingMessages(cid, b.learned_until);
     const lastId = rows.reduce((m, r) => Math.max(m, r.id), b.learned_until);
+    // Teste grátis: lê só as mensagens mais recentes, até o limite do teste. Não marca o histórico como lido,
+    // para que, depois de comprar um pacote, "Aprender de novo" leia o histórico completo.
+    const st = aiState(userId);
+    if (st.trial) {
+      if (!st.trial_left) throw fail(402, `No teste grátis a IA lê até ${st.trial_msgs} mensagens, e esse limite já foi usado. Compre um pacote para ela ler todo o histórico.`);
+      if (rows.length > st.trial_left) {
+        const keep = new Set(rows.map((r) => r.id).sort((a, z) => z - a).slice(0, st.trial_left));
+        rows = rows.filter((r) => keep.has(r.id));
+      }
+    }
     const batches = transcripts(rows);
     let knowledge = b.knowledge;
     const per100 = platform().ai_learn_cost;
@@ -247,9 +257,14 @@ async function learn(userId, cid, { importHistory = true } = {}) {
       // Salva a cada lote: se cair no meio, o que já foi aprendido fica.
       db.prepare("UPDATE ai_brains SET knowledge = ?, updated_at = datetime('now') WHERE connection_id = ?").run(knowledge, cid);
     }
-    db.prepare(
-      "UPDATE ai_brains SET learned_until = ?, learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?"
-    ).run(lastId, rows.length, cid);
+    if (st.trial) {
+      aiTrialRead(userId, rows.length);
+      db.prepare("UPDATE ai_brains SET learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?").run(rows.length, cid);
+    } else {
+      db.prepare(
+        "UPDATE ai_brains SET learned_until = ?, learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?"
+      ).run(lastId, rows.length, cid);
+    }
     setJob(userId, cid, { step: 'done', read: rows.length, imported, at: new Date().toISOString() });
   } catch (e) {
     if (!e.status) console.error('[ia] aprender:', e);
@@ -527,6 +542,7 @@ function brainOut(userId, conn) {
 }
 
 aiRouter.get('/ai/brains', (req, res) => {
+  if (configured() && planAllows(req.user.id, 'ai_agent')) aiTrialGrant(req.user.id); // primeira visita: créditos do teste grátis
   const conns = db.prepare('SELECT * FROM connections WHERE user_id = ? ORDER BY id').all(req.user.id);
   res.json({
     configured: configured(),
@@ -574,6 +590,8 @@ aiRouter.post('/ai/brains/:cid/learn', wrap(async (req, res) => {
   claude();
   if (running.has(conn.id)) throw fail(409, 'Este número já está aprendendo. Aguarde terminar.');
   aiCanSpend(req.user.id, 1);
+  const st = aiState(req.user.id);
+  if (st.trial && !st.trial_left) throw fail(402, `No teste grátis a IA lê até ${st.trial_msgs} mensagens, e esse limite já foi usado. Compre um pacote para ela ler todo o histórico.`);
   learn(req.user.id, conn.id, { importHistory: req.body?.import !== false && (conn.kind || 'qr') !== 'cloud' });
   res.json({ ok: true });
 }));
@@ -623,7 +641,8 @@ export function startAiLearning() {
       .prepare("SELECT connection_id, user_id FROM ai_brains WHERE enabled = 1 AND (learned_at IS NULL OR learned_at < datetime('now', '-1 day'))")
       .all();
     for (const b of due) {
-      if (running.has(b.connection_id) || !planActive(b.user_id) || !planAllows(b.user_id, 'ai_agent') || !aiState(b.user_id).active) continue;
+      const st = aiState(b.user_id);
+      if (running.has(b.connection_id) || !planActive(b.user_id) || !planAllows(b.user_id, 'ai_agent') || !st.active || st.trial) continue; // no teste não lê sozinha
       if (!pendingMessages(b.connection_id, brainRow(b.user_id, b.connection_id).learned_until).length) continue;
       learn(b.user_id, b.connection_id, { importHistory: false });
     }
