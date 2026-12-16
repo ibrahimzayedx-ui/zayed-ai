@@ -1,6 +1,8 @@
 // Agentes de voz, com a chave da plataforma em cada serviço (os clientes pagam em tokens):
 // - ElevenLabs: vozes prontas com IA (o cliente escolhe uma voz da galeria e gera áudios com ela);
-// - MiniMax: clonagem de voz (a voz clonada gera áudio na própria MiniMax).
+// - MiniMax: clonagem de voz (a voz clonada gera áudio na própria MiniMax);
+// - Zayed Voz: o nosso motor de clonagem. Quando está ligado, as vozes novas são clonadas nele (no lugar da MiniMax),
+//   pela chave de API da conta de administrador lá (que não paga): quem paga é o cliente, em tokens do Zayed AI.
 // Vozes clonadas antes na ElevenLabs continuam funcionando lá.
 // As chaves vêm de Administração › Ajustes (ou do .env: ELEVENLABS_API_KEY, MINIMAX_API_KEY).
 import { Router } from 'express';
@@ -54,14 +56,14 @@ function logUsage(userId, provider, kind, units, tokens) {
   const p = platform();
   const cost = kind === 'clone'
     ? (provider === 'minimax' ? p.cost_minimax_clone : 0)
-    : (units / 1000) * (provider === 'minimax' ? p.cost_minimax_1k : p.cost_eleven_1k);
+    : (units / 1000) * (provider === 'minimax' ? p.cost_minimax_1k : provider === 'zayedvoz' ? p.cost_zayedvoz_1k : p.cost_eleven_1k);
   const charged = billingState(userId)?.unlimited ? 0 : tokens;
   db.prepare('INSERT INTO voice_usage (user_id, provider, kind, units, tokens, cost) VALUES (?, ?, ?, ?, ?, ?)').run(userId, provider, kind, units, charged, cost);
   setTimeout(() => refreshBalance().catch(() => {}), 0);
 }
 const MM_API = 'https://api.minimax.io/v1';
 const MM_MODEL = process.env.MINIMAX_MODEL || 'speech-2.8-hd';
-const PROVIDER_NAME = { eleven: 'ElevenLabs', minimax: 'MiniMax' };
+const PROVIDER_NAME = { eleven: 'ElevenLabs', minimax: 'MiniMax', zayedvoz: 'Zayed Voz' };
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const wrap = (fn) => async (req, res) => {
@@ -78,9 +80,48 @@ const keyOf = () => platform().eleven_key || process.env.ELEVENLABS_API_KEY || '
 const mmKeyOf = () => platform().minimax_key || process.env.MINIMAX_API_KEY || '';
 const FAKE = () => !keyOf() && process.env.WA_FAKE === '1';
 const MM_FAKE = () => !mmKeyOf() && process.env.WA_FAKE === '1';
-/** Serviço usado para clonar as vozes novas (Administração › Ajustes). */
-const cloneProvider = () => 'minimax'; // clonagem sempre pela MiniMax
-const providerReady = (p) => (p === 'minimax' ? !!mmKeyOf() || MM_FAKE() : !!keyOf() || FAKE());
+const zvUrlOf = () => String(platform().zayedvoz_url || process.env.ZAYEDVOZ_URL || '').replace(/\/+$/, '');
+const zvKeyOf = () => platform().zayedvoz_key || process.env.ZAYEDVOZ_API_KEY || '';
+const ZV_FAKE = () => !zvKeyOf() && process.env.WA_FAKE === '1' && process.env.ZAYEDVOZ_FAKE === '1';
+const zvOn = () => !!(zvUrlOf() && zvKeyOf()) || ZV_FAKE();
+/** Serviço usado para clonar as vozes novas: o Zayed Voz quando ligado; senão a MiniMax. */
+const cloneProvider = () => (zvOn() ? 'zayedvoz' : 'minimax');
+const providerReady = (p) => (p === 'zayedvoz' ? zvOn() : p === 'minimax' ? !!mmKeyOf() || MM_FAKE() : !!keyOf() || FAKE());
+
+// ---------- Zayed Voz ----------
+/** Chama a API do Zayed Voz com a chave da plataforma e traduz os erros. */
+async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf()) {
+  if (!url || !key) throw fail(409, 'O Zayed Voz ainda não foi ligado nesta plataforma. Fale com o suporte.');
+  let r;
+  try {
+    r = await fetch(url + p, { ...init, headers: { Authorization: `Bearer ${key}`, ...(init.headers || {}) }, signal: AbortSignal.timeout(600000) });
+  } catch {
+    throw fail(422, 'Não consegui falar com o Zayed Voz agora. Tente de novo em instantes.');
+  }
+  if (r.ok) return r;
+  let msg = '';
+  try { msg = (await r.json()).error || ''; } catch {}
+  if (r.status === 401) throw fail(400, 'O Zayed Voz não aceitou a chave. Gere uma chave nova em Zayed Voz › Minha conta e ligue de novo.');
+  console.warn('[voz] Zayed Voz', p, r.status, msg);
+  throw fail(r.status >= 500 ? 502 : 422, `O Zayed Voz recusou: ${msg || `erro ${r.status}`}`);
+}
+/** Clona no Zayed Voz (usa a maior gravação). Devolve o id da voz lá. */
+async function zvClone(userId, name, files) {
+  const m = [...files].sort((a, b) => b.size - a.size)[0];
+  if (m.size > 20 * 1024 * 1024) throw fail(400, 'A gravação pode ter no máximo 20 MB.');
+  if (ZV_FAKE()) return `fake-${crypto.randomBytes(4).toString('hex')}`;
+  const q = new URLSearchParams({ name: `Zayed AI · conta ${userId} · ${name}`.slice(0, 60), consent: '1', sample: '0', language: 'pt' });
+  const r = await zayedvoz(`/api/voices/clone?${q}`, { method: 'POST', headers: { 'Content-Type': m.mime }, body: fs.readFileSync(path.join(MEDIA_DIR, m.file)) });
+  const j = await r.json();
+  if (!j.voice?.id) throw fail(422, 'O Zayed Voz não devolveu a voz. Tente de novo.');
+  return String(j.voice.id);
+}
+/** Áudio em MP3 do Zayed Voz. */
+async function zvSpeak(voiceId, text) {
+  if (ZV_FAKE()) return Buffer.from('ID3fake-zayedvoz-' + text);
+  const r = await zayedvoz('/api/tts?raw=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voice_id: Number(voiceId), text, language: 'pt', format: 'mp3' }) });
+  return Buffer.from(await r.arrayBuffer());
+}
 
 // ---------- MiniMax ----------
 const MM_ERRORS = {
@@ -207,12 +248,14 @@ export async function synthesize(userId, voiceRowId, text) {
   if (!clean) throw fail(400, 'Escreva o texto do áudio.');
   requireFeature(userId, v.kind === 'ai' ? 'ai_voice' : 'voice_clone');
   const mm = v.provider === 'minimax';
-  const hash = crypto.createHash('sha256').update(`${v.voice_id}|${mm ? MM_MODEL : MODEL}|${clean}`).digest('hex');
+  const zv = v.provider === 'zayedvoz';
+  const hash = crypto.createHash('sha256').update(`${v.provider}|${v.voice_id}|${mm ? MM_MODEL : zv ? 'zayedvoz' : MODEL}|${clean}`).digest('hex');
   const hit = db.prepare('SELECT c.media_id FROM voice_cache c JOIN media m ON m.id = c.media_id WHERE c.hash = ? AND c.user_id = ?').get(hash, userId);
   if (hit) return hit.media_id; // texto repetido: reaproveita o áudio sem gastar tokens
   canSpend(userId, clean.length, 'a voz com IA');
   let buf;
   if (mm) buf = await mmSpeak(v.voice_id, clean);
+  else if (zv) buf = await zvSpeak(v.voice_id, clean);
   else {
     const r = await eleven(userId, `/text-to-speech/${encodeURIComponent(v.voice_id)}?output_format=mp3_44100_128`, {
       method: 'POST',
@@ -228,7 +271,7 @@ export async function synthesize(userId, voiceRowId, text) {
     .run(userId, file, `voz-${v.name}.mp3`.replace(/[\\/:*?"<>|]+/g, '_'), 'audio/mpeg', buf.length);
   db.prepare('INSERT OR REPLACE INTO voice_cache (hash, user_id, media_id) VALUES (?, ?, ?)').run(hash, userId, Number(lastInsertRowid));
   spendTokens(userId, clean.length, 'tts', `Áudio com a voz ${v.name} (${clean.length} caracteres)`);
-  logUsage(userId, mm ? 'minimax' : 'eleven', 'tts', clean.length, clean.length);
+  logUsage(userId, v.provider === 'minimax' || zv ? v.provider : 'eleven', 'tts', clean.length, clean.length);
   return Number(lastInsertRowid);
 }
 
@@ -288,13 +331,13 @@ voiceRouter.get('/admin/voice-report', superOnly, wrap(async (req, res) => {
   const tp = tokenPrice(p);
   const byMonth = {};
   for (const r of months) {
-    const m = (byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 });
+    const m = (byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, zayedvoz_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 });
     if (r.kind === 'clone') m.clones += r.uses;
-    else m[r.provider === 'minimax' ? 'minimax_chars' : 'eleven_chars'] += r.units;
+    else m[r.provider === 'minimax' ? 'minimax_chars' : r.provider === 'zayedvoz' ? 'zayedvoz_chars' : 'eleven_chars'] += r.units;
     m.tokens += r.tokens;
     m.cost += r.cost;
   }
-  for (const r of packs) Object.assign((byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 }), { packs_cents: r.cents, packs: r.n });
+  for (const r of packs) Object.assign((byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, zayedvoz_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 }), { packs_cents: r.cents, packs: r.n });
   const rows = Object.values(byMonth).sort((a, b) => b.month.localeCompare(a.month)).map((m) => {
     const charged = m.tokens * tp; // valor dos tokens gastos, pelo preço com margem
     return { ...m, cost: Math.round(m.cost * 100) / 100, charged: Math.round(charged * 100) / 100, profit: Math.round((charged - m.cost) * 100) / 100 };
@@ -339,13 +382,15 @@ voiceRouter.get('/voices', (req, res) => {
   res.json({
     configured: providerReady(cp) || providerReady('eleven'),
     ai_ready: providerReady('eleven'),
-    clone_ready: providerReady('minimax'),
+    clone_ready: providerReady(cp),
     clone_provider: cp,
     clone_provider_name: PROVIDER_NAME[cp],
     eleven_on: !!key,
     minimax_on: !!mmKeyOf(),
     minimax_hint: sup && mmKeyOf() ? `••••${mmKeyOf().slice(-4)}` : '',
-    fake: cp === 'minimax' ? MM_FAKE() : FAKE(),
+    zayedvoz_on: zvOn(),
+    zayedvoz_hint: sup && zvKeyOf() ? `${zvUrlOf().replace(/^https?:\/\//, '')} · ••••${zvKeyOf().slice(-4)}` : '',
+    fake: cp === 'zayedvoz' ? ZV_FAKE() : cp === 'minimax' ? MM_FAKE() : FAKE(),
     super: sup,
     from_env: !platform().eleven_key && !!process.env.ELEVENLABS_API_KEY,
     key_hint: sup && key ? `••••${key.slice(-4)}` : '',
@@ -358,6 +403,15 @@ voiceRouter.get('/voices', (req, res) => {
 
 voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
   const key = String(req.body?.api_key || '').trim();
+  if (req.body?.provider === 'zayedvoz') {
+    const url = String(req.body?.url || '').trim().replace(/\/+$/, '');
+    if (!/^https?:\/\/\S+$/.test(url)) throw fail(400, 'Cole o endereço do Zayed Voz (começa com https://).');
+    if (!key.startsWith('zv_')) throw fail(400, 'Cole a chave de API do Zayed Voz (começa com zv_). Ela é criada em Zayed Voz › Minha conta.');
+    const me = await (await zayedvoz('/api/auth/me', {}, url, key)).json(); // confere se a chave funciona
+    db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('zayedvoz_url', ?)").run(url);
+    db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('zayedvoz_key', ?)").run(key);
+    return res.json({ ok: true, unlimited: !!me.unlimited, account: me.name || '' });
+  }
   if (req.body?.provider === 'minimax') {
     if (key.length < 20) throw fail(400, 'Cole a chave da API da MiniMax (em minimax.io › Account › API Keys).');
     await minimax('/files/list?purpose=voice_clone', undefined, key).catch((e) => {
@@ -373,6 +427,10 @@ voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
 }));
 
 voiceRouter.delete('/voices/key', superOnly, (req, res) => {
+  if (req.query.provider === 'zayedvoz') {
+    db.prepare("DELETE FROM platform WHERE key IN ('zayedvoz_url', 'zayedvoz_key')").run();
+    return res.json({ ok: true });
+  }
   if (req.query.provider === 'minimax') {
     db.prepare("DELETE FROM platform WHERE key IN ('minimax_key', 'clone_provider')").run();
     return res.json({ ok: true });
@@ -399,7 +457,8 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
   canSpend(req.user.id, cost, 'a clonagem de voz');
   const provider = cloneProvider();
   let voice_id;
-  if (provider === 'minimax') voice_id = await mmClone(req.user.id, files);
+  if (provider === 'zayedvoz') voice_id = await zvClone(req.user.id, name, files);
+  else if (provider === 'minimax') voice_id = await mmClone(req.user.id, files);
   else {
     const form = new FormData();
     form.append('name', name);
@@ -410,7 +469,7 @@ voiceRouter.post('/voices', adminOnly, wrap(async (req, res) => {
   }
   spendTokens(req.user.id, cost, 'clone', `Voz clonada: ${name} (${PROVIDER_NAME[provider]})`);
   logUsage(req.user.id, provider, 'clone', 1, cost);
-  const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples, provider) VALUES (?, ?, ?, ?, ?)').run(req.user.id, name, voice_id, provider === 'minimax' ? 1 : files.length, provider);
+  const { lastInsertRowid } = db.prepare('INSERT INTO voices (user_id, name, voice_id, samples, provider) VALUES (?, ?, ?, ?, ?)').run(req.user.id, name, voice_id, provider === 'eleven' ? files.length : 1, provider);
   // As gravações não são mais necessárias aqui.
   for (const m of files) {
     db.prepare('DELETE FROM media WHERE id = ? AND hidden = 1').run(m.id);
@@ -451,6 +510,8 @@ voiceRouter.delete('/voices/:id', adminOnly, wrap(async (req, res) => {
   if (!v) throw fail(404, 'Voz não encontrada.');
   if (v.kind === 'ai') {
     // Voz pronta: só sai da lista da conta (a voz continua na galeria da ElevenLabs).
+  } else if (v.provider === 'zayedvoz') {
+    if (!ZV_FAKE()) await zayedvoz(`/api/voices/${encodeURIComponent(v.voice_id)}`, { method: 'DELETE' }).catch((e) => console.warn('[voz] Zayed Voz: não apaguei a voz lá:', e.message));
   } else if (v.provider === 'minimax') {
     if (!MM_FAKE()) await minimax('/delete_voice', { voice_type: 'voice_cloning', voice_id: v.voice_id }).catch((e) => console.warn('[voz] MiniMax: não apaguei a voz lá:', e.message));
   } else {

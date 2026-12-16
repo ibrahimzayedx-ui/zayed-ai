@@ -148,6 +148,7 @@ export default {
             <div class="field"><label>ElevenLabs: custo de 1.000 caracteres (R$)</label><input class="input" inputmode="decimal" name="cost_eleven_1k" value="${dec(s.cost_eleven_1k)}" /></div>
             <div class="field"><label>MiniMax: custo de 1.000 caracteres (R$)</label><input class="input" inputmode="decimal" name="cost_minimax_1k" value="${dec(s.cost_minimax_1k)}" /></div>
             <div class="field"><label>MiniMax: custo de cada clonagem (R$)</label><input class="input" inputmode="decimal" name="cost_minimax_clone" value="${dec(s.cost_minimax_clone)}" /></div>
+            <div class="field"><label>Zayed Voz: custo de 1.000 caracteres (R$, GPU)</label><input class="input" inputmode="decimal" name="cost_zayedvoz_1k" value="${dec(s.cost_zayedvoz_1k)}" /></div>
             <div class="field"><label>Sua margem (%)</label><input class="input" type="number" min="0" max="1000" name="margin_pct" value="${s.margin_pct}" /><span class="hint">40 = você cobra 40% acima do custo.</span></div>
           </div>
           <div class="vz-preview" id="vzPrev"></div>
@@ -202,10 +203,10 @@ export default {
           </div>
         </div>
         <div class="card"><div class="card-pad"><h2>Resultado por mês</h2>
-          <p class="muted small">Cobrado = tokens gastos pelos clientes × preço do token. Custo real = o que a ElevenLabs e a MiniMax cobram de você pelo mesmo uso. Áudios repetidos são reaproveitados e não geram custo. O uso da sua própria conta (ilimitada) entra só como custo.</p>
+          <p class="muted small">Cobrado = tokens gastos pelos clientes × preço do token. Custo real = o que a ElevenLabs e a MiniMax cobram de você pelo mesmo uso, e a GPU do Zayed Voz. Áudios repetidos são reaproveitados e não geram custo. O uso da sua própria conta (ilimitada) entra só como custo.</p>
           ${vr.costs_set ? '' : `<div class="notice">${icon('alert')}<span>Preencha os custos acima para o relatório calcular o lucro.</span></div>`}</div>
-          ${vr.months.length ? `<table class="table"><thead><tr><th>Mês</th><th>Caracteres ElevenLabs</th><th>Caracteres MiniMax</th><th>Clonagens</th><th>Pacotes vendidos</th><th>Cobrado</th><th>Custo real</th><th>Lucro</th></tr></thead><tbody>
-            ${vr.months.map((m) => `<tr><td>${month(m.month)}</td><td>${num(m.eleven_chars)}</td><td>${num(m.minimax_chars)}</td><td>${num(m.clones)}</td>
+          ${vr.months.length ? `<table class="table"><thead><tr><th>Mês</th><th>Caracteres ElevenLabs</th><th>Caracteres MiniMax</th><th>Caracteres Zayed Voz</th><th>Clonagens</th><th>Pacotes vendidos</th><th>Cobrado</th><th>Custo real</th><th>Lucro</th></tr></thead><tbody>
+            ${vr.months.map((m) => `<tr><td>${month(m.month)}</td><td>${num(m.eleven_chars)}</td><td>${num(m.minimax_chars)}</td><td>${num(m.zayedvoz_chars || 0)}</td><td>${num(m.clones)}</td>
               <td>${m.packs ? `${num(m.packs)} · ${brl(m.packs_cents)}` : '—'}</td><td>${rs(m.charged)}</td><td>${rs(m.cost)}</td><td class="${m.profit < 0 ? 'vz-low' : 'vz-ok'}"><b>${rs(m.profit)}</b></td></tr>`).join('')}
           </tbody></table>` : '<div class="card-pad muted">Nenhum uso de voz ainda.</div>'}
         </div>`;
@@ -773,7 +774,7 @@ export default {
         const f = e.target;
         try {
           const r = await api('/admin/settings', { method: 'PUT', body: {
-            cost_eleven_1k: f.cost_eleven_1k.value, cost_minimax_1k: f.cost_minimax_1k.value, cost_minimax_clone: f.cost_minimax_clone.value,
+            cost_eleven_1k: f.cost_eleven_1k.value, cost_minimax_1k: f.cost_minimax_1k.value, cost_minimax_clone: f.cost_minimax_clone.value, cost_zayedvoz_1k: f.cost_zayedvoz_1k.value,
             margin_pct: f.margin_pct.value, auto_price: f.auto_price.checked, minimax_low: f.minimax_low.value, eleven_low_pct: f.eleven_low_pct.value,
           } });
           toast(r.priced ? `Salvo. ${r.priced.packs} pacotes recalculados e clonagem em ${num(r.priced.clone_cost)} tokens.` : 'Salvo.');

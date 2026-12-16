@@ -56,7 +56,8 @@ export default {
         html = `${state.fake ? `<div class="notice">${icon('flask')}<span>Modo de teste: a ${esc(state.clone_provider_name)} está sendo simulada.</span></div>` : ''}
           <p class="muted small" style="margin:0 0 8px">Uma conta só da plataforma em cada serviço. Os clientes não precisam de conta lá: eles gastam tokens comprados de você. A voz gera áudio no mesmo serviço onde foi clonada.</p>
           ${svc('eleven', 'ElevenLabs · vozes com IA', state.eleven_on || state.from_env, state.key_hint || '.env', 'elevenlabs.io › Developers › API Keys')}
-          ${svc('minimax', 'MiniMax · clonagem de voz', state.minimax_on, state.minimax_hint, 'minimax.io › API Keys')}`;
+          ${svc('zayedvoz', 'Zayed Voz · clonagem de voz (nosso motor)', state.zayedvoz_on, state.zayedvoz_hint, 'Zayed Voz › Minha conta › Chave de API, entrando como administrador')}
+          ${svc('minimax', `MiniMax · clonagem de voz${state.zayedvoz_on ? ' (só as vozes antigas)' : ''}`, state.minimax_on, state.minimax_hint, 'minimax.io › API Keys')}`;
       } else if (!state.configured) {
         html = `<div class="voice-key">${icon('alert')}<span>A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.</span></div>`;
       } else if (!b.active || !b.limits?.voice) {
@@ -178,7 +179,7 @@ export default {
           if (!r.ok) throw new Error(j.error || 'Falha ao enviar a gravação.');
           ids.push(j.id);
         }
-        $('#go').innerHTML = `<span class="spinner sm"></span> Clonando na ${esc(state.clone_provider_name || 'ElevenLabs')}…`;
+        $('#go').innerHTML = `<span class="spinner sm"></span> Clonando ${state.clone_provider === 'zayedvoz' ? 'no' : 'na'} ${esc(state.clone_provider_name || 'ElevenLabs')}…`;
         await api('/voices', { method: 'POST', body: { name: f.name.value, media_ids: ids } });
         toast('Voz clonada! Use no bloco "Áudio com voz" das automações.');
         files = [];
@@ -196,6 +197,20 @@ export default {
     root.addEventListener('click', async (e) => {
       try {
         const kb = e.target.closest('[data-key]');
+        if (kb && kb.dataset.key === 'zayedvoz') {
+          return modal({
+            title: 'Ligar o Zayed Voz',
+            body: `<div class="field"><label>Endereço do Zayed Voz</label><input class="input" name="url" placeholder="https://…" /></div>
+              <div class="field"><label>Chave de API (da sua conta de administrador lá)</label><input class="input" name="key" type="password" autocomplete="off" placeholder="zv_…" /></div>
+              <p class="hint">Com o Zayed Voz ligado, as vozes novas são clonadas nele. Ele não cobra da conta de administrador: o cliente paga em tokens daqui. As vozes antigas continuam na MiniMax.</p>`,
+            confirm: 'Ligar',
+            onConfirm: async (f) => {
+              const r = await api('/voices/key', { method: 'PUT', body: { provider: 'zayedvoz', url: f.url.value, api_key: f.key.value } });
+              toast(r.unlimited ? 'Zayed Voz ligado.' : 'Zayed Voz ligado, mas essa conta lá não é de administrador: os áudios vão gastar o saldo dela.');
+              await load();
+            },
+          });
+        }
         if (kb) {
           const mm = kb.dataset.key === 'minimax';
           const name = mm ? 'MiniMax' : 'ElevenLabs';
@@ -225,6 +240,11 @@ export default {
           return load();
         }
         const uk = e.target.closest('[data-unkey]');
+        if (uk && uk.dataset.unkey === 'zayedvoz') {
+          if (!(await confirmDialog('Desligar o Zayed Voz?', 'As vozes clonadas no Zayed Voz param de gerar áudios até você ligar de novo. As vozes novas voltam a ser clonadas na MiniMax.', 'Desligar'))) return;
+          await api('/voices/key?provider=zayedvoz', { method: 'DELETE' });
+          return load();
+        }
         if (uk) {
           const mm = uk.dataset.unkey === 'minimax';
           const name = mm ? 'MiniMax' : 'ElevenLabs';

@@ -153,7 +153,7 @@ if (!db.prepare('SELECT 1 FROM ai_packs LIMIT 1').get()) {
 // ---------- configurações da plataforma ----------
 const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000, minimax_key: '', clone_provider: 'eleven',
   // Custos reais da voz (em R$) e margem: com o preço automático, pacotes e clonagem são calculados a partir deles.
-  cost_eleven_1k: 0, cost_minimax_1k: 0, cost_minimax_clone: 0, margin_pct: 40, auto_price: 0,
+  cost_eleven_1k: 0, cost_minimax_1k: 0, cost_minimax_clone: 0, cost_zayedvoz_1k: 0.06, zayedvoz_url: '', zayedvoz_key: '', margin_pct: 40, auto_price: 0,
   // Saldo da MiniMax informado na última recarga (o sistema desconta o uso a partir daí) e limites dos avisos.
   minimax_balance: 0, minimax_balance_at: '', minimax_low: 20, eleven_low_pct: 10,
   // Programa de parceiros: % de comissão sobre a primeira assinatura paga do indicado.
@@ -928,7 +928,7 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
     me_principal: isPrincipal(req.user),
     settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY,
       anthropic_key: undefined, anthropic_key_hint: p.anthropic_key ? `••••${p.anthropic_key.slice(-4)}` : '', anthropic_env: !!process.env.ANTHROPIC_API_KEY,
-      minimax_key: undefined, minimax_key_hint: p.minimax_key ? `••••${p.minimax_key.slice(-4)}` : '', minimax_env: !!process.env.MINIMAX_API_KEY },
+      zayedvoz_key: undefined, minimax_key: undefined, minimax_key_hint: p.minimax_key ? `••••${p.minimax_key.slice(-4)}` : '', minimax_env: !!process.env.MINIMAX_API_KEY },
     payment: {
       mercadopago: !!MP_TOKEN(),
       fake: FAKE_PAY(),
@@ -990,6 +990,7 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.cost_eleven_1k !== undefined) setPlatform('cost_eleven_1k', dec(b.cost_eleven_1k, 1000));
   if (b.cost_minimax_1k !== undefined) setPlatform('cost_minimax_1k', dec(b.cost_minimax_1k, 1000));
   if (b.cost_minimax_clone !== undefined) setPlatform('cost_minimax_clone', dec(b.cost_minimax_clone, 10000));
+  if (b.cost_zayedvoz_1k !== undefined) setPlatform('cost_zayedvoz_1k', dec(b.cost_zayedvoz_1k, 1000));
   if (b.margin_pct !== undefined) setPlatform('margin_pct', int(b.margin_pct, 0, 1000));
   if (b.minimax_low !== undefined) setPlatform('minimax_low', dec(b.minimax_low, 1e6));
   if (b.eleven_low_pct !== undefined) setPlatform('eleven_low_pct', int(b.eleven_low_pct, 0, 90));
