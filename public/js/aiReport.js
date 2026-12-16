@@ -1,22 +1,28 @@
 // Relatório da leitura da IA: dúvidas e objeções que os clientes tiveram nas conversas lidas.
 // Aparece no Ao vivo (Conversas), na montagem de fluxo e no Atendente IA.
-import { api, url } from './api.js?v=202612161831';
-import { icon, esc, toast, modal } from './ui.js?v=202612161831';
+import { api, url } from './api.js?v=202612161843';
+import { icon, esc, toast, modal } from './ui.js?v=202612161843';
 
 const plural = (n, um, varios) => `${Number(n).toLocaleString('pt-BR')} ${Number(n) === 1 ? um : varios}`;
 const bar = (n, total) => `<span class="rp-bar"><span style="width:${Math.max(6, Math.round((n / Math.max(total, 1)) * 100))}%"></span></span>`;
 
+const full = (r) => !!(r && (r.duvidas?.length || r.objecoes?.length));
+
 function bodyHtml(item) {
   const r = item.report;
+  if (!full(r)) {
+    if (!item.knows) {
+      return `<p>A IA ainda não leu as conversas do WhatsApp deste número.</p><p class="muted">Vá em <b>Atendente IA</b> e clique em <b>Aprender com as conversas</b>. Quando terminar, aqui aparece o relatório com as dúvidas que os clientes mais fazem e as objeções que travam a compra.</p>`;
+    }
+    return `<p>A IA já leu as conversas deste número, mas o relatório de dúvidas e objeções ainda não foi feito.</p>
+      <p class="muted">Ela monta agora, com o que já aprendeu e as conversas mais recentes. Não lê tudo de novo e não gasta créditos.</p>
+      <button type="button" class="btn btn-primary" data-gen>${icon('sparkle')} Gerar relatório agora</button>`;
+  }
   const total = Number(r.chats) || 0;
   const duvidas = r.duvidas || [];
   const objecoes = r.objecoes || [];
   const dicas = r.dicas_fluxo || [];
   const when = r.at ? new Date(r.at).toLocaleDateString('pt-BR') : '';
-  if (!duvidas.length && !objecoes.length) {
-    return `<p class="muted">Este relatório é de uma leitura antiga, de antes de a IA separar dúvidas e objeções. Vá em <b>Atendente IA</b> e clique em <b>Aprender com as conversas</b> para gerar o relatório completo.</p>
-      ${r.resumo ? `<p>${esc(r.resumo)}</p>` : ''}`;
-  }
   return `
     <p class="muted small" style="margin:0 0 12px">A IA leu ${plural(total, 'conversa', 'conversas')}${when ? ` em ${when}` : ''}. Use isto para montar respostas e fluxos que já resolvem o que o cliente quer saber.</p>
     ${r.resumo ? `<p style="margin:0 0 14px">${esc(r.resumo)}</p>` : ''}
@@ -42,7 +48,7 @@ export async function openAiReport(connectionId) {
     toast(err.message, 'error');
     return;
   }
-  if (!list.length) {
+  if (!list.length || list.every((x) => !x.knows && !full(x.report))) {
     await modal({
       title: 'Dúvidas e objeções dos clientes',
       body: `<p>A IA ainda não leu as conversas do WhatsApp.</p><p class="muted">Vá em <b>Atendente IA</b> e clique em <b>Aprender com as conversas</b>. Quando terminar, aqui aparece o relatório com as dúvidas que os clientes mais fazem e as objeções que travam a compra.</p>`,
@@ -56,7 +62,7 @@ export async function openAiReport(connectionId) {
     });
     return;
   }
-  let cur = list.find((x) => x.connection_id === Number(connectionId)) || list[0];
+  let cur = list.find((x) => x.connection_id === Number(connectionId)) || list.find((x) => full(x.report)) || list[0];
   const pick = list.length > 1
     ? `<div class="field"><label>Número</label><select class="select" id="rpNum">${list.map((x) => `<option value="${x.connection_id}" ${x === cur ? 'selected' : ''}>${esc(x.name)}${x.phone ? ` - ${String(x.phone).slice(-4)}` : ''}</option>`).join('')}</select></div>`
     : '';
@@ -67,6 +73,20 @@ export async function openAiReport(connectionId) {
     box.querySelector('#rpBody').innerHTML = bodyHtml(cur);
   });
   box.addEventListener('click', async (e) => {
+    const g = e.target.closest('[data-gen]');
+    if (g) {
+      g.disabled = true;
+      g.innerHTML = 'Lendo o que a IA aprendeu… (pode levar até 1 minuto)';
+      try {
+        cur.report = await api(`/ai/brains/${cur.connection_id}/report`, { method: 'POST' });
+        box.querySelector('#rpBody').innerHTML = bodyHtml(cur);
+      } catch (err) {
+        g.disabled = false;
+        g.innerHTML = `${icon('sparkle')} Gerar relatório agora`;
+        toast(err.message, 'error');
+      }
+      return;
+    }
     const b = e.target.closest('[data-copy]');
     if (!b) return;
     const o = cur.report.objecoes?.[Number(b.dataset.copy)];

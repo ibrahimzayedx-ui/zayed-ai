@@ -582,7 +582,7 @@ const REPORT_SCHEMA = {
 };
 
 /** Depois de ler: conta o que identificou, sugere perguntas para testar e cria o fluxo na Automação (uma vez). */
-async function learnReport(userId, cid, sample, chats) {
+async function learnReport(userId, cid, sample, chats, { makeFlow = true } = {}) {
   const b = brainRow(userId, cid);
   if (!b.knowledge.trim()) return null;
   let r;
@@ -612,7 +612,7 @@ Nunca cite nomes, telefones ou dados pessoais de clientes.`,
   // Cria o fluxo só se este número ainda não tem um fluxo da IA (não mexe no que a pessoa já editou).
   let flow = b.flow_id ? db.prepare('SELECT id, name FROM flows WHERE id = ? AND user_id = ?').get(b.flow_id, userId) : null;
   let created = false;
-  if (!flow && planAllows(userId, 'flows')) {
+  if (!flow && makeFlow && planAllows(userId, 'flows')) {
     flow = createFlow(userId, cid, o.fluxo);
     created = true;
     db.prepare('UPDATE ai_brains SET flow_id = ? WHERE connection_id = ?').run(flow.id, cid);
@@ -768,7 +768,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
 // Relatório da última leitura de cada número (dúvidas e objeções dos clientes), para o Ao vivo e a Automação.
 aiRouter.get('/ai/reports', (req, res) => {
   const rows = db
-    .prepare('SELECT c.id, c.name, c.phone, b.report FROM connections c LEFT JOIN ai_brains b ON b.connection_id = c.id WHERE c.user_id = ? ORDER BY c.id')
+    .prepare("SELECT c.id, c.name, c.phone, b.report, TRIM(COALESCE(b.knowledge, '')) <> '' AS knows FROM connections c LEFT JOIN ai_brains b ON b.connection_id = c.id WHERE c.user_id = ? ORDER BY c.id")
     .all(req.user.id);
   res.json(
     rows
@@ -777,11 +777,34 @@ aiRouter.get('/ai/reports', (req, res) => {
         try {
           report = JSON.parse(r.report || 'null');
         } catch {}
-        return { connection_id: r.id, name: r.name, phone: r.phone, report };
+        return { connection_id: r.id, name: r.name, phone: r.phone, knows: !!r.knows, report };
       })
-      .filter((r) => r.report)
+      .filter((r) => r.report || r.knows)
   );
 });
+
+// Gera o relatório de dúvidas e objeções de um número que a IA já leu, sem ler de novo (não gasta créditos):
+// usa o que ela aprendeu e as conversas mais recentes guardadas aqui.
+const reporting = new Set();
+aiRouter.post('/ai/brains/:cid/report', wrap(async (req, res) => {
+  const conn = connectionOf(req.user.id, req.params.cid);
+  requireFeature(req.user.id, 'ai_agent');
+  claude();
+  if (running.has(conn.id) || reporting.has(conn.id)) throw fail(409, 'A IA já está trabalhando neste número. Aguarde terminar.');
+  if (!brainRow(req.user.id, conn.id).knowledge.trim()) throw fail(409, 'A IA ainda não leu as conversas deste número. Vá em Atendente IA e clique em Aprender com as conversas.');
+  reporting.add(conn.id);
+  try {
+    const rows = recentChats(pendingMessages(conn.id, 0), 30, 40);
+    const chats = new Set(rows.map((r) => r.contact_id)).size;
+    if (!rows.length) throw fail(409, 'Não há conversas guardadas deste número para analisar.');
+    const sample = transcripts(rows).map((b) => b.text).join('\n\n').slice(-REPORT_SAMPLE);
+    const report = await learnReport(req.user.id, conn.id, sample, chats, { makeFlow: false });
+    if (!report) throw fail(409, 'A IA ainda não leu as conversas deste número.');
+    res.json(report);
+  } finally {
+    reporting.delete(conn.id);
+  }
+}));
 
 // Liga/desliga "outra IA ou atendente responde neste número" (pausa o robô). Em todos os planos.
 aiRouter.put('/ai/whatsapp-ai/:cid', (req, res) => {
