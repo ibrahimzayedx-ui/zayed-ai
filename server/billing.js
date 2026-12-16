@@ -446,7 +446,6 @@ function defaultFeatures(p) {
     'Automações montadas com blocos, sem escrever código',
     'Robô atendendo 24h no servidor, mesmo com seu computador desligado',
     'Chat ao vivo para assumir qualquer conversa na hora',
-    'IA grátis do WhatsApp respondendo seus clientes',
     'Etiquetas e filtros para organizar seus contatos',
     'Respostas rápidas para você e sua equipe',
     'Envio de fotos, vídeos, áudios e arquivos',

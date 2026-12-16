@@ -15,7 +15,7 @@ const BATCH_CHARS = 60000; // conversas lidas por chamada ao aprender
 const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 8000; // espera o cliente terminar de digitar
 const HUMAN_QUIET_MIN = 30; // alguém da equipe respondeu há pouco: a IA não se mete
 
-// IA grátis do WhatsApp (Business AI da Meta, ligada no app do celular): o número marca que ela responde,
+// Outra IA ou atendente responde por este número (marcado pelo cliente),
 // e o robô do Zayed fica quieto ali para o cliente não receber resposta dupla.
 if (!db.prepare('PRAGMA table_info(connections)').all().some((c) => c.name === 'wa_ai')) db.exec('ALTER TABLE connections ADD COLUMN wa_ai INTEGER NOT NULL DEFAULT 0');
 
@@ -559,7 +559,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
   res.json(brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)));
 }));
 
-// Liga/desliga "este número usa a IA grátis do WhatsApp". Incluído em todos os planos, sem custo.
+// Liga/desliga "outra IA ou atendente responde neste número" (pausa o robô). Em todos os planos.
 aiRouter.put('/ai/whatsapp-ai/:cid', (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);
   const on = !!req.body?.on;
