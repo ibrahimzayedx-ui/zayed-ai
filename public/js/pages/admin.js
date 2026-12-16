@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612160902';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612160902';
-import { locale } from '../i18n.js?v=202612160902';
+import { api, url, query, apiUrl } from '../api.js?v=202612160906';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612160906';
+import { locale } from '../i18n.js?v=202612160906';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -80,7 +80,15 @@ export default {
     const ia = () => {
       const c = d.ai_cost || {};
       const margin = (p) => (c.per_reply_cents ? Math.round((1 - (c.per_reply_cents * p.credits) / p.price_cents) * 100) : null);
-      return `<div class="kpis" style="margin-bottom:16px">
+      const ab = d.ai_balance || {};
+      const usd = (v) => 'US$ ' + Number(v || 0).toFixed(2).replace('.', ',');
+      const balCard = `<div class="card card-pad" style="margin-bottom:16px"><div class="muted small">Saldo da Anthropic (Claude) · estimado</div>
+        ${ab.informed !== null && ab.informed !== undefined ? `<div class="kpi-v ${ab.low || ab.short ? 'vz-low' : ''}">${usd(ab.left)}</div>
+          <div class="muted small">${usd(ab.informed)} informados em ${date(ab.informed_at)} − ${usd(ab.used)} gastos desde então</div>
+          <div class="muted small" style="margin-top:4px">Créditos que os clientes ainda podem usar: <b>${num(ab.owed_credits)}</b> (cerca de ${usd(ab.owed_usd)} no Claude)${ab.short ? ' · <b class="vz-low">o saldo não cobre</b>' : ''}</div>`
+          : '<div class="kpi-v">—</div><div class="muted small">Informe o saldo que aparece no Console da Anthropic (Billing) para o sistema acompanhar o gasto e avisar antes de acabar.</div>'}
+        <button class="btn btn-sm" data-anbal style="margin-top:8px">${icon('plus')} Informar saldo / recarga</button></div>`;
+      return balCard + `<div class="kpis" style="margin-bottom:16px">
         <div class="card card-pad"><div class="muted small">Custo real por resposta${c.estimated ? ' (estimativa)' : ''}</div><div class="kpi-v">${brl(c.per_reply_cents || 0)}</div></div>
         <div class="card card-pad"><div class="muted small">Gasto com o Claude (30 dias)</div><div class="kpi-v">${brl(c.cost_cents || 0)}</div><div class="muted small">${num(c.replies || 0)} respostas</div></div>
         <div class="card card-pad"><div class="muted small">Pacotes vendidos (30 dias)</div><div class="kpi-v">${brl(c.sold_cents || 0)}</div></div>
@@ -272,6 +280,7 @@ export default {
           <div class="field"><label>Créditos a cada 100 mensagens lidas</label><input class="input" type="number" min="0" name="ai_learn_cost" value="${s.ai_learn_cost}" /><span class="hint">Quando a IA aprende com as conversas de um número. Cada resposta para um cliente gasta 1 crédito. Os pacotes ficam na aba Atendente IA.</span></div>
           <div class="field"><label>Créditos do teste grátis da IA</label><input class="input" type="number" min="0" name="ai_trial_credits" value="${s.ai_trial_credits}" /><span class="hint">Cada conta ganha uma vez, ao abrir o Atendente IA (só depois que a chave da Anthropic estiver colocada). 0 desliga o teste.</span></div>
           <div class="field"><label>Mensagens que a IA lê no teste</label><input class="input" type="number" min="0" name="ai_trial_msgs" value="${s.ai_trial_msgs}" /><span class="hint">No teste ela lê só as mensagens mais recentes, até este total por conta. É o que mais pesa no custo. O cliente vê esse limite na tela.</span></div>
+          <div class="field"><label>Avisar quando o saldo da Anthropic ficar abaixo de (US$)</label><input class="input" inputmode="decimal" name="anthropic_low" value="${String(s.anthropic_low).replace('.', ',')}" /><span class="hint">O saldo é informado na aba Atendente IA.</span></div>
           <div class="field"><label>Dólar (R$) para calcular o custo</label><input class="input" inputmode="decimal" name="ai_usd_brl" value="${String(s.ai_usd_brl).replace('.', ',')}" /><span class="hint">A Anthropic cobra em dólar. Usado só no relatório de custo da aba Atendente IA.</span></div>
         </div>
         <h2>Pagamento</h2>
@@ -544,6 +553,19 @@ export default {
           toast(comB.dataset.act === 'paid' ? 'Comissão marcada como paga.' : 'Feito.');
           return loadAff();
         }
+        if (e.target.closest('[data-anbal]')) {
+          return modal({
+            title: 'Saldo da Anthropic',
+            body: `<div class="field"><label>Saldo que aparece agora no Console da Anthropic (US$)</label><input class="input" inputmode="decimal" name="bal" placeholder="Ex.: 10,00" /></div>
+              <p class="hint">Fica em console.anthropic.com › Billing. Faça isso sempre que recarregar. A partir daqui o sistema desconta o custo real de cada uso do Claude e avisa quando estiver acabando ou quando os créditos vendidos passarem do saldo.</p>`,
+            confirm: 'Salvar',
+            onConfirm: async (f) => {
+              await api('/admin/settings', { method: 'PUT', body: { anthropic_balance: f.bal.value } });
+              toast('Saldo registrado.');
+              await load();
+            },
+          });
+        }
         if (e.target.closest('[data-mmbal]')) {
           return modal({
             title: 'Saldo da MiniMax',
@@ -769,7 +791,7 @@ export default {
           ...(f.eleven_key.value.trim() ? { eleven_key: f.eleven_key.value.trim() } : {}),
           ...(f.minimax_key.value.trim() ? { minimax_key: f.minimax_key.value.trim() } : {}),
           ...(f.anthropic_key.value.trim() ? { anthropic_key: f.anthropic_key.value.trim() } : {}),
-          ai_learn_cost: f.ai_learn_cost.value, ai_usd_brl: f.ai_usd_brl.value, ai_trial_credits: f.ai_trial_credits.value, ai_trial_msgs: f.ai_trial_msgs.value,
+          ai_learn_cost: f.ai_learn_cost.value, ai_usd_brl: f.ai_usd_brl.value, ai_trial_credits: f.ai_trial_credits.value, ai_trial_msgs: f.ai_trial_msgs.value, anthropic_low: f.anthropic_low.value,
         } });
         toast('Ajustes salvos.');
         await load();

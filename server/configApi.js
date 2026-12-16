@@ -8,6 +8,7 @@ import { onPublish } from './events.js';
 import * as wa from './whatsapp.js';
 import { billingState, platform, aiState } from './billing.js';
 import { voiceBalanceAlerts } from './voice.js';
+import { aiBalanceAlerts } from './billing.js';
 import { trackingAlerts } from './tracking.js';
 
 const wrap = (fn) => async (req, res) => {
@@ -139,6 +140,7 @@ configRouter.get('/alerts', (req, res) => {
         text: `${reqs.length} clientes pediram para participar do Indique e Ganhe: ${reqs.slice(0, 3).map((u) => u.name).join(', ')}${reqs.length > 3 ? '…' : ''}.` });
     }
     alerts.push(...voiceBalanceAlerts()); // saldo da ElevenLabs e da MiniMax
+    alerts.push(...aiBalanceAlerts()); // saldo da Anthropic (Claude)
   }
   if (req.role !== 'agent') {
     // Resposta do pedido de parceria (aparece por 7 dias).

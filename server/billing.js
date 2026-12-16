@@ -162,7 +162,9 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Os créditos são vendidos à parte (pacotes do Atendente IA); o custo real em dólar fica só para o administrador.
   anthropic_key: '', ai_reply_cost: 1, ai_learn_cost: 1, ai_usd_brl: 5.5,
   // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste) e limite de mensagens lidas no teste.
-  ai_trial_credits: 20, ai_trial_msgs: 100 };
+  ai_trial_credits: 20, ai_trial_msgs: 100,
+  // Saldo da Anthropic (US$) informado na última recarga; o sistema desconta o custo real de cada uso. E o limite do aviso.
+  anthropic_balance: 0, anthropic_balance_at: '', anthropic_balance_from: 0, anthropic_low: 5 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -941,6 +943,7 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
     packs: db.prepare('SELECT * FROM token_packs ORDER BY tokens').all().map(packOut),
     ai_packs: db.prepare('SELECT * FROM ai_packs ORDER BY credits').all().map(aiPackOut),
     ai_cost: aiCostReport(p),
+    ai_balance: aiBalance(p),
     accounts: accounts.map((a) => {
       const st = billingState(a.id);
       return { id: a.id, name: a.name, email: a.email, created_at: a.created_at, plan: name[a.plan_id] || null, plan_until: a.plan_until,
@@ -970,6 +973,12 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
   if (b.anthropic_key !== undefined) setPlatform('anthropic_key', String(b.anthropic_key).trim().slice(0, 300));
   if (b.ai_reply_cost !== undefined) setPlatform('ai_reply_cost', int(b.ai_reply_cost, 0, 1e6));
   if (b.ai_learn_cost !== undefined) setPlatform('ai_learn_cost', int(b.ai_learn_cost, 0, 1e6));
+  if (b.anthropic_low !== undefined) setPlatform('anthropic_low', Math.min(1e5, Math.max(0, Number(String(b.anthropic_low).replace(',', '.')) || 0)));
+  if (b.anthropic_balance !== undefined) {
+    setPlatform('anthropic_balance', Math.min(1e6, Math.max(0, Number(String(b.anthropic_balance).replace(/\s|US\$/g, '').replace(',', '.')) || 0)));
+    setPlatform('anthropic_balance_at', new Date().toISOString().slice(0, 19).replace('T', ' '));
+    setPlatform('anthropic_balance_from', db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM ai_ledger').get().m);
+  }
   if (b.ai_trial_credits !== undefined) setPlatform('ai_trial_credits', int(b.ai_trial_credits, 0, 1e5));
   if (b.ai_trial_msgs !== undefined) setPlatform('ai_trial_msgs', int(b.ai_trial_msgs, 0, 1e6));
   if (b.ai_usd_brl !== undefined) setPlatform('ai_usd_brl', Math.min(50, Math.max(1, Number(String(b.ai_usd_brl).replace(',', '.')) || 5.5)));
@@ -1123,6 +1132,35 @@ billingRouter.put('/admin/ai-packs/:id', superOnly, wrap(async (req, res) => {
   if (!r.changes) throw fail(404, 'Pacote não encontrado.');
   res.json(aiPackOut(db.prepare('SELECT * FROM ai_packs WHERE id = ?').get(req.params.id)));
 }));
+
+/** Saldo estimado da Anthropic = valor informado na última recarga menos o custo real registrado desde então.
+ *  owed_usd: quanto custariam os créditos que os clientes ainda têm para usar (pela média real por resposta). */
+export function aiBalance(p = platform()) {
+  const avg = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd FROM ai_ledger WHERE kind = 'ai_reply' AND usd > 0").get();
+  const perCredit = avg.n ? avg.usd / avg.n : 0.03;
+  const credits = db.prepare('SELECT COALESCE(SUM(ai_credits), 0) AS c FROM users WHERE account_id IS NULL AND unlimited = 0 AND ai_credits > 0').get().c;
+  const owed = Math.round(credits * perCredit * 100) / 100;
+  if (!p.anthropic_balance_at) return { informed: null, owed_usd: owed, owed_credits: credits };
+  const used = db.prepare('SELECT COALESCE(SUM(usd), 0) AS u FROM ai_ledger WHERE id > ?').get(p.anthropic_balance_from).u; // só o que veio depois da recarga informada
+  const left = Math.round((p.anthropic_balance - used) * 100) / 100;
+  return { informed: p.anthropic_balance, informed_at: p.anthropic_balance_at, used: Math.round(used * 100) / 100, left, owed_usd: owed, owed_credits: credits, low: left <= p.anthropic_low, short: owed > left };
+}
+const usd = (v) => 'US$ ' + Number(v).toFixed(2).replace('.', ',');
+/** Avisos do saldo da Anthropic (só para o administrador da plataforma). */
+export function aiBalanceAlerts() {
+  if (!aiReady()) return [];
+  const p = platform();
+  const b = aiBalance(p);
+  const href = '/app/admin?aba=ia';
+  if (b.informed === null) return [{ id: 'anthropic-bal-none', level: 'info', action: 'Informar saldo', href,
+    text: 'Informe o saldo da sua conta da Anthropic na aba Atendente IA, para o sistema acompanhar o gasto do Claude e avisar antes de acabar.' }];
+  const out = [];
+  if (b.low) out.push({ id: `anthropic-low-${Math.floor(b.left)}`, level: 'warn', action: 'Ver saldo', href,
+    text: `O saldo estimado da Anthropic está em ${usd(b.left)}. Recarregue lá: quando acabar, o Atendente IA dos clientes para de responder.` });
+  if (b.short) out.push({ id: `anthropic-short-${Math.floor(b.owed_usd)}`, level: 'warn', action: 'Ver saldo', href,
+    text: `Os créditos da IA que seus clientes ainda podem usar (${b.owed_credits.toLocaleString('pt-BR')}) custam cerca de ${usd(b.owed_usd)} no Claude, mais que o saldo estimado da Anthropic (${usd(b.left)}). Recarregue lá para cobrir.` });
+  return out;
+}
 
 /** Quanto a IA custou de verdade (Claude) nos últimos 30 dias, para o administrador definir os preços. */
 function aiCostReport(p = platform()) {
