@@ -101,7 +101,7 @@ export async function sendMail({ to, subject, html, text }) {
   try {
     return await transporter().sendMail({ from: mailConfig().from, to, subject, html, text });
   } catch (e) {
-    throw Object.assign(new Error(smtpError(e)), { status: 502 });
+    throw Object.assign(new Error(smtpError(e)), { status: 400 }); // 400 passa pela ponte PHP com a mensagem (502 vira erro genérico)
   }
 }
 
