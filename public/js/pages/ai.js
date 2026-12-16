@@ -1,6 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612161824';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612161824';
+import { api, auth, query } from '../api.js?v=202612161831';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612161831';
+import { openAiReport } from '../aiReport.js?v=202612161831';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -150,6 +151,8 @@ export default {
           ${r.perguntas.map((q, i) => `<button class="btn btn-sm" data-ask="${i}">${icon('chat')} ${esc(q)}</button>`).join('')}
           <button class="btn btn-sm btn-primary" data-ask="">${icon('edit')} Fazer outra pergunta</button>
         </div>
+        ${r.duvidas?.length || r.objecoes?.length ? `<div class="ai-job" style="margin-top:14px">${icon('question')} <span>Separei <b>${r.duvidas?.length || 0} dúvidas</b> e <b>${r.objecoes?.length || 0} objeções</b> dos clientes, com quantas vezes apareceram e como responder. Ficam também no Ao vivo e na montagem de fluxo.</span>
+          <button class="btn btn-sm" data-report style="margin-left:auto">${icon('sparkle')} Ver relatório</button></div>` : ''}
         ${r.flow ? `<div class="ai-job ok" style="margin-top:14px">${icon('flow')} <span>${r.flow.created ? 'Criei' : 'Este número já tem'} o fluxo <b>${esc(r.flow.name)}</b> na Automação, com base no que aprendi. Ele está desligado: confira e ative quando quiser.</span>
           <a class="btn btn-sm" href="/app/automacoes/${r.flow.id}" data-link style="margin-left:auto">${icon('flow')} Abrir fluxo</a></div>` : ''}
       </div>`;
@@ -291,6 +294,7 @@ export default {
         }
       };
       $('#test').onclick = () => testModal();
+      root.querySelectorAll('[data-report]').forEach((btn) => (btn.onclick = () => openAiReport(cid)));
       root.querySelectorAll('[data-ask]').forEach((btn) => (btn.onclick = () => testModal(btn.dataset.ask === '' ? '' : b.report.perguntas[Number(btn.dataset.ask)])));
       $('#flow').onclick = async () => {
         const btn = $('#flow');

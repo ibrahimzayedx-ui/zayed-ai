@@ -310,7 +310,10 @@ async function learn(userId, cid, { importHistory = true, report = false } = {})
     if (report) {
       // Conta o que aprendeu e já deixa um fluxo pronto na Automação (falhar aqui não estraga a leitura).
       setJob(userId, cid, { step: 'report', read: rows.length, chats, imported });
-      rep = await learnReport(userId, cid, batches.at(-1)?.text || '', chats).catch((e) => {
+      // Manda todas as conversas lidas (até um limite), para contar as dúvidas e objeções de todas elas.
+      let sample = '';
+      for (let i = batches.length - 1; i >= 0 && sample.length < REPORT_SAMPLE; i--) sample = `${batches[i].text}\n\n${sample}`;
+      rep = await learnReport(userId, cid, sample.slice(-REPORT_SAMPLE), chats).catch((e) => {
         if (!e.status) console.error('[ia] relatório:', e);
         return null;
       });
@@ -550,14 +553,30 @@ const FLOW_SCHEMA = {
   },
 };
 
+const REPORT_SAMPLE = 120000; // caracteres das conversas lidas que vão para o relatório
 const REPORT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['resumo', 'aprendizados', 'perguntas', 'fluxo'],
+  required: ['resumo', 'aprendizados', 'perguntas', 'duvidas', 'objecoes', 'dicas_fluxo', 'fluxo'],
   properties: {
     resumo: { type: 'string' },
     aprendizados: { type: 'array', items: { type: 'string' } },
     perguntas: { type: 'array', items: { type: 'string' } },
+    duvidas: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['duvida', 'conversas', 'resposta'],
+        properties: { duvida: { type: 'string' }, conversas: { type: 'integer' }, resposta: { type: 'string' } },
+      },
+    },
+    objecoes: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['objecao', 'conversas', 'como_contornar'],
+        properties: { objecao: { type: 'string' }, conversas: { type: 'integer' }, como_contornar: { type: 'string' } },
+      },
+    },
+    dicas_fluxo: { type: 'array', items: { type: 'string' } },
     fluxo: FLOW_SCHEMA,
   },
 };
@@ -574,6 +593,9 @@ Responda em português do Brasil, falando com o dono do negócio, em primeira pe
 - resumo: 1 ou 2 frases dizendo o que você identificou nessas conversas (o que o negócio vende e o que os clientes mais perguntam).
 - aprendizados: de 3 a 6 frases curtas, cada uma com algo concreto que você aprendeu (produto, preço, prazo, regra, jeito de falar). Comece com "Aprendi que…" ou "Vi que…". Só o que está nas conversas ou na base.
 - perguntas: 3 perguntas curtas que um cliente faria sobre esses assuntos, para o dono me testar. Escreva como o cliente escreveria no WhatsApp.
+- duvidas: as dúvidas que os clientes mais fizeram nessas conversas (até 10), da mais repetida para a menos. Para cada uma: a dúvida escrita de forma curta e geral (ex.: "Qual o preço do bronzeamento?"), em quantas das conversas lidas ela apareceu (conte de verdade, mínimo 1) e a resposta que o negócio dá (pela base ou pelas conversas; se o negócio não respondeu ou não sabemos, escreva "Sem resposta nas conversas").
+- objecoes: as objeções dos clientes (até 8), da mais repetida para a menos: o que travou ou atrasou a compra (preço alto, "vou pensar", prazo, frete, desconfiança, comparar com concorrente…). Para cada uma: a objeção curta, em quantas conversas apareceu e como contornar, com uma frase pronta que o atendente ou o robô pode mandar, usando só informações verdadeiras da base. Se não houve objeções, devolva a lista vazia.
+- dicas_fluxo: de 2 a 5 dicas curtas e práticas para o fluxo de automação ficar mais assertivo com base nessas dúvidas e objeções (ex.: "Coloque o preço já na primeira resposta: 4 de 5 clientes perguntaram").
 - fluxo: o fluxo de boas-vindas do WhatsApp: mensagem de boas-vindas curta (pode usar {{primeiro_nome}}), uma pergunta de menu e de 3 a 6 opções com os assuntos que os clientes mais procuram. Cada opção tem um título curto (até 24 caracteres) e a resposta completa, usando só informações da base. Não inclua a opção de falar com atendente (ela é adicionada depois). Formatação do WhatsApp (*negrito*).
 Nunca cite nomes, telefones ou dados pessoais de clientes.`,
       messages: [{ role: 'user', content: `BASE DE CONHECIMENTO:\n${b.knowledge}\n\nCONVERSAS LIDAS AGORA (trecho):\n${String(sample).slice(0, 30000)}` }],
@@ -600,6 +622,13 @@ Nunca cite nomes, telefones ou dados pessoais de clientes.`,
     resumo: String(o.resumo || '').slice(0, 600),
     aprendizados: (o.aprendizados || []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 6),
     perguntas: (o.perguntas || []).map((x) => String(x).slice(0, 200)).filter(Boolean).slice(0, 3),
+    duvidas: (o.duvidas || [])
+      .map((x) => ({ duvida: String(x.duvida || '').slice(0, 200), conversas: Math.max(1, Math.min(chats, Math.round(Number(x.conversas) || 1))), resposta: String(x.resposta || '').slice(0, 600) }))
+      .filter((x) => x.duvida).sort((a, z) => z.conversas - a.conversas).slice(0, 10),
+    objecoes: (o.objecoes || [])
+      .map((x) => ({ objecao: String(x.objecao || '').slice(0, 200), conversas: Math.max(1, Math.min(chats, Math.round(Number(x.conversas) || 1))), como_contornar: String(x.como_contornar || '').slice(0, 600) }))
+      .filter((x) => x.objecao).sort((a, z) => z.conversas - a.conversas).slice(0, 8),
+    dicas_fluxo: (o.dicas_fluxo || []).map((x) => String(x).slice(0, 300)).filter(Boolean).slice(0, 5),
     flow: flow ? { id: flow.id, name: flow.name, created } : null,
     at: new Date().toISOString(),
   };
@@ -735,6 +764,24 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
   if (body.enabled) db.prepare('UPDATE connections SET wa_ai = 0 WHERE id = ?').run(conn.id); // o Atendente IA Zayed assume
   res.json(brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)));
 }));
+
+// Relatório da última leitura de cada número (dúvidas e objeções dos clientes), para o Ao vivo e a Automação.
+aiRouter.get('/ai/reports', (req, res) => {
+  const rows = db
+    .prepare('SELECT c.id, c.name, c.phone, b.report FROM connections c LEFT JOIN ai_brains b ON b.connection_id = c.id WHERE c.user_id = ? ORDER BY c.id')
+    .all(req.user.id);
+  res.json(
+    rows
+      .map((r) => {
+        let report = null;
+        try {
+          report = JSON.parse(r.report || 'null');
+        } catch {}
+        return { connection_id: r.id, name: r.name, phone: r.phone, report };
+      })
+      .filter((r) => r.report)
+  );
+});
 
 // Liga/desliga "outra IA ou atendente responde neste número" (pausa o robô). Em todos os planos.
 aiRouter.put('/ai/whatsapp-ai/:cid', (req, res) => {

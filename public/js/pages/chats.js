@@ -1,9 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612161824';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612161824';
-import { dispatchFlow } from '../dispatch.js?v=202612161824';
-import { openSendPicker } from '../sendPicker.js?v=202612161824';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612161824';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612161831';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612161831';
+import { dispatchFlow } from '../dispatch.js?v=202612161831';
+import { openSendPicker } from '../sendPicker.js?v=202612161831';
+import { openAiReport } from '../aiReport.js?v=202612161831';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612161831';
 
 const TABS = [
   ['all', 'Todas'],
@@ -168,7 +169,7 @@ export default {
         <div class="chats" id="wrap">
           <section class="chat-list">
             <div class="chat-list-head">
-              <h1>Conversas</h1>
+              <div class="chat-title-row"><h1>Conversas</h1><button class="btn btn-sm" id="aiReportBtn" title="O que os clientes mais perguntam e o que trava a compra, segundo a leitura da IA">${icon('sparkle')} Dúvidas e objeções</button></div>
               <div class="search">${icon('search')}<input class="input" id="q" placeholder="Buscar por nome, telefone ou mensagem" /></div>
               <div class="notify-row">
                 ${icon('bell')}
@@ -216,6 +217,7 @@ export default {
       localStorage.setItem(NKEY, JSON.stringify(np));
     };
     paintNotify();
+    $('#aiReportBtn').onclick = () => openAiReport(view.num);
     $('#notifyMode').onchange = (e) => {
       np.mode = e.target.value;
       paintNotify();

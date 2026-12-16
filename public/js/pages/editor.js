@@ -1,7 +1,8 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161824';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161824';
-import { mountPanel } from './flowsPanel.js?v=202612161824';
+import { api, auth, apiUrl } from '../api.js?v=202612161831';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161831';
+import { mountPanel } from './flowsPanel.js?v=202612161831';
+import { openAiReport } from '../aiReport.js?v=202612161831';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -216,6 +217,7 @@ export default {
               <span class="small muted" id="saveState">salvo</span>
               <span class="pop-wrap"><button class="btn btn-sm btn-icon" id="moreBtn" title="Mais opções">${icon('more')}</button></span>
               <div class="sep"></div>
+              <button class="btn btn-sm" id="reportBtn" title="Dúvidas e objeções dos clientes, segundo a leitura da IA: use para montar um fluxo mais assertivo">${icon('sparkle')}<span class="hide-narrow">Dúvidas e objeções</span></button>
               <button class="btn btn-sm" id="testBtn">${icon('flask')} Testar</button>
               <span class="status-pill ${flow.active ? 'on' : ''}" id="statusPill"><span class="dot"></span><span>${flow.active ? 'Ativo' : 'Rascunho'}</span></span>
               <button class="btn btn-sm btn-activate ${flow.active ? 'is-on' : ''}" id="activeBtn">${flow.active ? 'Pausar' : 'Ativar'}</button>
@@ -1125,6 +1127,7 @@ export default {
       $('#zoomOut').onclick = () => { const r = wrap.getBoundingClientRect(); zoomAt(1 / 1.2, r.width / 2, r.height / 2); };
       $('#fit').onclick = fit;
       $('#name').addEventListener('input', changed);
+      $('#reportBtn').onclick = () => openAiReport(Number(startOf()?.data?.connection_id) || 0);
       $('#testBtn').onclick = async () => {
         simOpen = !simOpen;
         if (simOpen) {

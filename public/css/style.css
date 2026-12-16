@@ -2002,3 +2002,21 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .ai-balance > .icon { color: var(--accent); }
 .ai-up-head { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 26px 0 8px; }
 .ai-up-head .icon { color: var(--accent); }
+
+/* Relatório da IA: dúvidas e objeções dos clientes */
+.chat-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px 8px; flex-wrap: wrap; }
+@media (max-width: 1280px) { .editor-top .hide-narrow { display: none; } }
+.chat-title-row h1 { margin: 0; }
+.rp-h { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 18px 0 8px; }
+.rp-list { margin: 0; padding-left: 22px; display: grid; gap: 10px; }
+.rp-list li { padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.rp-list li::marker { color: var(--muted); font-weight: 700; }
+.rp-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rp-n { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.rp-bar { width: 60px; height: 6px; border-radius: 99px; background: var(--border); overflow: hidden; display: inline-block; }
+.rp-bar > span { display: block; height: 100%; background: #22c55e; border-radius: 99px; }
+.rp-ans { margin-top: 6px; font-size: 13.5px; white-space: pre-wrap; }
+.rp-copy { margin-left: 6px; height: 26px; padding: 0 8px; }
+.rp-tips { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.rp-tips li { display: flex; gap: 6px; align-items: flex-start; }
+.rp-tips .icon { color: #22c55e; flex: none; margin-top: 3px; }
