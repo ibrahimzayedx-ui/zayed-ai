@@ -1,7 +1,7 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161814';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161814';
-import { mountPanel } from './flowsPanel.js?v=202612161814';
+import { api, auth, apiUrl } from '../api.js?v=202612161818';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161818';
+import { mountPanel } from './flowsPanel.js?v=202612161818';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -333,6 +333,13 @@ export default {
 
     function renderEdges(draft) {
       const g = $('#edges g');
+      // Bolinha de entrada com ligação: dá para puxar e levar a ligação para outro bloco.
+      const linked = new Set(graph.edges.map((e) => e.target));
+      root.querySelectorAll('.node[data-node] .port.in').forEach((p) => {
+        const id = p.closest('.node').dataset.node;
+        p.classList.toggle('linked', linked.has(id));
+        p.title = linked.has(id) ? 'Arraste para levar esta ligação a outro bloco (solte no vazio para tirar)' : '';
+      });
       const paths = graph.edges.map((e) => {
         const a = portCenter(e.source, e.sourceHandle || 'out', 'out');
         const b = portCenter(e.target, null, 'in');
@@ -702,6 +709,7 @@ export default {
           <ol class="steps small">
             <li>Adicione blocos pela paleta à esquerda.</li>
             <li>Arraste da <b>bolinha verde</b> de saída até outro bloco para ligar.</li>
+            <li>Para trocar uma ligação, arraste a <b>bolinha de entrada</b> (à esquerda do bloco) até outro bloco. Soltando no vazio, a ligação sai.</li>
             <li>Use <b>{{nome}}</b> nos textos para personalizar.</li>
             <li>Clique em <b>Testar</b> para conversar com o robô aqui mesmo.</li>
             <li>Ative a automação para ela responder no WhatsApp.</li>
@@ -993,6 +1001,22 @@ export default {
           e.preventDefault();
           return;
         }
+        // Bolinha de entrada ligada: puxa a ponta da ligação para levar a outro bloco (ou soltar no vazio para tirar).
+        const inPort = e.target.closest('.port.in');
+        if (inPort) {
+          const nodeId = inPort.closest('.node').dataset.node;
+          const ins = graph.edges.filter((x) => x.target === nodeId);
+          if (ins.length) {
+            const edge = (selected?.kind === 'edge' && ins.find((x) => x.id === selected.id)) || ins.at(-1);
+            graph.edges = graph.edges.filter((x) => x !== edge);
+            if (selected?.kind === 'edge' && selected.id === edge.id) select(null);
+            const handle = edge.sourceHandle || 'out';
+            drag = { type: 'link', source: edge.source, handle, a: portCenter(edge.source, handle, 'out'), old: edge };
+            renderEdges({ a: drag.a, b: toCanvas(e) });
+            e.preventDefault();
+            return;
+          }
+        }
         if (edgeEl) {
           select({ kind: 'edge', id: edgeEl.dataset.edge });
           return;
@@ -1050,6 +1074,9 @@ export default {
             graph.edges = graph.edges.filter((x) => !(x.source === d.source && (x.sourceHandle || 'out') === d.handle));
             graph.edges.push({ id: uid('e'), source: d.source, sourceHandle: d.handle, target: target.id });
             changed();
+          } else if (d.old) {
+            if (target && target.id === d.source) graph.edges.push(d.old); // soltou no próprio bloco de origem: desfaz
+            else changed(); // soltou no vazio: a ligação foi tirada
           }
           renderEdges();
         }

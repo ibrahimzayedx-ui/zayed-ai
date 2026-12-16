@@ -360,6 +360,7 @@ table.table { width: 100%; border-collapse: collapse; }
 .port.out { right: -8px; top: 50%; margin-top: -7px; border-color: #22c55e; }
 .port.out:hover { background: #22c55e; }
 .port.in { left: -8px; top: 17px; border-color: var(--muted); }
+.port.in.linked { border-color: #22c55e; background: #22c55e; cursor: grab; }
 .port.in.target { background: var(--accent); border-color: var(--accent); transform: scale(1.35); }
 
 .t-start .sw { background: rgba(59,130,246,.18); color: var(--accent-strong); }
