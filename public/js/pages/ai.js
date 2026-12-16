@@ -1,6 +1,6 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612160906';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160906';
+import { api, auth, query } from '../api.js?v=202612160938';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160938';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -52,11 +52,14 @@ export default {
 
     function jobLine(j) {
       if (!j) return '';
-      if (j.step === 'import') return `<div class="ai-job">${icon('download')} Importando conversas antigas do WhatsApp… ${j.total ? `${j.done} de ${j.total} conversas` : ''}
+      const stopBtn = `<button class="btn btn-sm" data-stoplearn style="margin-left:auto">${icon('x')} Cancelar leitura</button>`;
+      if (j.step === 'import') return `<div class="ai-job">${icon('download')} Importando conversas antigas do WhatsApp… ${j.total ? `${j.done} de ${j.total} conversas` : ''} ${stopBtn}
         <div class="bar"><span style="width:${j.total ? Math.round((j.done / j.total) * 100) : 5}%"></span></div></div>`;
-      if (j.step === 'learn') return `<div class="ai-job">${icon('sparkle')} Aprendendo… parte ${j.done + 1} de ${j.total}${j.imported ? ` · ${fmt(j.imported)} mensagens antigas importadas` : ''}
+      if (j.step === 'learn') return `<div class="ai-job">${icon('sparkle')} Aprendendo… parte ${j.done + 1} de ${j.total}${j.imported ? ` · ${fmt(j.imported)} mensagens antigas importadas` : ''} ${stopBtn}
         <div class="bar"><span style="width:${Math.round(((j.done + 0.5) / j.total) * 100)}%"></span></div></div>`;
       if (j.step === 'done') return `<div class="ai-job ok">${icon('check')} <span>Pronto: leu ${msgs(j.read)}${j.imported ? ` (${fmt(j.imported)} importadas do celular)` : ''}. Confira abaixo o que ela aprendeu.</span></div>`;
+      if (j.step === 'canceled') return `<div class="ai-job ok">${icon('check')} <span>Leitura cancelada. Ela ficou com o que aprendeu até ali (${msgs(j.read)}). Confira abaixo.</span></div>`;
+      if (j.step === 'stopping') return `<div class="ai-job">${icon('sparkle')} Parando a leitura… termina a parte atual e para.</div>`;
       if (j.step === 'error') return `<div class="ai-job err">${icon('alert')}<span>${esc(j.error)}</span></div>`;
       return '';
     }
@@ -148,7 +151,7 @@ export default {
         bindBuy();
         return bindTop(b);
       }
-      const busy = b.job && (b.job.step === 'import' || b.job.step === 'learn');
+      const busy = b.job && ['import', 'learn', 'stopping'].includes(b.job.step);
       const warn = !data.configured
         ? `<div class="alert-bar" style="margin-bottom:16px">${icon('alert')} A IA ainda não foi ativada na plataforma. ${auth.user?.is_super ? 'Coloque a chave da Anthropic em Administração › Ajustes.' : 'Fale com o suporte do Zayed AI.'}</div>`
         : !data.allowed ? `<div class="alert-bar" style="margin-bottom:16px">${icon('lock')} Seu plano não inclui o Atendente com IA. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>` : '';
@@ -180,7 +183,7 @@ export default {
               <h3 style="margin:0 0 4px">1. Aprender com as conversas</h3>
               <div class="muted small">${b.learned_msgs ? `Já leu ${msgs(b.learned_msgs)}${b.learned_at ? ` · última vez ${timeLabel(b.learned_at)}` : ''}.` : 'Ainda não leu nenhuma conversa deste número.'}
                 ${b.pending ? ` ${b.pending === 1 ? '1 mensagem nova' : `${fmt(b.pending)} mensagens novas`} para ler.` : ''}
-                ${b.kind === 'cloud' ? ' Números da API oficial não liberam conversas antigas: ela aprende com as que chegarem.' : ' Na primeira vez ela também importa as conversas antigas do celular.'}
+                ${b.kind === 'cloud' ? ' Números da API oficial não liberam conversas antigas: ela aprende com as que chegarem.' : ` Na primeira vez ela também importa as conversas antigas do celular.${data.learn_max && !data.trial ? ` Ela lê as ${fmt(data.learn_max)} mensagens mais recentes; as mais antigas ficam de fora.` : ''}`}
                 ${data.trial ? `No teste grátis ela lê só as ${fmt(data.trial_msgs)} mensagens mais recentes.` : 'Depois, ela lê as conversas novas sozinha uma vez por dia.'}</div>
               ${data.unlimited ? '' : `<div class="muted small" style="margin-top:4px">Usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas e ${fmt(data.reply_cost)} por resposta.</div>`}
             </div>
@@ -332,6 +335,21 @@ export default {
       questions = await api('/ai/questions');
       render();
     }
+    // Botão "Cancelar leitura" (fica dentro da barra de progresso, que é redesenhada a cada passo).
+    $('#body').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-stoplearn]');
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        await api(`/ai/brains/${cid}/learn/cancel`, { method: 'POST', body: {} });
+        const b = brain();
+        if (b) b.job = { step: 'stopping' };
+        if ($('#job')) $('#job').innerHTML = jobLine({ step: 'stopping' });
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message, 'error');
+      }
+    });
     Promise.all([loadBrains(), api('/ai/questions').then((q) => (questions = q))])
       .then(render)
       .catch((err) => ($('#body').innerHTML = `<div class="card"><div class="empty small">${esc(err.message)}</div></div>`));
@@ -342,7 +360,7 @@ export default {
           const b = data.brains.find((x) => x.connection_id === d.connection_id);
           if (!b) return;
           b.job = d.job;
-          if (d.job?.step === 'done' || d.job?.step === 'error') {
+          if (['done', 'error', 'canceled'].includes(d.job?.step)) {
             // Recarrega o conhecimento novo (sem apagar o que a pessoa está digitando).
             if (dirty) return void (tab === 'brain' && b.connection_id === cid && ($('#job').innerHTML = jobLine(b.job)));
             loadBrains().then(render).catch(() => {});

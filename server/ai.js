@@ -117,6 +117,7 @@ function setJob(userId, cid, job) {
   publish(userId, 'ai', { connection_id: cid, job });
 }
 const running = new Set(); // números aprendendo agora
+const canceled = new Set(); // números em que pediram para parar a leitura
 
 /** Mensagens novas deste número que ainda não foram lidas (sem as do robô e da própria IA). */
 function pendingMessages(cid, since) {
@@ -218,11 +219,15 @@ function saveHistory(userId, cid, chats) {
 async function learn(userId, cid, { importHistory = true } = {}) {
   if (running.has(cid)) throw fail(409, 'Este número já está aprendendo. Aguarde terminar.');
   running.add(cid);
+  canceled.delete(cid);
+  const stop = () => canceled.has(cid);
+  let read = 0;
+  let st = null;
   try {
     let imported = 0;
     if (importHistory && !wa.FAKE) {
       setJob(userId, cid, { step: 'import', done: 0, total: 0 });
-      const chats = await wa.fetchHistory(cid, { onProgress: (done, total) => setJob(userId, cid, { step: 'import', done, total }) });
+      const chats = await wa.fetchHistory(cid, { stop, onProgress: (done, total) => setJob(userId, cid, { step: 'import', done, total }) });
       imported = saveHistory(userId, cid, chats);
     }
     const b = brainRow(userId, cid);
@@ -230,18 +235,22 @@ async function learn(userId, cid, { importHistory = true } = {}) {
     const lastId = rows.reduce((m, r) => Math.max(m, r.id), b.learned_until);
     // Teste grátis: lê só as mensagens mais recentes, até o limite do teste. Não marca o histórico como lido,
     // para que, depois de comprar um pacote, "Aprender de novo" leia o histórico completo.
-    const st = aiState(userId);
+    st = aiState(userId);
     if (st.trial) {
       if (!st.trial_left) throw fail(402, `No teste grátis a IA lê até ${st.trial_msgs} mensagens, e esse limite já foi usado. Compre um pacote para ela ler todo o histórico.`);
-      if (rows.length > st.trial_left) {
-        const keep = new Set(rows.map((r) => r.id).sort((a, z) => z - a).slice(0, st.trial_left));
-        rows = rows.filter((r) => keep.has(r.id));
-      }
+    }
+    // Lê só as mensagens mais recentes: até o limite de cada leitura (Ajustes) e, no teste, o que sobra do teste.
+    // Fora do teste, as mais antigas que ficaram de fora são puladas (o histórico fica marcado como lido).
+    const max = Math.min(platform().ai_learn_max || Infinity, st.trial ? st.trial_left : Infinity);
+    if (rows.length > max) {
+      const keep = new Set(rows.map((r) => r.id).sort((a, z) => z - a).slice(0, max));
+      rows = rows.filter((r) => keep.has(r.id));
     }
     const batches = transcripts(rows);
     let knowledge = b.knowledge;
     const per100 = platform().ai_learn_cost;
     for (let i = 0; i < batches.length; i++) {
+      if (stop()) break;
       setJob(userId, cid, { step: 'learn', done: i, total: batches.length, imported });
       const cost = Math.ceil((batches[i].count / 100) * per100);
       aiCanSpend(userId, cost);
@@ -254,8 +263,16 @@ async function learn(userId, cid, { importHistory = true } = {}) {
       }
       aiSpend(userId, cost, 'ai_learn', `Aprendeu com ${batches[i].count} mensagens`, r.usd);
       knowledge = r.out.slice(0, MAX_KNOWLEDGE);
+      read += batches[i].count;
       // Salva a cada lote: se cair no meio, o que já foi aprendido fica.
       db.prepare("UPDATE ai_brains SET knowledge = ?, updated_at = datetime('now') WHERE connection_id = ?").run(knowledge, cid);
+    }
+    if (stop()) {
+      // Cancelado: guarda o que já aprendeu e não marca o resto como lido.
+      if (st.trial) aiTrialRead(userId, read);
+      db.prepare("UPDATE ai_brains SET learned_msgs = learned_msgs + ?, learned_at = datetime('now'), updated_at = datetime('now') WHERE connection_id = ?").run(read, cid);
+      setJob(userId, cid, { step: 'canceled', read, imported, at: new Date().toISOString() });
+      return;
     }
     if (st.trial) {
       aiTrialRead(userId, rows.length);
@@ -271,6 +288,7 @@ async function learn(userId, cid, { importHistory = true } = {}) {
     setJob(userId, cid, { step: 'error', error: e.status ? e.message : 'Não deu para terminar. Tente de novo.' });
   } finally {
     running.delete(cid);
+    canceled.delete(cid);
   }
 }
 
@@ -537,7 +555,7 @@ function brainOut(userId, conn) {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
     enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone,
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
-    job: running.has(conn.id) ? jobOf(b) : jobOf(b)?.step === 'done' || jobOf(b)?.step === 'error' ? jobOf(b) : null,
+    job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
   };
 }
 
@@ -549,6 +567,7 @@ aiRouter.get('/ai/brains', (req, res) => {
     allowed: planAllows(req.user.id, 'ai_agent'),
     reply_cost: platform().ai_reply_cost,
     learn_cost: platform().ai_learn_cost,
+    learn_max: platform().ai_learn_max,
     ...aiState(req.user.id),
     brains: conns.map((c) => brainOut(req.user.id, c)),
   });
@@ -583,6 +602,13 @@ aiRouter.put('/ai/whatsapp-ai/:cid', (req, res) => {
   if (on) db.prepare('UPDATE ai_brains SET enabled = 0 WHERE connection_id = ?').run(conn.id);
   res.json(brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)));
 });
+
+// Para a leitura no meio: o que já foi aprendido fica, e não gasta mais nada.
+aiRouter.post('/ai/brains/:cid/learn/cancel', wrap(async (req, res) => {
+  const conn = connectionOf(req.user.id, req.params.cid);
+  if (running.has(conn.id)) canceled.add(conn.id);
+  res.json({ ok: true });
+}));
 
 aiRouter.post('/ai/brains/:cid/learn', wrap(async (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);

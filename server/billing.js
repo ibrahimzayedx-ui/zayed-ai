@@ -164,7 +164,9 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste) e limite de mensagens lidas no teste.
   ai_trial_credits: 20, ai_trial_msgs: 100,
   // Saldo da Anthropic (US$) informado na última recarga; o sistema desconta o custo real de cada uso. E o limite do aviso.
-  anthropic_balance: 0, anthropic_balance_at: '', anthropic_balance_from: 0, anthropic_low: 2 };
+  anthropic_balance: 0, anthropic_balance_at: '', anthropic_balance_from: 0, anthropic_low: 2,
+  // Máximo de mensagens que a IA lê de uma vez ao aprender (as mais recentes). 0 = sem limite.
+  ai_learn_max: 1000 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -979,6 +981,7 @@ billingRouter.put('/admin/settings', superOnly, wrap(async (req, res) => {
     setPlatform('anthropic_balance_at', new Date().toISOString().slice(0, 19).replace('T', ' '));
     setPlatform('anthropic_balance_from', db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM ai_ledger').get().m);
   }
+  if (b.ai_learn_max !== undefined) setPlatform('ai_learn_max', int(b.ai_learn_max, 0, 1e6));
   if (b.ai_trial_credits !== undefined) setPlatform('ai_trial_credits', int(b.ai_trial_credits, 0, 1e5));
   if (b.ai_trial_msgs !== undefined) setPlatform('ai_trial_msgs', int(b.ai_trial_msgs, 0, 1e6));
   if (b.ai_usd_brl !== undefined) setPlatform('ai_usd_brl', Math.min(50, Math.max(1, Number(String(b.ai_usd_brl).replace(',', '.')) || 5.5)));

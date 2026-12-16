@@ -408,7 +408,7 @@ function tipoMidia(type) {
  * Conversas antigas que já estão no WhatsApp deste número (só conexão por QR Code; a API oficial
  * da Meta não entrega mensagens antigas). Devolve [{ chatId, name, messages: [{ id, fromMe, body, t }] }].
  */
-export async function fetchHistory(cid, { maxChats = 300, perChat = 150, onProgress } = {}) {
+export async function fetchHistory(cid, { maxChats = 300, perChat = 150, onProgress, stop } = {}) {
   if (FAKE) return [];
   const row = connRow(cid);
   if (row?.kind === 'cloud') throw Object.assign(new Error('Números da API oficial da Meta não liberam as conversas antigas. A IA aprende com as conversas que chegarem daqui em diante.'), { status: 409 });
@@ -419,6 +419,7 @@ export async function fetchHistory(cid, { maxChats = 300, perChat = 150, onProgr
     .filter((x) => x.id && /@(c\.us|lid)$/.test(x.id));
   const out = [];
   for (let i = 0; i < chats.length; i++) {
+    if (stop?.()) break; // cancelado: fica com o que já trouxe
     const { c, id } = chats[i];
     const msgs = (await withTimeout(s.client.getMessages(id, { count: perChat }).catch(() => []), 30000)) || [];
     const messages = msgs
