@@ -7,7 +7,10 @@
 //   start     { trigger: keyword|new_contact|manual, keywords, match: contains|exact }   out
 //   message   { text }                                                                    out
 //   media     { media_id, caption, as_voice }                                             out
-//   delay     { amount, unit: s|m|h|d }   (fluxos antigos: { seconds })                    out
+//   delay     { mode: time|reply, amount, unit: s|m|h|d }   (fluxos antigos: { seconds })  out (reply: out, timeout)
+//             mode reply = espera até o cliente responder.
+//   Blocos que esperam resposta (question, options, ai, delay reply) aceitam um lembrete:
+//             { remind_on, remind_amount, remind_unit, remind_text } — se o cliente não responder no tempo, manda o texto.
 //   question  { text, variable, timeout_amount, timeout_unit, buffer_seconds }           out, timeout
 //   options   { text, variable, options: [{ id, label }], timeout_amount, timeout_unit } id de cada opção, invalid, timeout
 //   condition { rule, field, value, value2, tags }                                        yes, no
@@ -15,6 +18,9 @@
 //   goto      { flow_id }                 continua no início de outro fluxo
 //   webhook   { method, url, body, save_as, response_path }                               ok, error
 //   handoff   { text }                    pausa o robô e chama um atendente humano
+//   ai        { mode: wait|last, turns, instructions, timeout_amount, timeout_unit }       out, handoff, timeout
+//             Zayed AI: a IA lê a mensagem do cliente e responde com o que aprendeu no WhatsApp.
+//             turns = quantas mensagens do cliente ela responde antes de seguir (0 = sem limite).
 //
 // As variáveis ficam guardadas no contato (contacts.fields) e valem para todos os fluxos.
 import { db } from './db.js';
@@ -23,7 +29,7 @@ import { planActive, planAllows, requireFeature } from './billing.js';
 import { sendToContact, sendMediaToContact, autoAssign } from './chat.js';
 import { addTags, removeTags, hasTag, getFields, setField, updateContact, parseTags } from './leads.js';
 import { execStart, execVisit, execNodeError, execSet, execStop, execFail } from './metrics.js';
-import { aiHandles, scheduleReply } from './ai.js';
+import { aiHandles, scheduleReply, aiFlowReply } from './ai.js';
 
 const MAX_STEPS = 80;
 const INLINE_WAIT_SECONDS = 20; // pausas até isso rodam na hora; maiores ficam agendadas
@@ -345,6 +351,10 @@ async function runBlocks(ctx, node) {
         break;
 
       case 'delay': {
+        if (d.mode === 'reply') {
+          waitReply(ctx, node);
+          return;
+        }
         const secs = d.seconds !== undefined && d.amount === undefined ? Number(d.seconds) || 0 : toSeconds(d.amount, d.unit);
         if (secs > INLINE_WAIT_SECONDS) {
           saveRun(ctx, node.id, { kind: 'timer', dueSeconds: secs });
@@ -357,12 +367,12 @@ async function runBlocks(ctx, node) {
 
       case 'question':
         await say(fill(d.text, ctx.contact));
-        saveRun(ctx, node.id, { dueSeconds: toSeconds(d.timeout_amount, d.timeout_unit) });
+        waitReply(ctx, node);
         return;
 
       case 'options':
         await say(optionsText(node, ctx.contact));
-        saveRun(ctx, node.id, { dueSeconds: toSeconds(d.timeout_amount, d.timeout_unit) });
+        waitReply(ctx, node);
         return;
 
       case 'condition':
@@ -396,6 +406,19 @@ async function runBlocks(ctx, node) {
         break;
       }
 
+      case 'ai': {
+        // Esperar a próxima mensagem do cliente, ou responder já a última que ele mandou.
+        if ((d.mode || 'wait') === 'wait') {
+          waitReply(ctx, node, { __ai: 0 });
+          return;
+        }
+        const r = await aiTurn(ctx, node, 0);
+        if (r === WAIT) return;
+        if (r === STOP) return;
+        node = r;
+        break;
+      }
+
       case 'handoff':
         await say(fill(d.text, ctx.contact));
         updateContact(userId, ctx.contact, { bot_paused: 1, in_service: 1 });
@@ -410,6 +433,51 @@ async function runBlocks(ctx, node) {
   }
   execSet(ctx.execId, 'completed');
   endRun(ctx.contact.id);
+}
+
+export const REMIND_TEXT = '{{primeiro_nome}}, ainda está aí? Ficou com alguma dúvida que eu possa te ajudar?';
+/**
+ * Espera a resposta do cliente. Com lembrete ligado, primeiro vence o lembrete (manda o texto e continua
+ * esperando o resto do tempo limite); depois, o tempo limite normal.
+ */
+function waitReply(ctx, node, vars = {}) {
+  const d = node.data || {};
+  const timeout = toSeconds(d.timeout_amount, d.timeout_unit);
+  const remind = d.remind_on ? toSeconds(d.remind_amount ?? 5, d.remind_unit || 'm') : 0;
+  if (remind > 0 && (!timeout || remind < timeout)) {
+    return saveRun(ctx, node.id, { dueSeconds: remind, vars: { ...vars, __remind: timeout ? timeout - remind : 0 } });
+  }
+  saveRun(ctx, node.id, { dueSeconds: timeout, vars });
+}
+
+const WAIT = Symbol('wait');
+const STOP = Symbol('stop');
+/** Uma resposta da Zayed AI. Devolve o próximo bloco, WAIT (esperando o cliente) ou STOP (passou para a equipe). */
+async function aiTurn(ctx, node, count) {
+  const d = node.data || {};
+  const start = startNode(ctx.graph)?.data || {};
+  const r = await aiFlowReply(ctx.userId, ctx.contact, { connectionId: Number(start.connection_id) || null, instructions: d.instructions || '' });
+  if (!r.ok) {
+    execNodeError(ctx, node, `Zayed AI: ${r.error}`);
+    return next(ctx.graph, node.id, 'handoff') || null;
+  }
+  if (r.acao !== 'responder') {
+    // Não sabia ou o cliente pediu uma pessoa: segue por "Precisa de atendente"; sem ligação ali, chama a equipe.
+    const h = next(ctx.graph, node.id, 'handoff');
+    if (h) return h;
+    updateContact(ctx.userId, ctx.contact, { bot_paused: 1, in_service: 1 });
+    if (!ctx.isTest) autoAssign(ctx.userId, ctx.contact.id);
+    execSet(ctx.execId, 'handoff');
+    endRun(ctx.contact.id);
+    return STOP;
+  }
+  const turns = Math.max(0, Math.min(Number(d.turns ?? 1) || 0, 50));
+  count += 1;
+  if (!turns || count < turns) {
+    waitReply(ctx, node, { __ai: count });
+    return WAIT;
+  }
+  return next(ctx.graph, node.id) || null;
 }
 
 function contextFor(userId, contact, flow, isTest = false) {
@@ -444,6 +512,24 @@ async function resume(userId, contact, run, text) {
       return true;
     }
     await answerQuestion(ctx, node, text);
+    return true;
+  }
+
+  if (node.type === 'delay' && node.data?.mode === 'reply') {
+    await execute(ctx, next(ctx.graph, node.id)); // o cliente respondeu: segue
+    return true;
+  }
+
+  if (node.type === 'ai') {
+    const count = Number(JSON.parse(run.vars || '{}').__ai) || 0;
+    const r = await aiTurn(ctx, node, count);
+    if (r !== WAIT && r !== STOP) {
+      if (r) await execute(ctx, r);
+      else {
+        execSet(ctx.execId, 'completed');
+        endRun(contact.id);
+      }
+    }
     return true;
   }
 
@@ -485,6 +571,15 @@ async function onDue(run) {
   if (!node) return endRun(contact.id);
 
   if (run.wait_kind === 'timer') return execute(ctx, next(ctx.graph, node.id));
+  // Lembrete: o cliente não respondeu a tempo. Manda o lembrete e continua esperando o resto do tempo limite.
+  const waitVars = JSON.parse(run.vars || '{}');
+  if (run.wait_kind === 'reply' && waitVars.__remind !== undefined) {
+    const rest = Number(waitVars.__remind) || 0;
+    delete waitVars.__remind;
+    await sendToContact(run.user_id, contact.id, fill(node.data?.remind_text || REMIND_TEXT, contact), 'flow');
+    saveRun(ctx, node.id, { dueSeconds: rest, vars: waitVars });
+    return;
+  }
   if (run.wait_kind === 'buffer') {
     const vars = JSON.parse(run.vars || '{}');
     return answerQuestion(ctx, node, String(vars.__buf || ''));

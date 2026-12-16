@@ -627,7 +627,7 @@ function getFlow(userId, id) {
   return { ...f, graph: JSON.parse(f.graph) };
 }
 
-const NODE_TYPES = ['start', 'message', 'media', 'tts', 'delay', 'question', 'options', 'condition', 'action', 'goto', 'webhook', 'handoff'];
+const NODE_TYPES = ['start', 'message', 'media', 'tts', 'delay', 'question', 'options', 'condition', 'action', 'goto', 'webhook', 'handoff', 'ai'];
 
 function validateGraph(graph) {
   if (!graph || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw fail(400, 'Fluxo inválido.');

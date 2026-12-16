@@ -448,6 +448,46 @@ async function replyNow(userId, contactId, extra = null) {
   }
 }
 
+/**
+ * Bloco "Zayed AI" das automações: responde a última mensagem do cliente com o que a IA aprendeu no WhatsApp.
+ * Devolve { ok, acao } ou { ok: false, error } (sem IA, sem créditos, nada para responder).
+ */
+export async function aiFlowReply(userId, contact, { connectionId = null, instructions = '' } = {}) {
+  if (!configured()) return { ok: false, error: 'A IA ainda não foi ativada na plataforma.' };
+  if (!planAllows(userId, 'ai_agent')) return { ok: false, error: 'O plano não inclui o Atendente IA.' };
+  const own = (id) => id && db.prepare('SELECT 1 FROM connections WHERE id = ? AND user_id = ?').get(id, userId) ? id : null;
+  // O conhecimento do número da conversa; no simulador, o do número do fluxo ou o último que aprendeu.
+  const cid = own(contact.connection_id) || own(connectionId) ||
+    db.prepare("SELECT connection_id FROM ai_brains WHERE user_id = ? AND TRIM(knowledge) <> '' ORDER BY updated_at DESC LIMIT 1").get(userId)?.connection_id;
+  if (!cid) return { ok: false, error: 'A IA ainda não aprendeu sobre nenhum número. Abra o Atendente IA e clique em Aprender com as conversas.' };
+  const brain = { ...brainRow(userId, cid) };
+  if (String(instructions).trim()) brain.instructions = [brain.instructions?.trim(), `Neste ponto da conversa: ${String(instructions).trim()}`].filter(Boolean).join('\n');
+  const cost = platform().ai_reply_cost;
+  try {
+    aiCanSpend(userId, cost);
+  } catch (e) {
+    creditsOut(userId);
+    return { ok: false, error: e.message };
+  }
+  let r;
+  try {
+    r = await decide(userId, brain, contact.id);
+  } catch (e) {
+    aiCost(userId, 'ai_reply_fail', 'Falha ao responder no fluxo', e.usd);
+    return { ok: false, error: e.status ? e.message : 'A IA não conseguiu responder agora.' };
+  }
+  if (!r) return { ok: false, error: 'Não havia mensagem do cliente para a IA responder.' };
+  const out = r.out;
+  aiSpend(userId, cost, 'ai_flow', `Resposta no fluxo para ${contact.name || contact.phone}`, r.usd);
+  const text = String(out.resposta || '').trim();
+  if (text) await sendToContact(userId, contact.id, text, 'ai');
+  // Não sabia: a dúvida vai para a equipe (aba Dúvidas). A resposta da equipe vai para o cliente e a IA aprende.
+  if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim() && !contact.is_test) {
+    await openQuestion(userId, contact, String(out.duvida).trim(), brain).catch((e) => console.error('[ia] dúvida no fluxo:', e.message));
+  }
+  return { ok: true, acao: out.acao };
+}
+
 async function openQuestion(userId, contact, question, brain) {
   const lastIn = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(contact.id)?.body || '';
   const { lastInsertRowid } = db

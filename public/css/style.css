@@ -372,6 +372,7 @@ table.table { width: 100%; border-collapse: collapse; }
 .t-action .sw { background: rgba(96,165,250,.14); color: #93c5fd; }
 .t-goto .sw { background: rgba(129,140,248,.16); color: #a5b4fc; }
 .t-webhook .sw { background: rgba(251,146,60,.15); color: #fdba74; }
+.t-ai .sw { background: linear-gradient(135deg, rgba(37,99,235,.35), rgba(56,189,248,.25)); color: #bae6fd; }
 .node-out.yes span { color: var(--accent-strong); font-weight: 600; }
 .node-out.no span { color: var(--danger); font-weight: 600; }
 .node-body .icon.mini { width: 13px; height: 13px; vertical-align: -2px; }
@@ -1888,6 +1889,7 @@ a.fp-defaults { text-decoration: none; }
 [data-theme="light"] .t-condition .sw { color: #be185d; }
 [data-theme="light"] .t-action .sw { color: #1d4ed8; }
 [data-theme="light"] .t-webhook .sw { color: #c2410c; }
+[data-theme="light"] .t-ai .sw { color: #1d4ed8; }
 [data-theme="light"] .stage-bar.warn { color: #92400e; }
 [data-theme="light"] .am-media { color: #1d4ed8; }
 [data-theme="light"] .am-audio { color: #c2410c; }

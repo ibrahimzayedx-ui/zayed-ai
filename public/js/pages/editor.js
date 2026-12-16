@@ -1,7 +1,7 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161752';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161752';
-import { mountPanel } from './flowsPanel.js?v=202612161752';
+import { api, auth, apiUrl } from '../api.js?v=202612161803';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161803';
+import { mountPanel } from './flowsPanel.js?v=202612161803';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -15,10 +15,12 @@ const DEFS = {
   goto: { label: 'Ir para outro fluxo', icon: 'jump', desc: 'Continua a conversa no início de outra automação.' },
   action: { label: 'Ação', icon: 'zap', desc: 'Marca etiquetas, guarda variáveis ou muda a situação do atendimento.' },
   webhook: { label: 'Webhook', icon: 'globe', desc: 'Envia os dados do contato para outro sistema e pode guardar a resposta.' },
+  ai: { label: 'Zayed AI', icon: 'sparkle', desc: 'Lê a mensagem do cliente e a IA responde sozinha com o que aprendeu nas suas conversas do WhatsApp: dúvidas, preços, objeções.' },
   handoff: { label: 'Chamar atendente', icon: 'headset', desc: 'Pausa o robô nesta conversa e marca como em atendimento para um humano assumir.' },
 };
 const PALETTE = [
   ['Mensagens', ['message', 'media', 'tts', 'options', 'question']],
+  ['Inteligência', ['ai']],
   ['Lógica', ['condition', 'delay', 'goto']],
   ['Ações', ['action', 'webhook', 'handoff']],
 ];
@@ -49,6 +51,8 @@ const refs = { flows: [], tags: [], media: [] };
 
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const hasTimeout = (d) => Number(d.timeout_amount) > 0;
+const REMIND_TEXT = '{{primeiro_nome}}, ainda está aí? Ficou com alguma dúvida que eu possa te ajudar?';
+const remindNote = (d) => (d.remind_on ? `lembrete depois de ${unitLabel(d.remind_amount ?? 5, d.remind_unit || 'm')} sem resposta` : '');
 const unitLabel = (amount, unit) => `${Number(amount) || 0} ${UNITS[unit] || 'segundos'}`;
 
 function outputs(node) {
@@ -67,6 +71,16 @@ function outputs(node) {
       return [{ id: 'out', label: 'Depois da resposta' }, ...(hasTimeout(d) ? [{ id: 'timeout', label: 'Sem resposta no tempo' }] : [])];
     case 'condition':
       return [{ id: 'yes', label: 'Sim', cls: 'yes' }, { id: 'no', label: 'Não', cls: 'no' }];
+    case 'delay':
+      return d.mode === 'reply'
+        ? [{ id: 'out', label: 'Cliente respondeu', cls: 'yes' }, ...(hasTimeout(d) ? [{ id: 'timeout', label: 'Não respondeu no tempo', cls: 'no' }] : [])]
+        : [{ id: 'out', label: 'Próximo' }];
+    case 'ai':
+      return [
+        { id: 'out', label: Number(d.turns ?? 1) === 0 ? 'Respondeu' : 'Depois de responder', cls: 'yes' },
+        { id: 'handoff', label: 'Precisa de atendente', cls: 'no' },
+        ...(hasTimeout(d) ? [{ id: 'timeout', label: 'Sem resposta no tempo' }] : []),
+      ];
     case 'webhook':
       return [{ id: 'ok', label: 'Deu certo', cls: 'yes' }, { id: 'error', label: 'Falhou', cls: 'no' }];
     default:
@@ -97,13 +111,18 @@ function preview(node) {
       const v = (refs.voices || []).find((x) => x.id === Number(d.voice_id));
       return `${icon('mic', 'mini')} ${v ? esc(v.name) : ph('Escolha uma voz')}\n${d.text ? esc(d.text) : ph('Texto do áudio')}`;
     }
+    case 'ai': {
+      const t = Number(d.turns ?? 1);
+      return `${icon('sparkle', 'mini')} ${(d.mode || 'wait') === 'wait' ? 'Espera o cliente responder' : 'Responde a última mensagem do cliente'}${note(t === 0 ? 'conversa até precisar de atendente' : t === 1 ? 'responde 1 vez e segue' : `responde até ${t} mensagens e segue`)}${d.instructions ? note(esc(d.instructions)) : ''}${d.remind_on ? note(remindNote(d)) : ''}`;
+    }
     case 'question':
       return (d.text ? esc(d.text) : ph('Pergunta vazia')) + (d.variable ? note(`→ guarda em {{${esc(d.variable)}}}`) : '') +
         (hasTimeout(d) ? note(`espera até ${unitLabel(d.timeout_amount, d.timeout_unit)}`) : '') +
-        (Number(d.buffer_seconds) > 0 ? note(`junta mensagens por ${Number(d.buffer_seconds)} s`) : '');
+        (Number(d.buffer_seconds) > 0 ? note(`junta mensagens por ${Number(d.buffer_seconds)} s`) : '') + (d.remind_on ? note(remindNote(d)) : '');
     case 'options':
       return d.text ? esc(d.text) : ph('Texto do menu');
     case 'delay':
+      if (d.mode === 'reply') return `Esperar até o cliente responder${hasTimeout(d) ? note(`no máximo ${unitLabel(d.timeout_amount, d.timeout_unit)}`) : ''}${d.remind_on ? note(remindNote(d)) : ''}`;
       return d.amount === undefined && d.seconds !== undefined ? `Esperar ${Number(d.seconds) || 0} segundos` : `Esperar ${unitLabel(d.amount, d.unit)}`;
     case 'condition': {
       const r = d.rule || 'equals';
@@ -135,6 +154,7 @@ const DEFAULT_DATA = {
   message: () => ({ text: '' }),
   media: () => ({ media_id: null, caption: '', as_voice: false }),
   tts: () => ({ voice_id: null, text: '' }),
+  ai: () => ({ mode: 'wait', turns: 1, instructions: '', timeout_amount: 0, timeout_unit: 'm' }),
   question: () => ({ text: '', variable: '', timeout_amount: 0, timeout_unit: 'm', buffer_seconds: 0 }),
   options: () => ({ text: '', variable: '', options: [{ id: uid('o'), label: 'Opção 1' }, { id: uid('o'), label: 'Opção 2' }], timeout_amount: 0, timeout_unit: 'm' }),
   delay: () => ({ amount: 3, unit: 's' }),
@@ -347,6 +367,12 @@ export default {
       `<div class="row-2"><input class="input" type="number" min="0" data-f="timeout_amount" data-rerender value="${Number(d.timeout_amount) || 0}" />${unitSelect('timeout_unit', d.timeout_unit || 'm')}</div>`,
       '0 = espera para sempre. Com tempo, aparece a saída "Sem resposta no tempo".'
     );
+    // Lembrete: se o cliente não responder no tempo, manda uma mensagem (e continua esperando).
+    const remindFields = (d) => `
+      <label class="check-row"><input type="checkbox" data-f="remind_on" data-rerender ${d.remind_on ? 'checked' : ''} /> Mandar um lembrete se o cliente não responder</label>
+      ${d.remind_on ? `
+        ${field('Mandar o lembrete depois de', `<div class="row-2"><input class="input" type="number" min="1" data-f="remind_amount" data-rerender value="${Number(d.remind_amount ?? 5)}" />${unitSelect('remind_unit', d.remind_unit || 'm')}</div>`)}
+        ${field('Texto do lembrete', `<textarea class="textarea" data-f="remind_text" rows="3" maxlength="1000">${esc(d.remind_text ?? REMIND_TEXT)}</textarea>${varChips('remind_text')}`, 'Depois do lembrete, continua esperando a resposta até o tempo máximo.')}` : ''}`;
 
     function mediaPicker(n) {
       const d = n.data;
@@ -399,11 +425,19 @@ export default {
             ${field('Voz', `<select class="select" data-f="voice_id" data-num data-rerender><option value="">Escolha…</option>${vs.map((v) => opt(v.id, v.name, d.voice_id)).join('')}</select>`)}
             ${field('Texto do áudio', `<textarea class="textarea" data-f="text" rows="5" maxlength="5000" placeholder="Oi {{primeiro_nome}}! Aqui é a Clara…">${esc(d.text || '')}</textarea>${varChips()}`, 'O áudio é gerado na ElevenLabs a cada texto diferente (usa créditos da sua conta lá). Textos iguais reaproveitam o áudio.')}`;
         }
+        case 'ai':
+          return `
+            <div class="notice" style="margin-bottom:12px">${icon('sparkle')}<span>Ela usa o que aprendeu em <a href="/app/ia" data-link>Atendente IA</a> e gasta 1 crédito da IA por resposta. Quando não souber ou o cliente pedir uma pessoa, segue por "Precisa de atendente" e a dúvida vai para a aba Dúvidas.</span></div>
+            ${field('Qual mensagem ela responde', `<select class="select" data-f="mode" data-rerender>${opt('wait', 'A próxima mensagem do cliente (espera ele escrever)', d.mode || 'wait')}${opt('last', 'A última mensagem que o cliente mandou', d.mode)}</select>`, 'Use "a última" logo depois de um bloco Pergunta ou Menu.')}
+            ${field('Quantas mensagens do cliente ela responde', `<input class="input" type="number" min="0" max="50" data-f="turns" data-rerender value="${Number(d.turns ?? 1)}" />`, '1 = responde uma vez e segue para o próximo bloco. 0 = continua conversando até precisar de atendente.')}
+            ${field('Orientação para este momento (opcional)', `<textarea class="textarea" data-f="instructions" rows="3" maxlength="1000" placeholder="Ex.: quebre a objeção de preço mostrando o kit; convide para agendar.">${esc(d.instructions || '')}</textarea>`)}
+            ${(d.mode || 'wait') === 'wait' || Number(d.turns ?? 1) !== 1 ? timeoutFields(d) + remindFields(d) : ''}`;
         case 'question':
           return `
             ${field('Pergunta', `<textarea class="textarea" data-f="text" placeholder="Qual é o seu nome?">${esc(d.text || '')}</textarea>${varChips()}`)}
             ${field('Guardar resposta na variável', `<input class="input" data-f="variable" list="varList" value="${esc(d.variable || '')}" placeholder="ex.: cidade" />`, `Fica salva no contato. Use {{${esc(d.variable || 'variavel')}}} nas mensagens. Usar "nome" atualiza o nome do contato.`)}
             ${timeoutFields(d)}
+            ${remindFields(d)}
             ${field('Juntar mensagens seguidas (segundos)', `<input class="input" type="number" min="0" max="600" data-f="buffer_seconds" value="${Number(d.buffer_seconds) || 0}" />`, 'Espera o cliente parar de digitar por esse tempo e junta tudo numa resposta só. 0 = usa a primeira mensagem.')}`;
         case 'options':
           return `
@@ -417,9 +451,15 @@ export default {
               <span class="hint">O cliente responde com o número ou o texto da opção.</span>
             </div>
             ${field('Guardar a escolha na variável (opcional)', `<input class="input" data-f="variable" list="varList" value="${esc(d.variable || '')}" placeholder="ex.: assunto" />`)}
-            ${timeoutFields(d)}`;
+            ${timeoutFields(d)}
+            ${remindFields(d)}`;
         case 'delay':
-          return field('Quanto tempo esperar', `<div class="row-2"><input class="input" type="number" min="0" data-f="amount" value="${Number(d.amount ?? d.seconds) || 0}" />${unitSelect('unit', d.unit || 's')}</div>`, 'Até 20 segundos a pausa é na hora. Mais que isso fica agendada, e o fluxo continua sozinho (até 30 dias).');
+          if (d.mode === 'reply') {
+            return `${field('Esperar', `<select class="select" data-f="mode" data-rerender>${opt('time', 'Um tempo fixo', d.mode)}${opt('reply', 'Até o cliente responder', d.mode)}</select>`)}
+              ${field('Tempo máximo esperando', `<div class="row-2"><input class="input" type="number" min="0" data-f="timeout_amount" data-rerender value="${Number(d.timeout_amount) || 0}" />${unitSelect('timeout_unit', d.timeout_unit || 'm')}</div>`, '0 = espera para sempre. Com tempo, aparece a saída "Não respondeu no tempo".')}
+              ${remindFields(d)}`;
+          }
+          return field('Esperar', `<select class="select" data-f="mode" data-rerender>${opt('time', 'Um tempo fixo', d.mode || 'time')}${opt('reply', 'Até o cliente responder', d.mode)}</select>`) + field('Quanto tempo esperar', `<div class="row-2"><input class="input" type="number" min="0" data-f="amount" value="${Number(d.amount ?? d.seconds) || 0}" />${unitSelect('unit', d.unit || 's')}</div>`, 'Até 20 segundos a pausa é na hora. Mais que isso fica agendada, e o fluxo continua sozinho (até 30 dias).');
         case 'condition': {
           const r = d.rule || 'equals';
           const needsField = ['equals', 'contains', 'exists', 'between'].includes(r);
