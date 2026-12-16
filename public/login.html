@@ -11,6 +11,8 @@
     (function () {
       try {
         if (location.search || location.hash) return;
+        // Só na instalação com arquivos .html: no endereço limpo (/login), quem clicou em "Entrar" na página inicial fica aqui.
+        if (!/\.html$/.test(location.pathname)) return;
         var r = document.referrer ? new URL(document.referrer) : null;
         var here = location.pathname.replace(/[^/]*$/, '');
         if (r && r.origin === location.origin && !r.search && (r.pathname === here || r.pathname === here + 'index.html' || r.pathname + '/' === here)) location.replace('inicio.html');
