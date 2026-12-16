@@ -8,7 +8,7 @@ const NEW = [0.0,2.32,5.04,7.3,9.94,14.98,16.34,20.68,28.62,31.22,32.98,35.3,39.
 const OLD = [0,2.62,4.72,6.94,9.46,14.46,15.98,20.30,27.98,30.98,32.72,35.08,37.60,40.88,42.0,45.10,49.82,51.52,52.32,57.68,59.0,62.32,64.6];
 const warp = t => { for (let i = 0; i < NEW.length - 1; i++) if (t <= NEW[i + 1]) return OLD[i] + (t - NEW[i]) / (NEW[i + 1] - NEW[i]) * (OLD[i + 1] - OLD[i]); return OLD.at(-1); };
 // narracao-v2: trecho da IA (L s) inserido em C s da narração antiga
-const C = 20.65, L = 12.23, AI_AT = 20.2, DUR = 66.63 + L;
+const C = 20.65, L = 11.505, AI_AT = 20.2, DUR = 66.63 + L;
 const ext = (t) => t < C ? warp(t) * AI_AT / warp(C) : t < C + L ? AI_AT + (t - C) : warp(t - L) + L;
 (async () => {
   fs.mkdirSync(out, { recursive: true });

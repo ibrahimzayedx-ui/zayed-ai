@@ -86,22 +86,24 @@
 
 <!-- 4b · IA (cena inserida; tempo próprio, ver render2) -->
 <div class="scene ai"><div class="world" id="aiw">
-  <div class="glass" id="ai2" style="position:absolute;left:620px;top:50px;width:600px;padding:24px">
-    <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:21px">✦ Atendente IA Zayed</b></div>
-    <div style="margin-top:16px;font-size:15px;color:var(--muted)" id="lrnTxt">Lendo as conversas do seu WhatsApp…</div>
+  <div class="glass" id="ai2" style="position:absolute;left:620px;top:40px;width:600px;padding:22px 24px">
+    <b style="font-size:21px">✦ Atendente IA Zayed</b>
+    <div style="margin-top:12px;font-size:15px;color:var(--muted)">Mapeando o seu negócio</div>
+    <div id="chips" style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;min-height:72px;align-content:flex-start"></div>
+    <div style="margin-top:10px;font-size:15px;color:var(--muted)" id="lrnTxt">Lendo o histórico de conversas…</div>
     <div style="height:10px;border-radius:99px;background:#0b1326;margin:8px 0 14px;overflow:hidden"><div id="lrnBar" style="height:100%;width:0;background:linear-gradient(90deg,#6366f1,#38bdf8)"></div></div>
-    <div id="chips" style="display:flex;flex-wrap:wrap;gap:8px"></div>
-    <div style="position:relative;height:190px;margin-top:16px">
-      <div class="bub in" id="aiq2" style="left:0;top:0">Posso tomar banho no mesmo dia?</div>
-      <div class="bub out" id="aia2" style="right:0;top:66px"><div style="font-size:12px;font-weight:800;color:#c4b5fd;margin-bottom:3px">✦ IA</div>Pode sim, depois de 8 horas. A cor fica linda! ✨</div>
+    <div id="flow" style="display:flex;align-items:center;gap:6px;flex-wrap:nowrap"></div>
+    <div style="position:relative;height:170px;margin-top:16px">
+      <div class="bub in" id="aiq2" style="left:0;top:0">Achei caro, vou pensar… 🤔</div>
+      <div class="bub out" id="aia2" style="right:0;top:58px"><div style="font-size:12px;font-weight:800;color:#c4b5fd;margin-bottom:3px">✦ IA</div>Entendo! Sai em 3x sem juros e o resultado dura 10 dias. Reservo seu horário? ✨</div>
     </div>
   </div>
-  <div class="glass" id="ai3" style="position:absolute;left:700px;top:540px;width:480px;padding:14px 18px;display:flex;gap:12px;align-items:center;border-color:#f59e0b">
-    <div style="width:42px;height:42px;border-radius:12px;background:#f59e0b;display:grid;place-items:center;font-size:20px">🙋</div>
-    <div style="flex:1"><b>Dúvida para a equipe</b><div style="color:var(--muted);font-size:14px">“Aceita cartão em 3x?” · a IA aprende a resposta</div></div>
-    <span class="btn" style="padding:8px 14px;font-size:14px">Responder</span>
+  <div class="glass" id="ai3" style="position:absolute;left:720px;top:575px;width:460px;padding:14px 18px;display:flex;gap:12px;align-items:center;border-color:#22c55e">
+    <div style="width:42px;height:42px;border-radius:12px;background:#22c55e;display:grid;place-items:center;font-size:20px">✓</div>
+    <div style="flex:1"><b>Venda fechada</b><div style="color:var(--muted);font-size:14px">Kit completo · Pix recebido</div></div>
+    <b style="font-size:20px;color:#4ade80">R$ 189,90</b>
   </div>
-  <div class="cap" style="height:190px"><div class="kick" id="aik">Inteligência artificial</div><div class="ttl" id="ha2" style="position:absolute;bottom:0"></div></div>
+  <div class="cap" style="height:190px"><div class="kick" id="aik">Agente inteligente</div><div class="ttl" id="ha2" style="position:absolute;bottom:0"></div></div>
 </div></div>
 
 <!-- 5 · equipe -->
@@ -379,23 +381,26 @@ window.render=render; window.DUR=DUR;
 
 // ---------- cena de IA inserida entre a voz (4) e a equipe (5) ----------
 // render2(T): T é o tempo "estendido": antes de AI_AT igual ao antigo; depois, antigo + AI_LEN.
-const AI_AT=20.2; let AI_LEN=12.23;
+const AI_AT=20.2; let AI_LEN=11.505;
 const aiSc=document.querySelector('.scene.ai');
 function words(id, html){ const el=$(id); el.innerHTML=html.split(/(<em>.*?<\/em>)/).map(part=>part.startsWith('<em>')?'<em>'+part.slice(4,-5).split(' ').map(w=>`<span class="w">${w}</span>`).join(' ')+'</em>':part.split(/(\s+)/).map(w=>/\S/.test(w)?`<span class="w">${w}</span>`:w).join('')).join(''); return [...el.querySelectorAll('.w')]; }
 const WA2=words('ha2','Atendente IA <em>Zayed.</em>');
-const CH=[['📦','Bronzeamento a jato · R$ 120'],['🧴','Kit completo · R$ 189,90'],['🚚','Entrega em Salvador'],['💬','Seu jeito de responder']];
+const CH=[['📦','Bronzeamento a jato · R$ 120'],['🧴','Kit completo · R$ 189,90'],['🚚','Entrega em Salvador'],['💳','Pix e 3x sem juros'],['💬','Seu jeito de responder']];
+const FL=['👋 Boas-vindas','📦 Produto','🤔 Objeção','💳 Pix'];
+FL.forEach((t,i)=>{ if(i){ const ar=document.createElement('span'); ar.textContent='→'; ar.style.cssText='color:var(--muted);font-weight:800'; $('flow').append(ar);} const n=document.createElement('span'); n.className='tag '+(i===2?'t-none':i===3?'t-me':'t-bot'); n.style.fontSize='14px'; n.textContent=t; $('flow').append(n); });
 CH.forEach(([i,a])=>{ const c=document.createElement('span'); c.className='tag t-other'; c.style.fontSize='14px'; c.textContent=i+' '+a; $('chips').append(c); });
 const animW=(ws,u,st,gap,end)=>ws.forEach((w,i)=>{ const x=eo(p(u,st+i*gap,st+i*gap+.5))*(1-p(u,end,end+.4)); w.style.opacity=x.toFixed(3); w.style.transform=`translateY(${(1-x)*26}px)`; w.style.filter=`blur(${((1-x)*6).toFixed(1)}px)`; });
 function renderAI(u){
   const k=eio(p(u,0,AI_LEN)); $('aiw').style.transform=`translate(${lerp(-30,10,k)}px,${lerp(20,-10,k)}px) scale(${lerp(1.1,1.0,k)}) rotateY(${lerp(-6,4,k)}deg) rotateX(${lerp(4,-2,k)}deg)`;
-  // Atendente IA Zayed (0–12.23)
+  // Atendente IA Zayed (0–11.5): mapeia, lê o histórico, monta o fluxo, quebra a objeção, vende
   animW(WA2,u,.3,.12,99);
   const o2=eo(p(u,.2,.8)); $('ai2').style.opacity=o2.toFixed(3); $('ai2').style.transform=`translateY(${(1-o2)*50}px)`;
-  const lb=eo(p(u,3.18,6.38)); $('lrnBar').style.width=(lb*100)+'%'; $('lrnTxt').textContent=lb<1?`Lendo as conversas do seu WhatsApp… ${fmt(Math.round(lb*1240))} de 1.240`:'✓ Aprendeu seus produtos, preços e o seu jeito de responder';
-  [...$('chips').children].forEach((c,i)=>pop(c,u,4.78+i*.55,.4));
-  pop($('aiq2'),u,7.88,.4); pop($('aia2'),u,8.78,.4);
-  const q=back(p(u,10.68,11.18)); $('ai3').style.opacity=clamp(q).toFixed(2); $('ai3').style.transform=`translateY(${(1-clamp(q))*40}px) scale(${.9+.1*q})`;
-  $('ai3').style.boxShadow=u>10.78?`0 40px 120px rgba(0,0,0,.6), 0 0 ${16+10*Math.sin(u*9)}px rgba(245,158,11,.55)`:'';
+  [...$('chips').children].forEach((c,i)=>pop(c,u,1.9+i*.33,.4));
+  const lb=eo(p(u,3.8,5.8)); $('lrnBar').style.width=(lb*100)+'%'; $('lrnTxt').textContent=lb<1?`Lendo o histórico de conversas… ${fmt(Math.round(lb*1240))} de 1.240`:'✓ Aprendeu como você atende e vende';
+  [...$('flow').children].forEach((c,i)=>pop(c,u,6.1+i*.2,.35));
+  pop($('aiq2'),u,7.9,.4); pop($('aia2'),u,8.7,.4);
+  const q=back(p(u,9.8,10.3)); $('ai3').style.opacity=clamp(q).toFixed(2); $('ai3').style.transform=`translateY(${(1-clamp(q))*40}px) scale(${.9+.1*q})`;
+  $('ai3').style.boxShadow=u>10.2?`0 40px 120px rgba(0,0,0,.6), 0 0 ${16+10*Math.sin(u*9)}px rgba(34,197,94,.55)`:'';
 }
 function render2(T){
   const F=.45, A=AI_AT, L=AI_LEN;

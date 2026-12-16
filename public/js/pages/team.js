@@ -1,6 +1,6 @@
 // Equipe: quem acessa o painel, com que papel, e os convites esperando resposta.
-import { api, BASE, HASH, photoUrl, uploadPhoto } from '../api.js?v=202612160742';
-import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612160742';
+import { api, BASE, HASH, photoUrl, uploadPhoto } from '../api.js?v=202612160805';
+import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612160805';
 
 const ROLE = { owner: 'Dono', admin: 'Administrador', agent: 'Atendente' };
 const ROLE_HINT = {
