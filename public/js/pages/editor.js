@@ -1,7 +1,7 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161745';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161745';
-import { mountPanel } from './flowsPanel.js?v=202612161745';
+import { api, auth, apiUrl } from '../api.js?v=202612161752';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161752';
+import { mountPanel } from './flowsPanel.js?v=202612161752';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -463,14 +463,14 @@ export default {
     // ---------- gravar áudio pelo microfone (bloco Áudio com voz / Arquivo ou áudio) ----------
     // O gravador fica num quadro fixo sobre o editor (não some ao clicar em outro bloco). Depois de parar,
     // dá para ouvir e escolher: adicionar ao fluxo, gravar de novo ou descartar.
-    let rec = null; // { nodeId, phase: 'recording' | 'review' | 'saving', recorder, stream, chunks, started, timer, blob, url, mime }
+    let rec = null; // { nodeId, phase: 'ready' | 'recording' | 'review' | 'saving', recorder, stream, chunks, started, timer, blob, url, mime, error }
     const recTime = () => {
       const t = Math.floor(((rec.ended || Date.now()) - rec.started) / 1000);
       return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
     };
     function recBlock() {
-      if (rec) return `<div class="hint" style="margin-bottom:10px">${icon('mic')} Há uma gravação em andamento no quadro do gravador, no editor.</div>`;
-      return `<button class="btn btn-block" id="recStart" style="margin-bottom:10px">${icon('mic')} Gravar áudio pelo microfone</button>`;
+      if (rec) return `<div class="hint" style="margin-bottom:10px">${icon('mic')} Use o gravador aberto na parte de baixo do editor.</div>`;
+      return `<button class="btn btn-block" id="recOpen" style="margin-bottom:10px">${icon('mic')} Gravar áudio pelo microfone</button>`;
     }
     function drawRec() {
       let box = $('#recPanel');
@@ -482,7 +482,12 @@ export default {
         box.style.cssText = 'position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:8;padding:12px 14px;width:min(420px,calc(100% - 24px));box-shadow:0 10px 30px rgba(0,0,0,.45)';
         $('#wrap').append(box);
       }
-      if (rec.phase === 'recording') {
+      if (rec.phase === 'ready') {
+        box.innerHTML = `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-weight:600">${icon('mic')} Gravar um áudio</span>
+          <button class="btn btn-sm btn-primary" data-rec="start" style="margin-left:auto"><span class="rec-dot" style="animation:none"></span> Começar a gravar</button>
+          <button class="btn btn-sm btn-ghost btn-icon" data-rec="discard" title="Fechar">${icon('x')}</button></div>
+          <div class="muted small" style="margin-top:6px">Clique em Começar a gravar e fale. Na primeira vez, o navegador pede para usar o microfone: clique em Permitir.</div>`;
+      } else if (rec.phase === 'recording') {
         box.innerHTML = `<div style="display:flex;align-items:center;gap:10px"><span class="rec-dot"></span><b id="recTime">${recTime()}</b><span class="muted small">Gravando…</span>
           <button class="btn btn-sm btn-primary" data-rec="stop" style="margin-left:auto">${icon('check')} Parar</button>
           <button class="btn btn-sm btn-ghost" data-rec="discard" title="Cancelar">${icon('x')}</button></div>`;
@@ -495,29 +500,38 @@ export default {
             <button class="btn btn-sm btn-primary" data-rec="add" ${saving ? 'disabled' : ''}>${icon(saving ? 'hourglass' : 'plus')} ${saving ? 'Adicionando…' : 'Adicionar ao fluxo'}</button>
             <button class="btn btn-sm" data-rec="again" ${saving ? 'disabled' : ''}>${icon('mic')} Gravar de novo</button>
             <button class="btn btn-sm btn-ghost btn-danger" data-rec="discard" ${saving ? 'disabled' : ''} style="margin-left:auto">${icon('trash')} Excluir áudio</button>
-          </div>`;
+          </div>
+          ${saving ? '<div class="muted small" style="margin-top:8px">Enviando o áudio para a sua biblioteca…</div>' : ''}
+          ${rec.error ? `<div class="alert" style="margin-top:8px">${esc(rec.error)} Clique em Adicionar ao fluxo para tentar de novo.</div>` : ''}`;
       }
       box.querySelectorAll('[data-rec]').forEach((btn) => (btn.onclick = (e) => {
         e.stopPropagation();
         const k = btn.dataset.rec;
-        if (k === 'stop') stopRec();
+        if (k === 'start') startRec({ id: rec.nodeId });
+        else if (k === 'stop') stopRec();
         else if (k === 'discard') discardRec();
         else if (k === 'again') {
           const id = rec.nodeId;
           discardRec();
-          const n = graph.nodes.find((x) => x.id === id);
-          startRec(n || { id });
+          startRec({ id });
         } else if (k === 'add') addRec();
       }));
     }
-    async function startRec(n) {
+    /** Abre o gravador, parado: a gravação só começa no botão "Começar a gravar". */
+    function openRec(n) {
       if (rec) return;
+      rec = { nodeId: n?.id, phase: 'ready' };
+      drawRec();
+      renderInspector();
+    }
+    async function startRec(n) {
+      if (rec && rec.phase !== 'ready') return;
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast('Este navegador não grava áudio. Envie um arquivo de áudio.', 'error');
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch {
-        return toast('Sem acesso ao microfone. Libere o microfone para este site no navegador e tente de novo.', 'error');
+        return toast('Sem acesso ao microfone. Clique no cadeado ao lado do endereço do site, libere o microfone e tente de novo.', 'error');
       }
       const type = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
       const recorder = new MediaRecorder(stream, type ? { mimeType: type } : {});
@@ -557,7 +571,7 @@ export default {
       const r = rec;
       rec = null;
       clearInterval(r.timer);
-      if (r.recorder.state !== 'inactive') {
+      if (r.recorder && r.recorder.state !== 'inactive') {
         r.recorder.onstop = () => r.stream.getTracks().forEach((t) => t.stop());
         r.recorder.stop();
       }
@@ -568,9 +582,15 @@ export default {
     async function addRec() {
       const r = rec;
       r.phase = 'saving';
+      r.error = '';
       drawRec();
       const ext = r.mime.includes('ogg') ? 'ogg' : r.mime.includes('mp4') ? 'm4a' : 'webm';
-      const m = await uploadMedia(r.blob, `audio-gravado-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`);
+      let m = null;
+      try {
+        m = await uploadMedia(r.blob, `audio-gravado-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`, { quiet: true });
+      } catch (err) {
+        r.error = err.message;
+      }
       if (rec !== r) return;
       if (!m) {
         r.phase = 'review';
@@ -593,20 +613,32 @@ export default {
       changed();
       toast('Áudio adicionado ao fluxo. Ele vai como gravação de voz.');
     }
-    async function uploadMedia(file, name) {
-      if (file.size > 16 * 1024 * 1024) return void toast('Arquivo maior que 16 MB.', 'error');
-      toast('Enviando arquivo…');
+    /** Envia um arquivo para a biblioteca. Com quiet, não mostra avisos e devolve o erro (para o gravador mostrar). */
+    async function uploadMedia(file, name, { quiet = false } = {}) {
       try {
-        const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(name)}`), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type || 'application/octet-stream' },
-          body: file,
-        });
-        const m = await res.json();
-        if (!res.ok) throw new Error(m.error || 'Falha ao enviar o arquivo.');
+        if (file.size > 16 * 1024 * 1024) throw new Error('Arquivo maior que 16 MB.');
+        if (!quiet) toast('Enviando arquivo…');
+        const ctl = new AbortController();
+        const t = setTimeout(() => ctl.abort(), 90000);
+        let res;
+        try {
+          res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(name)}`), {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': (file.type || 'application/octet-stream').split(';')[0] },
+            body: file,
+            signal: ctl.signal,
+          });
+        } catch (e) {
+          throw new Error(e.name === 'AbortError' ? 'O envio demorou demais e foi cancelado.' : 'Sem conexão com o servidor.');
+        } finally {
+          clearTimeout(t);
+        }
+        const m = await res.json().catch(() => null);
+        if (!res.ok || !m?.id) throw new Error(m?.error || `O servidor não aceitou o arquivo (erro ${res.status}).`);
         refs.media.unshift(m);
         return m;
       } catch (err) {
+        if (quiet) throw err;
         toast(err.message, 'error');
         return null;
       }
@@ -711,7 +743,7 @@ export default {
         changed();
         toast('Arquivo enviado.');
       });
-      $('#recStart')?.addEventListener('click', () => startRec(n));
+      $('#recOpen')?.addEventListener('click', () => openRec(n));
       $('#delAudio')?.addEventListener('click', async () => {
         const m = refs.media.find((x) => x.id === d.media_id);
         if (!(await confirmDialog('Excluir áudio?', 'Tirar este áudio do bloco? Depois você pode gravar outro.'))) return;
@@ -787,7 +819,7 @@ export default {
       renderNodes();
       select({ kind: 'node', id: n.id });
       changed();
-      if (type === 'tts') startRec(n); // "Áudio com voz": já começa a gravar pelo microfone
+      if (type === 'tts') openRec(n); // "Áudio com voz": abre o gravador (a gravação começa no botão)
     }
 
     function fit() {
