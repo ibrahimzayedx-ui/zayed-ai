@@ -160,7 +160,7 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Os créditos são vendidos à parte (pacotes do Atendente IA); o custo real em dólar fica só para o administrador.
   anthropic_key: '', ai_reply_cost: 1, ai_learn_cost: 1, ai_usd_brl: 5.5,
   // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste) e limite de mensagens lidas no teste.
-  ai_trial_credits: 30, ai_trial_msgs: 500 };
+  ai_trial_credits: 30, ai_trial_msgs: 200 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
