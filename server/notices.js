@@ -79,7 +79,8 @@ function transporter() {
   const c = mailConfig();
   const key = JSON.stringify([c.host, c.port, c.user, c.pass]);
   if (!transport || key !== transportKey) {
-    transport = nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: c.user ? { user: c.user, pass: c.pass } : undefined });
+    transport = nodemailer.createTransport({ host: c.host, port: c.port, secure: c.port === 465, auth: c.user ? { user: c.user, pass: c.pass } : undefined,
+      connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000 });
     transportKey = key;
   }
   return transport;
@@ -97,7 +98,25 @@ export async function sendMail({ to, subject, html, text }) {
     }
     throw Object.assign(new Error('E-mail não configurado. Preencha o servidor SMTP em Administração › Ajustes.'), { status: 409 });
   }
-  return transporter().sendMail({ from: mailConfig().from, to, subject, html, text });
+  try {
+    return await transporter().sendMail({ from: mailConfig().from, to, subject, html, text });
+  } catch (e) {
+    throw Object.assign(new Error(smtpError(e)), { status: 502 });
+  }
+}
+
+/** Explica em português o erro do servidor de e-mail. */
+function smtpError(e) {
+  const code = e?.code || '';
+  const raw = String(e?.response || e?.message || '').slice(0, 200);
+  if (code === 'EAUTH' || /535|534|Username and Password|BadCredentials/i.test(raw)) {
+    return 'O servidor de e-mail recusou o usuário ou a senha. No Gmail, gere uma senha de app (myaccount.google.com/apppasswords, com a verificação em duas etapas ligada) e cole as 16 letras no campo Senha.';
+  }
+  if (['ETIMEDOUT', 'ECONNECTION', 'ESOCKET', 'ECONNREFUSED', 'EDNS'].includes(code)) {
+    return `Não deu para conectar no servidor de e-mail (${code}). A porta pode estar bloqueada no servidor: tente a porta 465 ou peça para liberar a saída na porta 587.`;
+  }
+  if (code === 'EENVELOPE' || /553|550|sender/i.test(raw)) return `O remetente foi recusado. No Gmail, use o mesmo e-mail do campo Usuário. (${raw})`;
+  return `Falha ao enviar o e-mail: ${raw || code || 'erro desconhecido'}`;
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
