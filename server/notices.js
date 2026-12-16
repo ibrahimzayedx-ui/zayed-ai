@@ -38,7 +38,8 @@ export function mailConfig() {
     port: Number(get('smtp_port') || process.env.SMTP_PORT || 587),
     user: get('smtp_user') || process.env.SMTP_USER || '',
     pass: get('smtp_pass') || process.env.SMTP_PASS || '',
-    from: get('smtp_from') || process.env.SMTP_FROM || '',
+    // Sem remetente, usa o próprio usuário do SMTP (no Gmail, tem que ser o mesmo e-mail).
+    from: get('smtp_from') || process.env.SMTP_FROM || (/@/.test(get('smtp_user') || process.env.SMTP_USER || '') ? `Zayed AI <${get('smtp_user') || process.env.SMTP_USER}>` : ''),
     renew_url: get('renew_url') || (process.env.PUBLIC_URL ? `${String(process.env.PUBLIC_URL).replace(/\/+$/, '')}/app/configuracoes/assinatura` : ''),
     grace_days: Math.min(30, Math.max(1, Number(get('grace_days')) || 3)),
     notices_on: get('license_notices') !== '0',
