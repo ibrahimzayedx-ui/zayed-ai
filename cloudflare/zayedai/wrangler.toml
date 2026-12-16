@@ -1,0 +1,10 @@
+# Publicar: npx wrangler deploy (dentro desta pasta, depois de npx wrangler login)
+name = "zayedai-site"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+routes = [
+  { pattern = "zayedai.com.br/*", zone_name = "zayedai.com.br" },
+  { pattern = "www.zayedai.com.br/*", zone_name = "zayedai.com.br" },
+]
