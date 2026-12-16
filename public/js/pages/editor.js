@@ -1,13 +1,13 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161700';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161700';
-import { mountPanel } from './flowsPanel.js?v=202612161700';
+import { api, auth, apiUrl } from '../api.js?v=202612161737';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161737';
+import { mountPanel } from './flowsPanel.js?v=202612161737';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
   message: { label: 'Mensagem', icon: 'message', desc: 'Envia um texto e segue para o próximo bloco.' },
   media: { label: 'Arquivo ou áudio', icon: 'paperclip', desc: 'Envia uma imagem, vídeo, documento ou áudio da sua biblioteca.' },
-  tts: { label: 'Áudio com voz', icon: 'mic', desc: 'Transforma um texto em áudio com uma voz clonada e envia como gravação de voz.' },
+  tts: { label: 'Áudio com voz', icon: 'mic', desc: 'Grave um áudio pelo microfone, ou transforme um texto em áudio com uma voz clonada. Chega no WhatsApp como gravação de voz.' },
   options: { label: 'Menu de opções', icon: 'list', desc: 'Mostra opções numeradas. Cada opção segue um caminho diferente.' },
   question: { label: 'Pergunta', icon: 'question', desc: 'Envia uma pergunta, espera a resposta e guarda numa variável do contato.' },
   condition: { label: 'Condição', icon: 'split', desc: 'Confere uma informação do contato e segue pelo caminho "Sim" ou "Não".' },
@@ -134,6 +134,7 @@ function preview(node) {
 const DEFAULT_DATA = {
   message: () => ({ text: '' }),
   media: () => ({ media_id: null, caption: '', as_voice: false }),
+  tts: () => ({ voice_id: null, text: '' }),
   question: () => ({ text: '', variable: '', timeout_amount: 0, timeout_unit: 'm', buffer_seconds: 0 }),
   options: () => ({ text: '', variable: '', options: [{ id: uid('o'), label: 'Opção 1' }, { id: uid('o'), label: 'Opção 2' }], timeout_amount: 0, timeout_unit: 'm' }),
   delay: () => ({ amount: 3, unit: 's' }),
@@ -347,7 +348,8 @@ export default {
       '0 = espera para sempre. Com tempo, aparece a saída "Sem resposta no tempo".'
     );
 
-    function mediaPicker(d) {
+    function mediaPicker(n) {
+      const d = n.data;
       const current = refs.media.find((m) => m.id === d.media_id);
       const isAudio = current?.mime.startsWith('audio/');
       return `
@@ -359,7 +361,9 @@ export default {
           <label class="btn btn-sm upload-btn">${icon('upload')} Enviar arquivo do computador
             <input type="file" id="upload" hidden accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip" />
           </label>`, 'Até 16 MB: imagem, vídeo, áudio, PDF ou documento.')}
-        ${current?.mime.startsWith('image/') ? `<img class="media-thumb" src="/api/media/${current.id}/file?token=${encodeURIComponent(auth.token)}" alt="" />` : ''}
+        ${!current || isAudio ? recBlock(n) : ''}
+        ${current?.mime.startsWith('image/') ? `<img class="media-thumb" src="${apiUrl(`/api/media/${current.id}/file?token=${encodeURIComponent(auth.token)}`)}" alt="" />` : ''}
+        ${isAudio ? `<audio controls preload="none" style="width:100%;margin:4px 0 10px" src="${apiUrl(`/api/media/${current.id}/file?token=${encodeURIComponent(auth.token)}`)}"></audio>` : ''}
         ${isAudio ? `<label class="check-row"><input type="checkbox" data-f="as_voice" data-rerender ${d.as_voice ? 'checked' : ''} /> Enviar como gravação de voz (aparece como áudio gravado na hora)</label>` : ''}
         ${!(isAudio && d.as_voice) ? field('Legenda (opcional)', `<textarea class="textarea" data-f="caption" rows="3" placeholder="Texto que vai junto do arquivo">${esc(d.caption || '')}</textarea>${varChips('caption')}`) : ''}`;
     }
@@ -384,11 +388,13 @@ export default {
         case 'handoff':
           return field(n.type === 'handoff' ? 'Mensagem de aviso (opcional)' : 'Mensagem', `<textarea class="textarea" data-f="text" rows="5" placeholder="Digite o texto…">${esc(d.text || '')}</textarea>${varChips()}`);
         case 'media':
-          return mediaPicker(d);
+          return mediaPicker(n);
         case 'tts': {
           const vs = refs.voices || [];
-          if (!vs.length) return `<div class="notice">${icon('mic')}<span>Nenhuma voz ainda. Clone uma em <a href="/app/configuracoes/vozes" data-link>Configurações › Agentes de voz</a>.</span></div>`;
-          return `
+          const rec1 = `${field('Gravar sua voz', recBlock(n), 'Grave pelo microfone do notebook ou do celular. O áudio chega no WhatsApp como gravação de voz.')}
+            <div class="muted small" style="margin:14px 0 8px;font-weight:600">Ou use uma voz clonada</div>`;
+          if (!vs.length) return `${rec1}<div class="notice">${icon('mic')}<span>Nenhuma voz clonada ainda. Clone uma em <a href="/app/configuracoes/vozes" data-link>Configurações › Agentes de voz</a> para transformar texto em áudio.</span></div>`;
+          return `${rec1}
             ${field('Voz', `<select class="select" data-f="voice_id" data-num data-rerender><option value="">Escolha…</option>${vs.map((v) => opt(v.id, v.name, d.voice_id)).join('')}</select>`)}
             ${field('Texto do áudio', `<textarea class="textarea" data-f="text" rows="5" maxlength="5000" placeholder="Oi {{primeiro_nome}}! Aqui é a Clara…">${esc(d.text || '')}</textarea>${varChips()}`, 'O áudio é gerado na ElevenLabs a cada texto diferente (usa créditos da sua conta lá). Textos iguais reaproveitam o áudio.')}`;
         }
@@ -450,6 +456,89 @@ export default {
             <p class="hint">Espera até 10 segundos. Resposta 2xx segue por "Deu certo"; erro ou demora segue por "Falhou".</p>`;
         default:
           return '';
+      }
+    }
+
+    // ---------- gravar áudio pelo microfone (bloco Áudio com voz / Arquivo ou áudio) ----------
+    let rec = null; // { nodeId, recorder, stream, chunks, started, timer }
+    const recTime = () => {
+      const t = Math.floor((Date.now() - rec.started) / 1000);
+      return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+    };
+    function recBlock(n) {
+      if (rec?.nodeId === n.id) {
+        return `<div class="rec-bar card" style="padding:10px 12px;margin-bottom:10px"><span class="rec-dot"></span><span id="recTime">${recTime()}</span><span class="muted small">Gravando…</span>
+          <button class="btn btn-sm btn-primary" id="recSave">${icon('check')} Parar e usar</button>
+          <button class="btn btn-sm btn-ghost" id="recCancel">${icon('x')}</button></div>`;
+      }
+      return `<button class="btn btn-block" id="recStart" style="margin-bottom:10px" ${rec ? 'disabled' : ''}>${icon('mic')} Gravar áudio pelo microfone</button>`;
+    }
+    async function startRec(n) {
+      if (rec) return;
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast('Este navegador não grava áudio. Envie um arquivo de áudio.', 'error');
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        return toast('Sem acesso ao microfone. Libere o microfone para este site no navegador e tente de novo.', 'error');
+      }
+      const type = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
+      const recorder = new MediaRecorder(stream, type ? { mimeType: type } : {});
+      const chunks = [];
+      recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      recorder.start(250);
+      rec = { nodeId: n.id, recorder, stream, chunks, started: Date.now(), timer: setInterval(() => {
+        const el = $('#recTime');
+        if (el) el.textContent = recTime();
+        if (Date.now() - rec.started >= 300000) stopRec(true); // até 5 minutos
+      }, 250) };
+      if (selected?.kind === 'node' && selected.id === n.id) renderInspector();
+    }
+    function stopRec(save) {
+      if (!rec) return;
+      const { nodeId, recorder, stream, chunks, started, timer } = rec;
+      rec = null;
+      clearInterval(timer);
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const n = graph.nodes.find((x) => x.id === nodeId);
+        if (!save || !n) return n && selected?.id === nodeId && renderInspector();
+        if (Date.now() - started < 800) {
+          toast('Áudio curto demais.', 'error');
+          return selected?.id === nodeId && renderInspector();
+        }
+        const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
+        const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
+        const name = `audio-gravado-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.${ext}`;
+        const m = await uploadMedia(new Blob(chunks, { type: mime }), name);
+        if (!m) return selected?.id === nodeId && renderInspector();
+        // O áudio gravado vira um bloco "Arquivo ou áudio" enviado como gravação de voz.
+        n.type = 'media';
+        n.data = { media_id: m.id, caption: '', as_voice: true };
+        renderNodes();
+        select({ kind: 'node', id: n.id });
+        changed();
+        toast('Áudio gravado. Ele vai como gravação de voz.');
+      };
+      recorder.stop();
+      if (selected?.id === nodeId) renderInspector();
+    }
+    async function uploadMedia(file, name) {
+      if (file.size > 16 * 1024 * 1024) return void toast('Arquivo maior que 16 MB.', 'error');
+      toast('Enviando arquivo…');
+      try {
+        const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(name)}`), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type || 'application/octet-stream' },
+          body: file,
+        });
+        const m = await res.json();
+        if (!res.ok) throw new Error(m.error || 'Falha ao enviar o arquivo.');
+        refs.media.unshift(m);
+        return m;
+      } catch (err) {
+        toast(err.message, 'error');
+        return null;
       }
     }
 
@@ -542,28 +631,19 @@ export default {
       $('#upload')?.addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        if (file.size > 16 * 1024 * 1024) return toast('Arquivo maior que 16 MB.', 'error');
-        toast('Enviando arquivo…');
-        try {
-          const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(file.name)}`), {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type || 'application/octet-stream' },
-            body: file,
-          });
-          const m = await res.json();
-          if (!res.ok) throw new Error(m.error || 'Falha ao enviar o arquivo.');
-          refs.media.unshift(m);
-          d.media_id = m.id;
-          delete d.missing;
-          if (!m.mime.startsWith('audio/')) d.as_voice = false;
-          refreshNode(n);
-          renderInspector();
-          changed();
-          toast('Arquivo enviado.');
-        } catch (err) {
-          toast(err.message, 'error');
-        }
+        const m = await uploadMedia(file, file.name);
+        if (!m) return;
+        d.media_id = m.id;
+        delete d.missing;
+        if (!m.mime.startsWith('audio/')) d.as_voice = false;
+        refreshNode(n);
+        renderInspector();
+        changed();
+        toast('Arquivo enviado.');
       });
+      $('#recStart')?.addEventListener('click', () => startRec(n));
+      $('#recSave')?.addEventListener('click', () => stopRec(true));
+      $('#recCancel')?.addEventListener('click', () => stopRec(false));
       $('#delNode')?.addEventListener('click', () => deleteSelected());
       $('#dupNode')?.addEventListener('click', () => {
         const copy = { id: uid('n'), type: n.type, x: n.x + 40, y: n.y + 40, data: JSON.parse(JSON.stringify(n.data)) };
@@ -626,6 +706,7 @@ export default {
       renderNodes();
       select({ kind: 'node', id: n.id });
       changed();
+      if (type === 'tts') startRec(n); // "Áudio com voz": já começa a gravar pelo microfone
     }
 
     function fit() {
@@ -989,6 +1070,7 @@ export default {
         }
       },
       destroy() {
+        if (rec) stopRec(false);
         if (dirty) save();
         cleanups.forEach((fn) => fn());
       },
