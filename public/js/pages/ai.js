@@ -1,6 +1,6 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612160853';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160853';
+import { api, auth, query } from '../api.js?v=202612160902';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612160902';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -84,6 +84,10 @@ export default {
           <li>${icon('check', 'mini')} Quando não sabe, pergunta para a sua equipe e aprende a resposta</li>
           <li>${icon('check', 'mini')} Pagamento único por Pix, sem mensalidade. Os créditos não vencem.</li>
         </ul>
+        ${data.configured && data.trial_block ? `<div class="alert-bar" style="margin-bottom:14px">${icon('sparkle')} <span>${
+          data.trial_block === 'plan' ? `<b>Teste grátis para assinantes.</b> Quem assina um plano ganha ${fmt(data.trial_credits)} respostas de teste, e a IA lê as ${fmt(data.trial_msgs)} mensagens mais recentes. <a href="/app/configuracoes/assinatura" data-link>Ver planos</a>`
+          : data.trial_block === 'number' ? `<b>Teste grátis.</b> Conecte um número de WhatsApp para ganhar ${fmt(data.trial_credits)} respostas de teste. <a href="/app/configuracoes/conexoes" data-link>Conexões</a>`
+          : 'Este número de WhatsApp já usou o teste grátis do Atendente IA em outra conta. Para usar a IA, escolha um pacote abaixo.'}</span></div>` : ''}
         ${data.configured ? '' : `<div class="alert-bar" style="margin-bottom:14px">${icon('clock')} <span><b>Em fase de teste.</b> O Atendente IA está em fase de teste e ainda não pode ser comprado. Avisaremos quando estiver liberado.</span></div>`}
         ${packsHtml()}
         <div class="muted small" style="margin-top:10px">Cada resposta que a IA manda para um cliente usa 1 crédito. Aprender com as conversas usa ${fmt(data.learn_cost)} ${data.learn_cost === 1 ? 'crédito' : 'créditos'} a cada 100 mensagens lidas.</div>

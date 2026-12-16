@@ -143,6 +143,8 @@ addColumn('users', 'ai_credits INTEGER NOT NULL DEFAULT 0');
 // Teste grátis do Atendente IA: quando recebeu os créditos de teste e quantas mensagens a IA já leu no teste.
 addColumn('users', "ai_trial_at TEXT NOT NULL DEFAULT ''");
 addColumn('users', 'ai_trial_read INTEGER NOT NULL DEFAULT 0');
+// Números de WhatsApp que já usaram o teste grátis da IA: o mesmo número em outra conta não ganha de novo.
+db.exec(`CREATE TABLE IF NOT EXISTS ai_trial_phones (phone TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
 if (!db.prepare('SELECT 1 FROM ai_packs LIMIT 1').get()) {
   const ins = db.prepare('INSERT INTO ai_packs (credits, price_cents, featured) VALUES (?, ?, ?)');
   [[200, 6990, 0], [600, 17990, 1], [1500, 39990, 0]].forEach((p) => ins.run(...p));
@@ -377,15 +379,33 @@ export function aiState(accountId) {
     unlimited: free, credits: a?.ai_credits || 0, active: free || (a?.ai_credits || 0) > 0,
     // No teste (ganhou os créditos de teste e ainda não comprou pacote) a IA lê só as mensagens mais recentes.
     trial, trial_msgs: trialMsgs, trial_left: trial ? Math.max(0, trialMsgs - (a.ai_trial_read || 0)) : null,
+    trial_credits: platform().ai_trial_credits, trial_block: free ? null : aiTrialBlock(accountId),
   };
+}
+const trialPhones = (accountId) =>
+  db.prepare("SELECT phone FROM connections WHERE user_id = ? AND COALESCE(phone, '') <> ''").all(accountId).map((r) => String(r.phone).replace(/\D/g, '')).filter(Boolean);
+/** Por que a conta ainda não pode ganhar o teste grátis da IA (null = pode, ou já ganhou). */
+function aiTrialBlock(accountId) {
+  const a = accountRow(accountId);
+  if (!a || a.ai_trial_at || !platform().ai_trial_credits) return null;
+  if (db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId)) return null;
+  if (!planActive(accountId) || a.on_trial) return 'plan'; // só quem assinou um plano (não vale nas horas grátis do sistema)
+  const phones = trialPhones(accountId);
+  if (!phones.length) return 'number';
+  const used = db.prepare('SELECT 1 FROM ai_trial_phones WHERE phone = ? AND user_id <> ?');
+  if (phones.some((ph) => used.get(ph, accountId))) return 'used';
+  return null;
 }
 /** Dá os créditos de teste do Atendente IA, uma vez por conta (só com a IA ligada na plataforma e o plano ativo). */
 export function aiTrialGrant(accountId) {
   const a = accountRow(accountId);
   const n = platform().ai_trial_credits;
-  if (!a || a.ai_trial_at || !n || isSuper(a) || a.unlimited || !aiReady() || !planActive(accountId)) return false;
+  if (!a || a.ai_trial_at || !n || isSuper(a) || a.unlimited || !aiReady()) return false;
   if (db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId)) return false;
-  db.prepare("UPDATE users SET ai_trial_at = datetime('now') WHERE id = ? AND ai_trial_at = ''").run(accountId);
+  if (aiTrialBlock(accountId)) return false;
+  if (!db.prepare("UPDATE users SET ai_trial_at = datetime('now') WHERE id = ? AND ai_trial_at = ''").run(accountId).changes) return false;
+  const mark = db.prepare('INSERT OR IGNORE INTO ai_trial_phones (phone, user_id) VALUES (?, ?)');
+  for (const ph of trialPhones(accountId)) mark.run(ph, accountId);
   grantAi(accountId, n, 'trial', `Teste grátis: ${n} créditos`);
   return true;
 }
