@@ -3,7 +3,8 @@ import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, MEDIA_DIR } from './db.js';
-import { isPrincipal } from './billing.js';
+import { isPrincipal, isSuper } from './billing.js';
+import { mailPublic, saveMailSettings, sendMail, licenseMail, checkExpiredLicenses } from './notices.js';
 import * as wa from './whatsapp.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -20,6 +21,24 @@ export const adminRouter = Router();
 
 const principalOnly = (req, res, next) =>
   req.member.id === req.user.id && isPrincipal(req.user) ? next() : res.status(403).json({ error: 'Só o administrador principal pode fazer isso.' });
+
+const superOnly = (req, res, next) =>
+  req.member.id === req.user.id && isSuper(req.user) ? next() : res.status(403).json({ error: 'Só administradores da plataforma podem fazer isso.' });
+
+// ---------- e-mails automáticos (SMTP e aviso de licença vencida) ----------
+adminRouter.get('/admin/mail', superOnly, (req, res) => res.json(mailPublic()));
+adminRouter.put('/admin/mail', superOnly, wrap(async (req, res) => {
+  saveMailSettings(req.body || {});
+  res.json(mailPublic());
+}));
+// Manda para o próprio administrador o aviso de licença, como o cliente recebe.
+adminRouter.post('/admin/mail/test', superOnly, wrap(async (req, res) => {
+  const c = mailPublic();
+  const m = licenseMail('aviso', { name: req.user.name, days: c.grace_days, trial: false, link: c.renew_url });
+  const r = await sendMail({ to: req.user.email, subject: `[Teste] ${m.subject}`, html: m.html, text: m.text });
+  res.json({ ok: true, to: req.user.email, fake: !!r?.fake });
+}));
+adminRouter.post('/admin/mail/run', superOnly, wrap(async (req, res) => res.json(await checkExpiredLicenses())));
 
 const accountOrFail = (id) => {
   const a = db.prepare('SELECT * FROM users WHERE id = ? AND account_id IS NULL').get(id);

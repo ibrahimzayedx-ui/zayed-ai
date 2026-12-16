@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612151317';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612151317';
-import { locale } from '../i18n.js?v=202612151317';
+import { api, url, query, apiUrl } from '../api.js?v=202612160648';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612160648';
+import { locale } from '../i18n.js?v=202612160648';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -40,7 +40,7 @@ export default {
       $('#body').innerHTML = { contas, planos, pacotes, ia, pagamentos, ajustes, voz, parceiros }[tab]();
       if (tab === 'voz') loadVoz();
       if (tab === 'parceiros') loadAff();
-      if (tab === 'ajustes') { loadCorreios(); loadMetaApp(); }
+      if (tab === 'ajustes') { loadCorreios(); loadMetaApp(); loadMail(); }
     }
 
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
@@ -300,6 +300,25 @@ export default {
         </form>
       </div>
       <div class="card card-pad" style="max-width:720px;margin-top:16px">
+        <h2>E-mails automáticos</h2>
+        <p class="muted small">Quando o plano ou o teste grátis de um cliente vence e o WhatsApp dele continua conectado, o sistema manda um aviso por dia para o e-mail do cadastro ("Faltam 3 dias para desconectarmos seu WhatsApp"). No fim do prazo, desconecta o número e avisa. Se o cliente renovar no meio do caminho, os avisos param.</p>
+        <div id="mailState" class="muted small">Carregando…</div>
+        <form id="mailForm">
+          <div class="grid-2">
+            <div class="field"><label>Servidor SMTP</label><input class="input" name="smtp_host" autocomplete="off" placeholder="smtp.gmail.com" /></div>
+            <div class="field"><label>Porta</label><input class="input" name="smtp_port" inputmode="numeric" placeholder="587" /></div>
+            <div class="field"><label>Usuário</label><input class="input" name="smtp_user" autocomplete="off" placeholder="seu e-mail de envio" /></div>
+            <div class="field"><label>Senha</label><input class="input" type="password" name="smtp_pass" autocomplete="new-password" /></div>
+            <div class="field"><label>Remetente</label><input class="input" name="smtp_from" placeholder='Zayed AI &lt;nao-responda@seudominio.com&gt;' /></div>
+            <div class="field"><label>Dias até desconectar</label><input class="input" type="number" min="1" max="30" name="grace_days" /><span class="hint">Contados a partir do vencimento. Um aviso por dia.</span></div>
+          </div>
+          <div class="field"><label>Link do botão "Renovar agora"</label><input class="input" name="renew_url" placeholder="https://seusite.com/app/configuracoes/assinatura" /><span class="hint">A página de Assinatura do painel, com https://.</span></div>
+          <label class="check-row"><input type="checkbox" name="license_notices" /> Avisar e desconectar automaticamente as contas vencidas</label>
+          <span class="hint">No Gmail, use uma senha de app (Conta Google › Segurança › Senhas de app), não a senha normal.</span>
+          <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn btn-primary" type="submit">Salvar</button><button class="btn" type="button" id="mailTest">Enviar e-mail de teste para mim</button></div>
+        </form>
+      </div>
+      <div class="card card-pad" style="max-width:720px;margin-top:16px">
         <h2>Rastreio de encomendas</h2>
         <p class="muted small">Com isso ligado, seus clientes colocam o código de rastreio nos pedidos e o sistema acompanha a entrega sozinho, avisando a cada movimentação.</p>
         <div id="correiosState" class="muted small">Carregando…</div>
@@ -340,6 +359,26 @@ export default {
           card.classList.add('flash');
           card.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+      } catch (er) {
+        box.textContent = er.message;
+      }
+    }
+    async function loadMail() {
+      const box = $('#mailState');
+      if (!box) return;
+      try {
+        const m = await api('/admin/mail');
+        box.innerHTML = m.ready ? `<div class="notice">${icon('check')}<span>E-mail ligado: os avisos saem de ${esc(m.from)}.${m.renew_url ? '' : ' Falta o link de renovação.'}</span></div>`
+          : `<div class="notice">${icon('alert')}<span>E-mail ainda não configurado: os clientes vencidos não recebem aviso.</span></div>`;
+        const f = $('#mailForm');
+        f.smtp_host.value = m.host || '';
+        f.smtp_port.value = m.port || 587;
+        f.smtp_user.value = m.user || '';
+        f.smtp_from.value = m.from || '';
+        f.grace_days.value = m.grace_days;
+        f.renew_url.value = m.renew_url || '';
+        f.license_notices.checked = !!m.notices_on;
+        f.smtp_pass.placeholder = m.pass_set ? '•••••••• (guardada; deixe em branco para manter)' : '';
       } catch (er) {
         box.textContent = er.message;
       }
@@ -463,6 +502,17 @@ export default {
         if (e.target.closest('#metaCopy')) {
           await navigator.clipboard.writeText(location.origin + (window.ZBASE || '') + '/fb.html').catch(() => {});
           return toast('Endereço copiado. Cole no app da Meta.');
+        }
+        if (e.target.id === 'mailTest') {
+          e.target.disabled = true;
+          try {
+            const r = await api('/admin/mail/test', { method: 'POST' });
+            toast(r.fake ? 'Modo de teste: o e-mail foi salvo em data/outbox.' : `E-mail de teste enviado para ${r.to}.`);
+          } catch (er) {
+            toast(er.message, 'error');
+          }
+          e.target.disabled = false;
+          return;
         }
         if (e.target.id === 'metaAppOff') {
           await api('/admin/meta-app', { method: 'PUT', body: { remove: true } }).catch((er) => toast(er.message, 'error'));
@@ -615,6 +665,23 @@ export default {
           toast(er.message, 'error');
           btn.disabled = false;
         }
+        return;
+      }
+      if (e.target.id === 'mailForm') {
+        e.preventDefault();
+        const f = e.target;
+        const b = f.querySelector('[type=submit]');
+        b.disabled = true;
+        try {
+          await api('/admin/mail', { method: 'PUT', body: { smtp_host: f.smtp_host.value, smtp_port: f.smtp_port.value, smtp_user: f.smtp_user.value,
+            smtp_pass: f.smtp_pass.value, smtp_from: f.smtp_from.value, grace_days: f.grace_days.value, renew_url: f.renew_url.value, license_notices: f.license_notices.checked } });
+          f.smtp_pass.value = '';
+          toast('E-mail salvo.');
+          await loadMail();
+        } catch (er) {
+          toast(er.message, 'error');
+        }
+        b.disabled = false;
         return;
       }
       if (e.target.id === 'metaAppForm') {

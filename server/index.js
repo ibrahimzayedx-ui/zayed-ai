@@ -25,6 +25,7 @@ const { inHookRouter } = await import('./inHooks.js');
 const { startTracking } = await import('./tracking.js');
 const { cloudPublicRouter } = await import('./waCloud.js');
 const { aiRouter, startAiLearning } = await import('./ai.js');
+const { startLicenseNotices } = await import('./notices.js');
 
 const app = express();
 app.disable('x-powered-by');
@@ -86,4 +87,5 @@ app.listen(PORT, () => {
   startScheduler();
   startTracking(); // confere os rastreios dos Correios de tempos em tempos
   startAiLearning(); // a IA lê as conversas novas uma vez por dia
+  startLicenseNotices(); // avisa por e-mail as contas vencidas e desconecta o WhatsApp no fim do prazo
 });
