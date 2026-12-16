@@ -164,7 +164,7 @@ const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 100
   // Teste grátis do Atendente IA: créditos dados uma vez por conta (0 = sem teste) e limite de mensagens lidas no teste.
   ai_trial_credits: 20, ai_trial_msgs: 100,
   // Saldo da Anthropic (US$) informado na última recarga; o sistema desconta o custo real de cada uso. E o limite do aviso.
-  anthropic_balance: 0, anthropic_balance_at: '', anthropic_balance_from: 0, anthropic_low: 5 };
+  anthropic_balance: 0, anthropic_balance_at: '', anthropic_balance_from: 0, anthropic_low: 2 };
 
 /** Preço de cada token (R$) com a margem, pelo custo do serviço mais caro (assim a margem vale nos dois). */
 export function tokenPrice(p = platform()) {
@@ -1143,7 +1143,7 @@ export function aiBalance(p = platform()) {
   if (!p.anthropic_balance_at) return { informed: null, owed_usd: owed, owed_credits: credits };
   const used = db.prepare('SELECT COALESCE(SUM(usd), 0) AS u FROM ai_ledger WHERE id > ?').get(p.anthropic_balance_from).u; // só o que veio depois da recarga informada
   const left = Math.round((p.anthropic_balance - used) * 100) / 100;
-  return { informed: p.anthropic_balance, informed_at: p.anthropic_balance_at, used: Math.round(used * 100) / 100, left, owed_usd: owed, owed_credits: credits, low: left <= p.anthropic_low, short: owed > left };
+  return { informed: p.anthropic_balance, informed_at: p.anthropic_balance_at, used: Math.round(used * 100) / 100, left, owed_usd: owed, owed_credits: credits, low: left < p.anthropic_low, short: owed > left };
 }
 const usd = (v) => 'US$ ' + Number(v).toFixed(2).replace('.', ',');
 /** Avisos do saldo da Anthropic (só para o administrador da plataforma). */
