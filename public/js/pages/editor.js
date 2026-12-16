@@ -1,7 +1,7 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612161818';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161818';
-import { mountPanel } from './flowsPanel.js?v=202612161818';
+import { api, auth, apiUrl } from '../api.js?v=202612161824';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612161824';
+import { mountPanel } from './flowsPanel.js?v=202612161824';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -451,7 +451,7 @@ export default {
             ${field('Texto do menu', `<textarea class="textarea" data-f="text" placeholder="Como posso ajudar?">${esc(d.text || '')}</textarea>${varChips()}`)}
             <div class="field"><label>Opções</label>
               <div id="opts">${(d.options || []).map((o, i) => `
-                <div class="opt-row"><input class="input" data-opt="${esc(o.id)}" value="${esc(o.label)}" placeholder="Opção ${i + 1}" />
+                <div class="opt-row"><textarea class="input" rows="1" data-opt="${esc(o.id)}" placeholder="Opção ${i + 1}">${esc(o.label)}</textarea>
                 <button class="btn btn-ghost btn-icon btn-danger" data-delopt="${esc(o.id)}" title="Remover">${icon('x')}</button></div>`).join('')}
               </div>
               <button class="btn btn-sm" id="addOpt" ${(d.options || []).length >= 10 ? 'disabled' : ''}>${icon('plus')} Adicionar opção</button>
@@ -755,6 +755,16 @@ export default {
           ta.dispatchEvent(new Event('input'));
         })
       );
+      // Opções do menu: a caixa cresce com o texto, para nada ficar escondido.
+      const grow = (el) => {
+        el.style.height = 'auto';
+        el.style.height = `${el.scrollHeight + 2}px`;
+      };
+      box.querySelectorAll('textarea[data-opt]').forEach((el) => {
+        requestAnimationFrame(() => grow(el));
+        el.addEventListener('input', () => grow(el));
+        el.addEventListener('keydown', (e) => e.key === 'Enter' && e.preventDefault()); // opção é uma linha só
+      });
       box.querySelectorAll('[data-opt]').forEach((el) =>
         el.addEventListener('input', () => {
           const o = d.options.find((x) => x.id === el.dataset.opt);
@@ -775,7 +785,7 @@ export default {
         d.options = [...(d.options || []), { id: uid('o'), label: '' }];
         refreshNode(n);
         renderInspector();
-        box.querySelector('#opts .opt-row:last-child input')?.focus();
+        box.querySelector('#opts .opt-row:last-child textarea')?.focus();
         changed();
       });
       $('#upload')?.addEventListener('change', async (e) => {

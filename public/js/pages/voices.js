@@ -1,8 +1,8 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612161818';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612161818';
-import { locale } from '../i18n.js?v=202612161818';
-import { canUse } from '../plan.js?v=202612161818';
+import { api, auth, apiUrl } from '../api.js?v=202612161824';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612161824';
+import { locale } from '../i18n.js?v=202612161824';
+import { canUse } from '../plan.js?v=202612161824';
 
 const LABEL = { female: 'Feminina', male: 'Masculina', neutral: 'Neutra', young: 'jovem', 'middle aged': 'adulta', middle_aged: 'adulta', old: 'madura', brazilian: 'brasileiro', portuguese: 'português', american: 'americano', british: 'britânico' };
 const tr = (x) => LABEL[String(x || '').toLowerCase()] || x;
