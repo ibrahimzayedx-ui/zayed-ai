@@ -1,6 +1,6 @@
 // Webhook de saída: o Zayed AI avisa outro sistema (planilha, CRM, Make, n8n…) quando algo acontece.
-import { api } from '../api.js?v=202612170039';
-import { icon, esc, toast, modal, confirmDialog, timeLabel } from '../ui.js?v=202612170039';
+import { api } from '../api.js?v=202612170101';
+import { icon, esc, toast, modal, confirmDialog, timeLabel } from '../ui.js?v=202612170101';
 
 export default {
   mount(root) {

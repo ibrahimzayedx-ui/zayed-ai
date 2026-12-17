@@ -1,8 +1,8 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612170039';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612170039';
-import { mountPanel } from './flowsPanel.js?v=202612170039';
-import { openAiReport } from '../aiReport.js?v=202612170039';
+import { api, auth, apiUrl } from '../api.js?v=202612170101';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612170101';
+import { mountPanel } from './flowsPanel.js?v=202612170101';
+import { openAiReport } from '../aiReport.js?v=202612170101';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -336,10 +336,28 @@ export default {
       return `M ${a.x} ${a.y} C ${a.x + dx} ${a.y}, ${b.x - dx} ${b.y}, ${b.x} ${b.y}`;
     }
 
+    /** Blocos que o fluxo nunca alcança saindo do Início (sem ligação chegando, ou só de outros blocos soltos). */
+    function looseNodes() {
+      const seen = new Set(graph.nodes.filter((n) => n.type === 'start').map((n) => n.id));
+      const todo = [...seen];
+      while (todo.length) {
+        const id = todo.pop();
+        for (const e of graph.edges) if (e.source === id && !seen.has(e.target)) { seen.add(e.target); todo.push(e.target); }
+      }
+      return new Set(graph.nodes.filter((n) => !seen.has(n.id)).map((n) => n.id));
+    }
+
     function renderEdges(draft) {
       const g = $('#edges g');
       // Bolinha de entrada com ligação: dá para puxar e levar a ligação para outro bloco.
       const linked = new Set(graph.edges.map((e) => e.target));
+      // Bloco que não é alcançado a partir do Início nunca roda: fica marcado como solto.
+      const loose = looseNodes();
+      root.querySelectorAll('.node[data-node]').forEach((el) => {
+        const off = loose.has(el.dataset.node);
+        el.classList.toggle('loose', off);
+        el.title = off ? 'Bloco solto: nenhuma ligação chega até ele a partir do Início, então ele nunca roda.' : '';
+      });
       root.querySelectorAll('.node[data-node] .port.in').forEach((p) => {
         const id = p.closest('.node').dataset.node;
         p.classList.toggle('linked', linked.has(id));
@@ -1162,6 +1180,8 @@ export default {
           panel?.reload();
           ctx.refreshAlerts?.();
           toast(f.active ? `Automação ativada: já responde no WhatsApp${f.is_default ? ' (é o fluxo padrão deste número)' : ''}.` : 'Automação pausada.');
+          const n = looseNodes().size;
+          if (f.active && n) toast(`Atenção: ${n === 1 ? '1 bloco está solto' : `${n} blocos estão soltos`} (marcados em laranja). Nenhuma ligação chega até ${n === 1 ? 'ele' : 'eles'}, então ${n === 1 ? 'não roda' : 'não rodam'}.`, 'error');
         } catch (err) {
           toast(err.message, 'error');
         }

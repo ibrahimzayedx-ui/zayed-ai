@@ -345,6 +345,8 @@ table.table { width: 100%; border-collapse: collapse; }
 
 .node { position: absolute; width: 250px; background: var(--surface); border: 1.5px solid var(--border-strong); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.35); cursor: default; user-select: none; }
 .node.selected { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), 0 6px 18px rgba(0,0,0,.35); }
+.node.loose { border: 1.5px dashed #f59e0b; }
+.node.loose::before { content: 'Solto · não roda'; position: absolute; top: -22px; left: 6px; font-size: 11px; font-weight: 600; color: #b45309; background: #fef3c7; border: 1px solid #fcd34d; border-radius: 6px; padding: 1px 7px; pointer-events: none; }
 .node-head { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border); cursor: move; border-radius: 12px 12px 0 0; }
 .node-head .sw { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; flex: none; }
 .node-head .sw .icon { width: 14px; height: 14px; }

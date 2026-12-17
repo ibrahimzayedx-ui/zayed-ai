@@ -1,5 +1,5 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api, query, auth } from '../api.js?v=202612170039';
+import { api, query, auth } from '../api.js?v=202612170101';
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
 
@@ -10,9 +10,9 @@ const toCharge = (o) => !o.webhook_id && o.tracking_code && o.tracking_status ==
 const moving = (o) => o.status === 'paid' && o.tracking_code && !['delivered', 'returned'].includes(o.tracking_status);
 const bucket = (o) => (toCharge(o) ? 'delivered' : moving(o) ? 'transit' : o.status);
 const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170039';
-import { periodPicker } from '../period.js?v=202612170039';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170039';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170101';
+import { periodPicker } from '../period.js?v=202612170101';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170101';
 
 export default {
   mount(root, _params, ctx = {}) {
