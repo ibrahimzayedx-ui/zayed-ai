@@ -244,6 +244,13 @@ function extFor(mime) {
 }
 
 /** Registra uma mensagem recebida e entrega ao motor de automações. */
+// Mensagens que outra parte do sistema trata antes dos fluxos (ex.: o administrador respondendo uma dúvida da IA
+// pelo WhatsApp). Se o gancho devolver true, a mensagem não passa pelos fluxos nem pela IA.
+// (guardado na própria função: os módulos se importam em ciclo e uma variável ainda não existiria aqui)
+export function setInboundHook(fn) {
+  setInboundHook.fn = fn;
+}
+
 export async function receive(userId, contact, body, opts = {}) {
   const { mediaId = null, waMsgId = null, quotedWaId: quotedWa = null, ...engineOpts } = opts;
   const text = String(body || '').trim();
@@ -271,6 +278,10 @@ export async function receive(userId, contact, body, opts = {}) {
       throw e;
     }
   } else recordMessage(userId, contact, 'in', text, 'contact', { mediaId, waMsgId, quotedId });
+  if (setInboundHook.fn && !contact.is_test) {
+    const handled = await Promise.resolve(setInboundHook.fn(userId, getContact(userId, contact.id), text, { mediaId, quotedId })).catch((e) => (console.error('[dúvida por WhatsApp]', e.message), false));
+    if (handled) return;
+  }
   if (!contact.is_test) await awayReply(userId, contact).catch((e) => console.warn('[horário]', e.message));
   // Primeira mensagem que esta pessoa manda: dispara os fluxos de "contato novo".
   const isNew = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE contact_id = ? AND direction = 'in'").get(contact.id).n === 1;

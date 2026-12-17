@@ -7,7 +7,7 @@ import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
-import { getContact, sendToContact, upsertWaContact, setService, autoAssign, addContactEvent } from './chat.js';
+import { getContact, sendToContact, sendMediaToContact, upsertWaContact, setService, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 
 const MODEL = 'claude-opus-5-5';
@@ -49,6 +49,12 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_questions ON ai_questions (user_id, status, id);
 `);
+// Dúvida mandada no WhatsApp do administrador: em qual conversa e qual mensagem (para reconhecer a resposta citada).
+for (const col of ['notify_contact_id INTEGER', 'notify_msg_id INTEGER']) {
+  const name = col.split(' ')[0];
+  if (!db.prepare('PRAGMA table_info(ai_questions)').all().some((c) => c.name === name)) db.exec(`ALTER TABLE ai_questions ADD COLUMN ${col}`);
+}
+
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const keyOf = () => platform().anthropic_key || process.env.ANTHROPIC_API_KEY || '';
@@ -517,14 +523,64 @@ async function openQuestion(userId, contact, question, brain) {
   const q = questionOut(db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(lastInsertRowid));
   publish(userId, 'ai_question', { question: q });
   // A pergunta é interna: fica em Atendente IA › Dúvidas (e no aviso do WhatsApp da equipe), nunca na conversa do lead.
-  // Aviso no WhatsApp de quem responde as dúvidas (opcional).
+  // Pergunta direto no WhatsApp do administrador (o número em Atendente IA), pelo mesmo número da conversa.
+  // A resposta dele por lá (texto, foto, documento ou áudio) volta para o cliente: ver adminReply.
   const phone = String(brain.notify_phone || '').replace(/\D/g, '');
   if (phone.length >= 10) {
-    const who = contact.name || contact.phone;
-    const text = `🤖 *Dúvida da IA* (${who})\n\n${question}\n\nResponda no Zayed AI › Atendente IA › Dúvidas.`;
-    wa.sendText(userId, `${phone}@c.us`, text).catch((e) => console.warn('[ia] aviso da dúvida:', e.message));
+    try {
+      const admin = upsertWaContact(userId, `${phone}@c.us`, null, null, contact.connection_id);
+      const who = contact.name || formatPhoneBr(contact.phone);
+      const text = `🤖 *Dúvida da IA* · cliente ${who}\n\n${question}${lastIn ? `\n\n_O cliente escreveu: "${lastIn.slice(0, 300)}"_` : ''}\n\n👉 *Responda esta mensagem* (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo a resposta.`;
+      const m = await sendToContact(userId, admin.id, text, 'ai');
+      db.prepare('UPDATE ai_questions SET notify_contact_id = ?, notify_msg_id = ? WHERE id = ?').run(admin.id, m?.id || null, lastInsertRowid);
+    } catch (e) {
+      console.warn('[ia] aviso da dúvida:', e.message);
+    }
   }
 }
+
+const formatPhoneBr = (p) => String(p || '').replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3');
+
+/** Mesmo telefone? (aceita o 9 a mais ou a menos dos celulares do Brasil) */
+const samePhone = (a, b) => {
+  a = String(a || '').replace(/\D/g, ''); b = String(b || '').replace(/\D/g, '');
+  if (!a || !b) return false;
+  return a === b || (a.slice(-8) === b.slice(-8) && a.slice(0, 4) === b.slice(0, 4));
+};
+
+/**
+ * O administrador respondeu pelo WhatsApp: se a mensagem é a resposta de uma dúvida aberta da IA, a resposta vai para
+ * o cliente que perguntou (texto pela IA; foto, documento ou áudio encaminhado) e a IA aprende. Devolve true se tratou.
+ */
+async function adminReply(userId, contact, text, { mediaId = null, quotedId = null } = {}) {
+  const open = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND status = 'open' AND notify_contact_id IS NOT NULL ORDER BY id DESC").all(userId);
+  const mine = open.filter((q) => q.notify_contact_id === contact.id || samePhone(db.prepare('SELECT phone FROM contacts WHERE id = ?').get(q.notify_contact_id)?.phone, contact.phone));
+  if (!mine.length) return false;
+  // Respondeu citando uma dúvida: é essa. Senão, a mais recente.
+  const q = (quotedId && mine.find((x) => x.notify_msg_id === quotedId)) || mine[0];
+  const client = q.contact_id && getContact(userId, q.contact_id);
+  if (!client) return false;
+  const media = mediaId ? db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId) : null;
+  // Texto da mensagem sem o rótulo de arquivo ("[imagem]", "[documento: x.pdf]") que o sistema põe nas mídias.
+  const caption = media ? String(text || '').replace(/^\[[^\]]*\]\n?/, '').trim() : String(text || '').trim();
+  try {
+    if (media) {
+      const kind = String(media.mime || '');
+      await sendMediaToContact(userId, client.id, media.id, { caption: /^audio\//.test(kind) ? '' : caption, asVoice: /^audio\//.test(kind), source: 'manual' });
+      const what = /^image\//.test(kind) ? 'uma imagem' : /^video\//.test(kind) ? 'um vídeo' : /^audio\//.test(kind) ? 'um áudio' : `o arquivo ${media.name || ''}`.trim();
+      await answerQuestion(userId, userId, q.id, `[A equipe mandou ${what} para o cliente]${caption ? ` ${caption}` : ''}`, { silent: true, learn: !!caption });
+    } else {
+      await answerQuestion(userId, userId, q.id, caption, { force: true });
+    }
+  } catch (e) {
+    await sendToContact(userId, contact.id, `⚠️ Não consegui passar a resposta para ${client.name || formatPhoneBr(client.phone)}: ${e.message}`, 'ai').catch(() => {});
+    return true;
+  }
+  const rest = mine.length - 1;
+  await sendToContact(userId, contact.id, `✅ Pronto! Passei a resposta para ${client.name || formatPhoneBr(client.phone)} e aprendi para as próximas vezes.${rest ? `\n\nAinda ${rest === 1 ? 'tem 1 dúvida aberta' : `tem ${rest} dúvidas abertas`}. Para responder uma específica, responda (citando) a mensagem dela.` : ''}`, 'ai').catch(() => {});
+  return true;
+}
+setInboundHook(adminReply);
 
 function questionOut(q) {
   const c = q.contact_id ? db.prepare('SELECT id, name, phone FROM contacts WHERE id = ?').get(q.contact_id) : null;
@@ -533,14 +589,14 @@ function questionOut(q) {
 }
 
 /** O atendente respondeu: a IA guarda no conhecimento e responde o cliente. */
-async function answerQuestion(userId, memberId, id, answer) {
+async function answerQuestion(userId, memberId, id, answer, { silent = false, force = false, learn = true } = {}) {
   const q = db.prepare('SELECT * FROM ai_questions WHERE id = ? AND user_id = ?').get(Number(id), userId);
   if (!q) throw fail(404, 'Dúvida não encontrada.');
   if (q.status !== 'open') throw fail(409, 'Esta dúvida já foi respondida.');
   const a = String(answer || '').trim().slice(0, 2000);
   if (!a) throw fail(400, 'Escreva a resposta.');
   db.prepare("UPDATE ai_questions SET answer = ?, status = 'answered', answered_by = ?, answered_at = datetime('now') WHERE id = ?").run(a, memberId, q.id);
-  if (q.connection_id) {
+  if (q.connection_id && learn) {
     const b = brainRow(userId, q.connection_id);
     const title = '## Respostas confirmadas pelo atendente';
     const entry = `- Pergunta: ${q.question}\n  Resposta: ${a}`;
@@ -549,7 +605,7 @@ async function answerQuestion(userId, memberId, id, answer) {
   }
   publish(userId, 'ai_question', { question: questionOut(db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(q.id)) });
   const contact = q.contact_id && getContact(userId, q.contact_id);
-  if (contact && !contact.in_service && !contact.bot_paused) {
+  if (contact && !silent && (force || (!contact.in_service && !contact.bot_paused))) {
     const note = `[Mensagem interna da equipe, o cliente não vê. A dúvida "${q.question}" foi respondida: "${a}". Agora escreva para o cliente com essa informação, retomando a conversa.]`;
     await replyNow(userId, contact.id, note).catch((e) => console.error('[ia] responder depois da dúvida:', e.status ? e.message : e));
   }

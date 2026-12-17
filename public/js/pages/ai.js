@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612170815';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612170815';
-import { openAiReport } from '../aiReport.js?v=202612170815';
+import { api, auth, query } from '../api.js?v=202612170915';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612170915';
+import { openAiReport } from '../aiReport.js?v=202612170915';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -249,9 +249,9 @@ export default {
           <textarea class="input" id="knowledge" rows="16" style="min-height:340px;resize:vertical" maxlength="40000" placeholder="Depois de aprender, o conhecimento aparece aqui. Você também pode escrever à mão.">${esc(b.knowledge)}</textarea>
           <div class="field" style="margin-top:14px"><label>Orientações para a IA (opcional)</label>
             <textarea class="input" id="instructions" rows="3" style="min-height:76px;resize:vertical" maxlength="4000" placeholder="Ex.: sempre ofereça o kit completo; não dê desconto; chame o cliente pelo nome.">${esc(b.instructions)}</textarea></div>
-          <div class="field"><label>Avisar dúvidas no WhatsApp (opcional)</label>
+          <div class="field"><label>WhatsApp do administrador para as dúvidas</label>
             <input class="input" id="notify" inputmode="tel" maxlength="20" placeholder="ex.: 5571999999999" value="${esc(b.notify_phone)}" style="max-width:260px" />
-            <div class="hint">Quando a IA não souber responder, ela manda a dúvida para este número. A dúvida também aparece na aba Dúvidas.</div></div>
+            <div class="hint">Quando a IA não souber responder, ela pergunta direto neste WhatsApp, pelo próprio número da conversa. É só responder a mensagem por lá (texto, foto, documento ou áudio): a resposta vai para o cliente que perguntou e a IA aprende. A dúvida também aparece na aba Dúvidas.</div></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn btn-primary" id="save">${icon('save')} Salvar</button>
             <button class="btn" id="test" ${!data.configured || locked ? 'disabled' : ''}>${icon('chat')} Testar uma pergunta</button>
