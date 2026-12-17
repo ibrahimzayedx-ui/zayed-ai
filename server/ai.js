@@ -455,6 +455,18 @@ async function replyNow(userId, contactId, extra = null) {
  * Bloco "Zayed AI" das automações: responde a última mensagem do cliente com o que a IA aprendeu no WhatsApp.
  * Devolve { ok, acao } ou { ok: false, error } (sem IA, sem créditos, nada para responder).
  */
+/** A IA pode responder esta conversa agora? (chave, plano, créditos e algo aprendido sobre o número) */
+export function aiReady(userId, contact, connectionId = null) {
+  if (!configured() || !planAllows(userId, 'ai_agent')) return false;
+  const ai = aiState(userId);
+  if (!ai.unlimited && ai.credits < platform().ai_reply_cost) return false;
+  const ids = [contact?.connection_id, connectionId].filter(Boolean);
+  const knows = (id) => !!db.prepare("SELECT 1 FROM ai_brains WHERE connection_id = ? AND user_id = ? AND TRIM(knowledge) <> ''").get(id, userId);
+  if (ids.some(knows)) return true;
+  // Simulador: usa o último número que a IA aprendeu.
+  return !!contact?.is_test && !!db.prepare("SELECT 1 FROM ai_brains WHERE user_id = ? AND TRIM(knowledge) <> '' LIMIT 1").get(userId);
+}
+
 export async function aiFlowReply(userId, contact, { connectionId = null, instructions = '' } = {}) {
   if (!configured()) return { ok: false, error: 'A IA ainda não foi ativada na plataforma.' };
   if (!planAllows(userId, 'ai_agent')) return { ok: false, error: 'O plano não inclui o Atendente IA.' };

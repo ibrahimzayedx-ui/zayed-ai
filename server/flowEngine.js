@@ -29,7 +29,16 @@ import { planActive, planAllows, requireFeature } from './billing.js';
 import { sendToContact, sendMediaToContact, autoAssign } from './chat.js';
 import { addTags, removeTags, hasTag, getFields, setField, updateContact, parseTags } from './leads.js';
 import { execStart, execVisit, execNodeError, execSet, execStop, execFail } from './metrics.js';
-import { aiHandles, scheduleReply, aiFlowReply } from './ai.js';
+import { aiHandles, scheduleReply, aiFlowReply, aiReady } from './ai.js';
+
+// Chamar atendente: se ninguém da equipe responder em X minutos, a Zayed AI avisa o cliente e tira as dúvidas
+// dele até alguém da equipe assumir. phase 1 = esperando o tempo; 2 = a IA responde as mensagens do cliente.
+db.exec(`CREATE TABLE IF NOT EXISTS handoff_waits (
+  contact_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, connection_id INTEGER, after_id INTEGER NOT NULL DEFAULT 0,
+  phase INTEGER NOT NULL DEFAULT 1, due_at TEXT, text TEXT NOT NULL DEFAULT ''
+)`);
+export const HANDOFF_AI_TEXT = '{{primeiro_nome}}, já já alguém da equipe vai falar com você! 😊 Enquanto isso, se quiser, pode me perguntar qualquer dúvida que eu te respondo agora.';
+const HANDOFF_AI_ORIENT = 'O cliente pediu (ou precisa) falar com uma pessoa da equipe, que já foi chamada e ainda não respondeu. Enquanto isso, responda as dúvidas dele com a base. Se ele quiser mesmo falar com uma pessoa, diga que alguém da equipe já vai continuar a conversa (não prometa horário).';
 
 const MAX_STEPS = 80;
 const INLINE_WAIT_SECONDS = 20; // pausas até isso rodam na hora; maiores ficam agendadas
@@ -419,13 +428,22 @@ async function runBlocks(ctx, node) {
         break;
       }
 
-      case 'handoff':
+      case 'handoff': {
         await say(fill(d.text, ctx.contact));
         updateContact(userId, ctx.contact, { bot_paused: 1, in_service: 1 });
         if (!ctx.isTest) autoAssign(userId, ctx.contact.id);
+        db.prepare('DELETE FROM handoff_waits WHERE contact_id = ?').run(ctx.contact.id);
+        if (d.ai_wait_on !== false) {
+          const secs = Math.max(toSeconds(d.ai_wait_amount ?? 5, d.ai_wait_unit || 'm'), 10);
+          const after = db.prepare('SELECT COALESCE(MAX(id), 0) AS n FROM messages WHERE contact_id = ?').get(ctx.contact.id).n;
+          db.prepare("INSERT INTO handoff_waits (contact_id, user_id, connection_id, after_id, phase, due_at, text) VALUES (?, ?, ?, ?, 1, datetime('now', ?), ?)").run(
+            ctx.contact.id, userId, Number(startNode(ctx.graph)?.data?.connection_id) || null, after, `+${Math.round(secs)} seconds`, String(d.ai_wait_text ?? HANDOFF_AI_TEXT).slice(0, 1000)
+          );
+        }
         execSet(ctx.execId, 'handoff');
         endRun(ctx.contact.id);
         return;
+      }
 
       default:
         node = next(ctx.graph, node.id);
@@ -590,8 +608,43 @@ async function onDue(run) {
   endRun(contact.id, 'timeout');
 }
 
+/** Alguém da equipe já assumiu ou respondeu depois do Chamar atendente? */
+function teamTook(w, contact) {
+  if (!contact || !contact.in_service || !contact.bot_paused || contact.service_taken) return true;
+  return !!db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND id > ? AND direction = 'out' AND source IN ('manual', 'phone') LIMIT 1").get(contact.id, w.after_id);
+}
+
+/** O tempo do Chamar atendente venceu e ninguém respondeu: a Zayed AI avisa o cliente e passa a tirar as dúvidas. */
+async function handoffDue(w) {
+  const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(w.contact_id);
+  if (teamTook(w, contact) || !aiReady(w.user_id, contact, w.connection_id) || (!contact.is_test && !planActive(w.user_id))) {
+    db.prepare('DELETE FROM handoff_waits WHERE contact_id = ?').run(w.contact_id);
+    return;
+  }
+  db.prepare('UPDATE handoff_waits SET phase = 2, due_at = NULL WHERE contact_id = ?').run(w.contact_id);
+  if (String(w.text).trim()) await sendToContact(w.user_id, contact.id, fill(w.text, contact), 'ai');
+}
+
+const handoffTimers = new Map();
+/** Cliente mandou mensagem enquanto espera a equipe: a IA responde (se a equipe ainda não assumiu). */
+function handoffMessage(userId, contact) {
+  const w = db.prepare('SELECT * FROM handoff_waits WHERE contact_id = ? AND phase = 2').get(contact.id);
+  if (!w) return;
+  clearTimeout(handoffTimers.get(contact.id));
+  handoffTimers.set(contact.id, setTimeout(() => {
+    handoffTimers.delete(contact.id);
+    enqueue(contact.id, async () => {
+      const c = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contact.id);
+      const cur = db.prepare('SELECT * FROM handoff_waits WHERE contact_id = ?').get(contact.id);
+      if (!cur || teamTook(cur, c)) return void db.prepare('DELETE FROM handoff_waits WHERE contact_id = ?').run(contact.id);
+      const r = await aiFlowReply(userId, c, { connectionId: cur.connection_id, instructions: HANDOFF_AI_ORIENT });
+      if (!r.ok) db.prepare('DELETE FROM handoff_waits WHERE contact_id = ?').run(contact.id); // sem créditos etc.: fica só com a equipe
+    });
+  }, Number(process.env.AI_DEBOUNCE_MS) || 8000));
+}
+
 async function processMessage(userId, contact, text, { testFlowId, isNew } = {}) {
-  if (contact.bot_paused) return;
+  if (contact.bot_paused) return void handoffMessage(userId, contact);
   // Robô desligado no número desta conversa (Configurações > Conexões): só a equipe responde.
   const cn = !testFlowId && contact.connection_id ? db.prepare('SELECT paused, wa_ai FROM connections WHERE id = ?').get(contact.connection_id) : null;
   if (cn?.paused) return;
@@ -669,6 +722,12 @@ export function resetRun(contactId) {
 export function startScheduler() {
   const pending = new Set(); // esperas já na fila, para não entrar duas vezes
   setInterval(() => {
+    for (const w of db.prepare("SELECT * FROM handoff_waits WHERE phase = 1 AND due_at <= datetime('now') LIMIT 200").all()) {
+      const key = `h${w.contact_id}`;
+      if (pending.has(key)) continue;
+      pending.add(key);
+      enqueue(w.contact_id, () => handoffDue(w).finally(() => pending.delete(key)));
+    }
     const due = db.prepare("SELECT * FROM flow_runs WHERE due_at IS NOT NULL AND due_at <= datetime('now') LIMIT 200").all();
     for (const run of due) {
       const key = `${run.id}:${run.due_at}`;

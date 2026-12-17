@@ -1,8 +1,8 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612170005';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612170005';
-import { mountPanel } from './flowsPanel.js?v=202612170005';
-import { openAiReport } from '../aiReport.js?v=202612170005';
+import { api, auth, apiUrl } from '../api.js?v=202612170021';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612170021';
+import { mountPanel } from './flowsPanel.js?v=202612170021';
+import { openAiReport } from '../aiReport.js?v=202612170021';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -52,6 +52,7 @@ const refs = { flows: [], tags: [], media: [] };
 
 const uid = (p) => `${p}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const hasTimeout = (d) => Number(d.timeout_amount) > 0;
+const HANDOFF_AI_TEXT = '{{primeiro_nome}}, já já alguém da equipe vai falar com você! 😊 Enquanto isso, se quiser, pode me perguntar qualquer dúvida que eu te respondo agora.';
 const REMIND_TEXT = '{{primeiro_nome}}, ainda está aí? Ficou com alguma dúvida que eu possa te ajudar?';
 const remindNote = (d) => (d.remind_on ? `lembrete depois de ${unitLabel(d.remind_amount ?? 5, d.remind_unit || 'm')} sem resposta` : '');
 const unitLabel = (amount, unit) => `${Number(amount) || 0} ${UNITS[unit] || 'segundos'}`;
@@ -100,9 +101,11 @@ function preview(node) {
       if (t === 'manual') return 'Quando você disparar para um contato';
       return d.keywords ? `${d.match === 'exact' ? 'Mensagem igual a' : 'Contém'}: ${esc(d.keywords)}` : ph('Sem palavras-chave (só como padrão)');
     }
-    case 'message':
     case 'handoff':
-      return d.text ? esc(d.text) : ph(node.type === 'handoff' ? 'Sem mensagem de aviso' : 'Mensagem vazia');
+      return (d.text ? esc(d.text) : ph('Sem mensagem de aviso')) +
+        (d.ai_wait_on !== false ? note(`${icon('sparkle', 'mini')} sem resposta da equipe em ${unitLabel(d.ai_wait_amount ?? 5, d.ai_wait_unit || 'm')}, a Zayed AI avisa e tira as dúvidas`) : '');
+    case 'message':
+      return d.text ? esc(d.text) : ph('Mensagem vazia');
     case 'media': {
       const m = refs.media.find((x) => x.id === d.media_id);
       if (!m) return ph(d.missing ? 'Arquivo não veio na importação: escolha outro' : 'Escolha um arquivo');
@@ -163,7 +166,7 @@ const DEFAULT_DATA = {
   action: () => ({ kind: 'add_tags', tags: '', variable: '', value: '' }),
   goto: () => ({ flow_id: null }),
   webhook: () => ({ method: 'POST', url: '', body: '', save_as: '', response_path: '' }),
-  handoff: () => ({ text: 'Vou te transferir para um atendente. Só um instante!' }),
+  handoff: () => ({ text: 'Vou te transferir para um atendente. Só um instante!', ai_wait_on: true, ai_wait_amount: 5, ai_wait_unit: 'm' }),
 };
 
 export default {
@@ -420,9 +423,17 @@ export default {
             ${t === 'manual' ? '<p class="hint">Não responde sozinho. Dispare pela tela de Contatos (botão de raio) para quem você escolher.</p>' : ''}
             ${numbers.length > 1 && t !== 'manual' ? field('Responder no número', `<select class="select" data-f="connection_id" data-num><option value="0">Todos os números</option>${numbers.map((c) => `<option value="${c.id}" ${Number(d.connection_id) === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`, 'Escolha um número para este fluxo só responder as conversas que chegarem nele.') : ''}`;
         }
+        case 'handoff': {
+          const on = d.ai_wait_on !== false;
+          return `${field('Mensagem de aviso (opcional)', `<textarea class="textarea" data-f="text" rows="5" placeholder="Digite o texto…">${esc(d.text || '')}</textarea>${varChips()}`)}
+            <label class="check-row"><input type="checkbox" data-f="ai_wait_on" data-rerender ${on ? 'checked' : ''} /> Se ninguém da equipe responder, a Zayed AI avisa o cliente e tira as dúvidas dele</label>
+            ${on ? `
+              ${field('Esperar a equipe por', `<div class="row-2"><input class="input" type="number" min="1" data-f="ai_wait_amount" data-rerender value="${Number(d.ai_wait_amount ?? 5)}" />${unitSelect('ai_wait_unit', d.ai_wait_unit || 'm')}</div>`)}
+              ${field('Mensagem da Zayed AI', `<textarea class="textarea" data-f="ai_wait_text" rows="4" maxlength="1000">${esc(d.ai_wait_text ?? HANDOFF_AI_TEXT)}</textarea>${varChips('ai_wait_text')}`,
+                'Depois disso, a IA responde as mensagens do cliente com o que aprendeu, até alguém da equipe assumir ou responder a conversa. Usa 1 crédito da IA por resposta. Precisa que a IA já tenha lido as conversas do número (Atendente IA).')}` : ''}`;
+        }
         case 'message':
-        case 'handoff':
-          return field(n.type === 'handoff' ? 'Mensagem de aviso (opcional)' : 'Mensagem', `<textarea class="textarea" data-f="text" rows="5" placeholder="Digite o texto…">${esc(d.text || '')}</textarea>${varChips()}`);
+          return field('Mensagem', `<textarea class="textarea" data-f="text" rows="5" placeholder="Digite o texto…">${esc(d.text || '')}</textarea>${varChips()}`);
         case 'media':
           return mediaPicker(n);
         case 'tts': {
