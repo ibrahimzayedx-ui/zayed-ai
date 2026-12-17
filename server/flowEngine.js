@@ -38,7 +38,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS handoff_waits (
   phase INTEGER NOT NULL DEFAULT 1, due_at TEXT, text TEXT NOT NULL DEFAULT ''
 )`);
 export const HANDOFF_AI_TEXT = '{{primeiro_nome}}, já já alguém da equipe vai falar com você! 😊 Enquanto isso, se quiser, pode me perguntar qualquer dúvida que eu te respondo agora.';
-const HANDOFF_AI_ORIENT = 'O cliente pediu (ou precisa) falar com uma pessoa da equipe, que já foi chamada e ainda não respondeu. Enquanto isso, responda as dúvidas dele com a base. Se ele quiser mesmo falar com uma pessoa, diga que alguém da equipe já vai continuar a conversa (não prometa horário).';
+const HANDOFF_AI_ORIENT = 'Uma pessoa da equipe já foi chamada para falar com o cliente, e ele já foi avisado disso. Enquanto isso, responda as dúvidas dele com a base, com naturalidade. NÃO repita que a equipe vai falar com ele: só toque nesse assunto de novo se ele perguntar quando vai ser atendido ou insistir em falar com uma pessoa (sem prometer horário).';
 
 const MAX_STEPS = 80;
 const INLINE_WAIT_SECONDS = 20; // pausas até isso rodam na hora; maiores ficam agendadas

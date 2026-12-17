@@ -139,7 +139,7 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
   const from = list.length === 100 ? list[0].created_at : '0000'; // ainda há mensagens mais antigas: só deste trecho
   const until = req.query.before ? db.prepare('SELECT created_at FROM messages WHERE id = ?').get(before)?.created_at || '9999' : '9999';
   const who = db.prepare('SELECT name FROM users WHERE id = ?');
-  const events = db.prepare("SELECT * FROM contact_events WHERE contact_id = ? AND kind <> 'transfer_req' AND created_at >= ? AND created_at < ? ORDER BY id")
+  const events = db.prepare("SELECT * FROM contact_events WHERE contact_id = ? AND kind NOT IN ('transfer_req', 'ai_question') AND created_at >= ? AND created_at < ? ORDER BY id")
     .all(contact.id, from, until).map((e) => ({ ...e, by_name: e.by_user ? who.get(e.by_user)?.name || null : null }));
   contact.bot_on = !contact.bot_paused && !contact.in_service && botCovers(req.user.id, contact.connection_id);
   res.json({ contact, messages: decorate(list), events, window: contact.is_test ? null : wa.cloudWindow(req.user.id, contact) });
@@ -220,7 +220,7 @@ api.get('/chats/:id/history', wrap(async (req, res) => {
   const people = db.prepare(`SELECT m.sent_by AS id, u.name, u.photo_media AS photo, COUNT(*) AS messages, MIN(m.created_at) AS first_at, MAX(m.created_at) AS last_at
       FROM messages m LEFT JOIN users u ON u.id = m.sent_by
      WHERE m.contact_id = ? AND m.sent_by IS NOT NULL GROUP BY m.sent_by ORDER BY last_at DESC`).all(c.id);
-  const events = db.prepare("SELECT id, kind, text, note, created_at FROM contact_events WHERE contact_id = ? AND kind <> 'transfer_req' ORDER BY id DESC LIMIT 60").all(c.id);
+  const events = db.prepare("SELECT id, kind, text, note, created_at FROM contact_events WHERE contact_id = ? AND kind NOT IN ('transfer_req', 'ai_question') ORDER BY id DESC LIMIT 60").all(c.id);
   res.json({ current: c.assigned_to || null, people: people.map((p) => ({ ...p, name: p.name || 'Pessoa removida da equipe' })), events });
 }));
 

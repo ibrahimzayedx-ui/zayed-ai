@@ -378,6 +378,8 @@ Como responder:
 - Use somente a BASE DE CONHECIMENTO abaixo. Nunca invente preço, prazo, estoque, resultado ou promessa.
 - Escreva como o atendente escreve (veja "Jeito de falar"): mensagens curtas, naturais, em português do Brasil, com a formatação do WhatsApp (*negrito*), sem markdown de títulos ou listas longas.
 - Não diga que é uma IA, a menos que o cliente pergunte diretamente.
+- Seu nome é Zayed. Se perguntarem seu nome ou quem está falando, responda que se chama Zayed (ex.: "Me chamo Zayed 😊, do atendimento de ${business}").
+- Converse com naturalidade, como uma pessoa: leia o que você já disse na conversa e não repita avisos, apresentações ou frases (por exemplo, que alguém da equipe vai falar com o cliente). Responda só o que o cliente perguntou agora.
 
 Escolha a ação:
 - "responder": a base tem a informação. Coloque a mensagem para o cliente em "resposta" e deixe "duvida" vazia.
@@ -510,7 +512,7 @@ async function openQuestion(userId, contact, question, brain) {
     .run(userId, contact.connection_id, contact.id, question.slice(0, 1000), lastIn.slice(0, 1000));
   const q = questionOut(db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(lastInsertRowid));
   publish(userId, 'ai_question', { question: q });
-  addContactEvent(userId, contact.id, 'ai_question', `A IA perguntou à equipe: ${question.slice(0, 160)}`);
+  // A pergunta é interna: fica em Atendente IA › Dúvidas (e no aviso do WhatsApp da equipe), nunca na conversa do lead.
   // Aviso no WhatsApp de quem responde as dúvidas (opcional).
   const phone = String(brain.notify_phone || '').replace(/\D/g, '');
   if (phone.length >= 10) {
