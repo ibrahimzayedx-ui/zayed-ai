@@ -558,7 +558,14 @@ async function resume(userId, contact, run, text) {
       await execute(ctx, next(ctx.graph, node.id, chosen.id));
     } else {
       const fallback = next(ctx.graph, node.id, 'invalid');
-      await execute(ctx, fallback || node); // sem caminho para inválida: repete o menu
+      if (fallback) await execute(ctx, fallback);
+      else {
+        // Sem caminho para "Resposta inválida": em vez de mandar o menu inteiro de novo (parece mensagem repetida),
+        // pede só o número da opção, com a lista curta, e continua esperando.
+        const lines = (node.data?.options || []).map((o, i) => `${i + 1}. ${o.label}`);
+        await sendToContact(userId, contact.id, ['Não entendi 😅 Me responde só com o número da opção:', ...lines].join('\n'), 'flow');
+        waitReply(ctx, node);
+      }
     }
     return true;
   }
