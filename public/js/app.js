@@ -1,22 +1,22 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612170808';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612170808';
-import { canUse, lockedFeature } from './plan.js?v=202612170808';
-import overview from './pages/overview.js?v=202612170808';
-import chats from './pages/chats.js?v=202612170808';
-import contacts from './pages/contacts.js?v=202612170808';
-import flows from './pages/flows.js?v=202612170808';
-import editor from './pages/editor.js?v=202612170808';
-import flowDefaults from './pages/flowDefaults.js?v=202612170808';
-import metrics from './pages/metrics.js?v=202612170808';
-import orders from './pages/orders.js?v=202612170808';
-import config from './pages/config.js?v=202612170808';
-import referral from './pages/referral.js?v=202612170808';
-import news from './pages/news.js?v=202612170808';
-import help from './pages/help.js?v=202612170808';
-import admin from './pages/admin.js?v=202612170808';
-import aiPage from './pages/ai.js?v=202612170808';
-import { checkout, lockedPage } from './pages/billing.js?v=202612170808';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612170811';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612170811';
+import { canUse, lockedFeature } from './plan.js?v=202612170811';
+import overview from './pages/overview.js?v=202612170811';
+import chats from './pages/chats.js?v=202612170811';
+import contacts from './pages/contacts.js?v=202612170811';
+import flows from './pages/flows.js?v=202612170811';
+import editor from './pages/editor.js?v=202612170811';
+import flowDefaults from './pages/flowDefaults.js?v=202612170811';
+import metrics from './pages/metrics.js?v=202612170811';
+import orders from './pages/orders.js?v=202612170811';
+import config from './pages/config.js?v=202612170811';
+import referral from './pages/referral.js?v=202612170811';
+import news from './pages/news.js?v=202612170811';
+import help from './pages/help.js?v=202612170811';
+import admin from './pages/admin.js?v=202612170811';
+import aiPage from './pages/ai.js?v=202612170811';
+import { checkout, lockedPage } from './pages/billing.js?v=202612170811';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -66,7 +66,7 @@ const isLocked = () => !!auth.user?.locked && !auth.user?.is_super;
 
 const state = { wa: { status: 'disconnected' }, unread: 0 };
 const shell = document.getElementById('shell');
-const view = document.getElementById('view');
+let view = document.getElementById('view');
 let current = null; // { destroy?, onEvent? }
 
 // O servidor avisou que a conta travou (ou destravou depois do pagamento): atualiza e redesenha.
@@ -164,7 +164,11 @@ function render() {
   renderNav();
   applyMini(route);
   if (!route.bare) refreshAlerts();
-  view.innerHTML = '';
+  // Área da tela nova a cada página: os cliques que a página anterior registrou nela não ficam acumulados
+  // (sem isso, voltar a uma tela fazia um clique valer duas vezes).
+  const fresh = view.cloneNode(false);
+  view.replaceWith(fresh);
+  view = fresh;
   view.scrollTop = 0;
   // Função fora do plano: mostra o aviso para mudar de plano no lugar da tela.
   if (route.feature && !canUse(route.feature)) {

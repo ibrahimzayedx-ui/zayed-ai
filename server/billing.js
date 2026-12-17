@@ -964,7 +964,7 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
     accounts: accounts.map((a) => {
       const st = billingState(a.id);
       return { id: a.id, name: a.name, email: a.email, created_at: a.created_at, plan: name[a.plan_id] || null, plan_until: a.plan_until,
-        active: st.active, trial: st.trial, super: st.super, principal: st.principal, platform_admin: !!a.platform_admin, unlimited: !!a.unlimited,
+        active: st.active, trial: st.trial, trial_ended: st.trial_ended, super: st.super, principal: st.principal, platform_admin: !!a.platform_admin, unlimited: !!a.unlimited,
         tokens: a.plan_tokens + a.extra_tokens, ai_credits: accountRow(a.id).ai_credits || 0, members: members.filter((m) => m.account_id === a.id),
         numbers: st.active && !st.unlimited && !st.super ? st.limits.connections : null, extra_numbers: st.extra_numbers || 0, numbers_offer: st.numbers_offer };
     }),
@@ -1223,6 +1223,14 @@ billingRouter.post('/admin/accounts/:id', superOnly, wrap(async (req, res) => {
     if (d) grantAi(a.id, d, 'admin', d > 0 ? 'Dados pelo administrador' : 'Removidos pelo administrador');
   }
   if (b.unlimited !== undefined) db.prepare('UPDATE users SET unlimited = ? WHERE id = ?').run(b.unlimited ? 1 : 0, a.id);
+  // Mais horas de teste grátis: soma ao fim do teste (ou a partir de agora, se já acabou). Só para quem está ou estava no teste.
+  if (b.trial_hours !== undefined) {
+    const h = int(b.trial_hours, 1, 720);
+    if (!a.on_trial) throw fail(400, 'Esta conta não está em teste grátis.');
+    const planId = a.plan_id || platform().trial_plan_id;
+    db.prepare(`UPDATE users SET plan_id = ?, plan_until = datetime(MAX(COALESCE(plan_until, datetime('now')), datetime('now')), ?) WHERE id = ?`)
+      .run(planId, `+${h} hours`, a.id);
+  }
   if (b.end_plan) db.prepare("UPDATE users SET plan_until = datetime('now', '-1 second') WHERE id = ?").run(a.id); // encerrar um teste conta como "teste acabou"
   res.json(billingState(a.id));
 }));

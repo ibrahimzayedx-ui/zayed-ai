@@ -2048,3 +2048,4 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .promo-note { margin-top: 10px !important; font-size: 13px; }
 .palette button.locked { opacity: .55; }
 .palette button.locked svg.mini { margin-left: auto; width: 13px; height: 13px; }
+.trial-more { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }

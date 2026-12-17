@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612170808';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612170808';
-import { locale } from '../i18n.js?v=202612170808';
+import { api, url, query, apiUrl } from '../api.js?v=202612170811';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612170811';
+import { locale } from '../i18n.js?v=202612170811';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -49,7 +49,8 @@ export default {
       <div class="card table-wrap"><table class="table"><thead><tr><th>Cliente</th><th>Plano</th><th>Válido até</th><th>Tokens</th><th>Criado em</th><th></th></tr></thead><tbody>
       ${d.accounts.map((a) => `<tr>
         <td><b>${esc(a.name)}</b> ${roleBadge(a)}<div class="muted small">${esc(a.email)}</div></td>
-        <td>${a.super ? 'Acesso total' : a.unlimited ? '<span class="badge ok">Liberado</span>' : a.active ? `${esc(a.plan || '')} ${a.trial ? '<span class="badge warn">teste</span>' : '<span class="badge ok">ativo</span>'}` : `<span class="badge danger">${a.plan ? 'vencido' : 'sem plano'}</span>`}</td>
+        <td>${a.super ? 'Acesso total' : a.unlimited ? '<span class="badge ok">Liberado</span>' : a.active ? `${esc(a.plan || '')} ${a.trial ? '<span class="badge warn">teste</span>' : '<span class="badge ok">ativo</span>'}` : `<span class="badge danger">${a.trial_ended ? 'teste acabou' : a.plan ? 'vencido' : 'sem plano'}</span>`}
+          ${(a.trial || a.trial_ended) && !a.super && !a.unlimited ? `<div class="trial-more"><span class="muted small">Mais teste:</span><button class="btn btn-sm" data-trial="${a.id}" data-h="24">+24h</button><button class="btn btn-sm" data-trial="${a.id}" data-h="48">+48h</button></div>` : ''}</td>
         <td>${a.super || a.unlimited ? '—' : date(a.plan_until)}</td>
         <td>${a.super || a.unlimited ? '∞' : num(a.tokens)}</td>
         <td>${date(a.created_at)}</td>
@@ -605,6 +606,20 @@ export default {
             toast('Pacote salvo.');
             await load();
           } });
+        }
+        const tb = e.target.closest('[data-trial]');
+        if (tb) {
+          const a = d.accounts.find((x) => x.id === Number(tb.dataset.trial));
+          tb.disabled = true;
+          try {
+            const st = await api(`/admin/accounts/${a.id}`, { method: 'POST', body: { trial_hours: Number(tb.dataset.h) } });
+            toast(`Teste de ${a.name} estendido em ${tb.dataset.h} horas: vale até ${new Date(String(st.plan_until).replace(' ', 'T') + 'Z').toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}.`);
+            await load();
+          } catch (er) {
+            toast(er.message, 'error');
+            tb.disabled = false;
+          }
+          return;
         }
         const nb = e.target.closest('[data-nums]');
         if (nb) return numbersModal(d.accounts.find((x) => x.id === Number(nb.dataset.nums)));
