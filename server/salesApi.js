@@ -93,7 +93,7 @@ function periodStats(uid, from, to, mod, conn = 0) {
       ...r
     ),
     automated: one(
-      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source = 'flow' AND ${inRange('m.created_at')}${F.c}`,
+      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source IN ('flow', 'ai') AND ${inRange('m.created_at')}${F.c}`,
       uid,
       ...r
     ),

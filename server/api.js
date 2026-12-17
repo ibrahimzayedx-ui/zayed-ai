@@ -66,7 +66,7 @@ api.get('/stats', (req, res) => {
     newContacts7d: one("SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND created_at >= datetime('now','-7 days')"),
     receivedToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND m.created_at >= date('now')"),
     sentToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'out' AND m.created_at >= date('now')"),
-    automatedToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source = 'flow' AND m.created_at >= date('now')"),
+    automatedToday: one("SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source IN ('flow', 'ai') AND m.created_at >= date('now')"),
     activeFlows: one('SELECT COUNT(*) FROM flows WHERE user_id = ? AND active = 1'),
     unread: one('SELECT COALESCE(SUM(unread), 0) FROM contacts WHERE user_id = ? AND is_test = 0'),
     daily,
