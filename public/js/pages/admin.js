@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612170812';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612170812';
-import { locale } from '../i18n.js?v=202612170812';
+import { api, url, query, apiUrl } from '../api.js?v=202612170815';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612170815';
+import { locale } from '../i18n.js?v=202612170815';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -481,7 +481,7 @@ export default {
       <div class="field"><label>Funções (uma por linha)</label><textarea class="input" name="features" rows="7" placeholder="Uma função por linha">${esc(p.custom_features ? (p.features || []).join('\n') : '')}</textarea>
         <span class="hint">Aparecem no card do plano com um ✓. Deixe vazio para usar a lista padrão${p.features?.length && !p.custom_features ? ': ' + esc(p.features.join(' · ')) : ''}.</span></div>
       <div class="field"><label>Funções liberadas neste plano</label>
-        <div class="feat-checks">${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA (ElevenLabs)'], ['voice_clone', 'Clonagem de voz (MiniMax)'], ['ai_agent', 'Pode comprar o Atendente IA']]
+        <div class="feat-checks">${[['flows', 'Fluxos de automação com editor visual, sem precisar programar'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA (ElevenLabs)'], ['voice_clone', 'Clonagem de voz (MiniMax)'], ['ai_agent', 'Pode comprar o Atendente IA']]
           .map(([k, l]) => `<label class="check-row"><input type="checkbox" name="allow_${k}" ${p.allows?.[k] === false ? '' : 'checked'} /> <span>${l}</span></label>`).join('')}</div>
         <span class="hint">Desmarque o que este plano não inclui. Quem tiver o plano vê a função travada, com o convite para mudar de plano.</span></div>
       <label class="check-row"><input type="checkbox" name="voice" ${p.voice ? 'checked' : ''} /> <span>Inclui voz com IA</span></label>

@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612170812';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612170812';
-import { dispatchFlow } from '../dispatch.js?v=202612170812';
-import { openSendPicker } from '../sendPicker.js?v=202612170812';
-import { openAiReport } from '../aiReport.js?v=202612170812';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612170812';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612170815';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612170815';
+import { dispatchFlow } from '../dispatch.js?v=202612170815';
+import { openSendPicker } from '../sendPicker.js?v=202612170815';
+import { openAiReport } from '../aiReport.js?v=202612170815';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612170815';
 
 const TABS = [
   ['all', 'Todas'],

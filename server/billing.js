@@ -507,7 +507,7 @@ const reais = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', curr
 // Funções padrão do card, quando o administrador ainda não escreveu as do plano.
 function defaultFeatures(p) {
   return [
-    'Automações montadas com blocos, sem escrever código',
+    'Fluxos de automação com editor visual, sem precisar programar',
     'Robô atendendo 24h no servidor, mesmo com seu computador desligado',
     'Chat ao vivo para assumir qualquer conversa na hora',
     'Etiquetas e filtros para organizar seus contatos',
@@ -807,7 +807,7 @@ billingPublic.get('/plans', (req, res) => {
   const p = platform();
   const plans = db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut)
     .map(({ active, position, custom_features, ...x }) => x);
-  res.set('Cache-Control', 'public, max-age=300').json({ plans, trial_hours: p.trial_hours, extra_number_cents: p.extra_number_cents, labels: PLAN_FEATURES });
+  res.set('Cache-Control', 'public, max-age=300').json({ plans, trial_hours: p.trial_hours, extra_number_cents: p.extra_number_cents, labels: { ...PLAN_FEATURES, flows: 'Fluxos de automação com editor visual, sem precisar programar' } });
 });
 
 // ---------- rotas da conta ----------

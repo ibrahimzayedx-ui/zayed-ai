@@ -1,7 +1,7 @@
 // Meu plano, Assinatura, Créditos (tokens de voz) e o checkout com Pix.
-import { api, auth, appPath, query, appSearch } from '../api.js?v=202612170812';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612170812';
-import { locale } from '../i18n.js?v=202612170812';
+import { api, auth, appPath, query, appSearch } from '../api.js?v=202612170815';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612170815';
+import { locale } from '../i18n.js?v=202612170815';
 const money = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
@@ -157,7 +157,7 @@ export const subscription = {
             <ul class="plan-feats">
               ${feat(true, `${n} ${n === 1 ? 'número' : 'números'} de WhatsApp${extra ? ` (${extra} ${extra === 1 ? 'extra' : 'extras'})` : ''}`)}
               ${feat(true, `${p.max_members} ${p.max_members === 1 ? 'pessoa' : 'pessoas'} na equipe`)}
-              ${[['flows', 'Fluxos de automação'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA'], ['voice_clone', 'Clonagem de voz']]
+              ${[['flows', 'Fluxos de automação com editor visual, sem precisar programar'], ['tags', 'Etiquetas'], ['audio', 'Envio de áudios'], ['image', 'Envio de imagens e vídeos'], ['file', 'Envio de arquivos'], ['ai_voice', 'Vozes com IA'], ['voice_clone', 'Clonagem de voz'], ['ai_agent', 'Atendente com IA']]
                 .map(([k, l]) => {
                   const ok = p.allows?.[k] !== false && (!['ai_voice', 'voice_clone'].includes(k) || p.voice);
                   const text = k === 'voice_clone' && ok ? `Clonagem de voz: até ${p.max_voices} ${p.max_voices === 1 ? 'voz' : 'vozes'}` : l;
