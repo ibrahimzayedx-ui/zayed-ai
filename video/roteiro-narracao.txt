@@ -6,8 +6,8 @@ Monte o fluxo de atendimento arrastando blocos, e o robô atende cada cliente na
 
 E ele fala como gente: manda áudios com vozes de inteligência artificial, ou com a sua voz clonada.
 
-E tem um agente inteligente que mapeia todo o seu negócio: ele lê o histórico das suas conversas, monta o fluxo de atendimento, quebra as objeções do cliente e leva ele até a venda.
-(gravado à parte no Kairogen: video/trecho-agente.mp3; narração final: narracao-v4.mp3)
+E tem um agente inteligente que mapeia todo o seu negócio: ele lê o histórico das suas conversas, monta o fluxo de atendimento, quebra as objeções do cliente e leva ele até a venda. E mesmo sem você criar nenhum fluxo, o próprio agente conversa com o seu cliente sozinho, de um jeito bem humano.
+(gravado à parte no Kairogen: video/trecho-agente-v2.mp3; narração final: narracao-v5.mp3)
 
 Quando o cliente pede uma pessoa, sua equipe assume no chat ao vivo, sabendo quem está atendendo, com transferência, histórico e recado.
 

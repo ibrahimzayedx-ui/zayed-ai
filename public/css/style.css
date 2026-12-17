@@ -2037,3 +2037,12 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .rp-tips { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .rp-tips li { display: flex; gap: 6px; align-items: flex-start; }
 .rp-tips .icon { color: #22c55e; flex: none; margin-top: 3px; }
+
+/* Material para divulgar (Indique e Ganhe) */
+.promo-card { margin-bottom: 18px; padding: 20px; max-width: 760px; }
+.promo-card h2 { display: flex; align-items: center; gap: 8px; font-size: 18px; margin: 0 0 4px; }
+.promo-card h2 svg { width: 20px; height: 20px; }
+.promo-card p { color: var(--muted); margin: 0; }
+.promo-video { display: block; width: 100%; aspect-ratio: 16 / 9; margin: 14px 0; border-radius: 12px; background: #000; }
+.promo-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.promo-note { margin-top: 10px !important; font-size: 13px; }

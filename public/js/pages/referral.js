@@ -1,17 +1,53 @@
 // Indique e Ganhe: pedido para virar parceiro, aprovação pelo administrador, link e comissões.
-import { api, url } from '../api.js?v=202612170101';
-import { icon, esc, toast, parseDate } from '../ui.js?v=202612170101';
-import { locale } from '../i18n.js?v=202612170101';
+import { api, url } from '../api.js?v=202612170745';
+import { icon, esc, toast, parseDate } from '../ui.js?v=202612170745';
+import { locale } from '../i18n.js?v=202612170745';
 
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
 const date = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '');
+
+// Material para divulgar: o vídeo da página principal, para baixar ou compartilhar (Instagram, WhatsApp…).
+const V = new URL(import.meta.url).searchParams.get('v') || '';
+const VIDEO = `media/zayed-ai-video.mp4?v=${V}`;
+const POSTER = `media/zayed-ai-poster.jpg?v=${V}`;
+const promoHtml = () => `<section class="card promo-card">
+    <div class="promo-head"><div><h2>${icon('video')} Material para divulgar</h2>
+      <p>O vídeo de apresentação do Zayed AI, para postar no Instagram, mandar no WhatsApp ou onde quiser.</p></div></div>
+    <video class="promo-video" controls playsinline preload="none" poster="${POSTER}" src="${VIDEO}"></video>
+    <div class="promo-actions">
+      <a class="btn btn-primary" href="${VIDEO}" download="zayed-ai-video.mp4">${icon('download')} Baixar vídeo</a>
+      <button class="btn" type="button" data-share hidden>${icon('send')} Compartilhar</button>
+    </div>
+    <p class="promo-note">Formato horizontal (16:9), MP4, cerca de 1 min e 25 s. No celular, use Compartilhar para mandar direto no WhatsApp ou no Instagram.</p>
+  </section>`;
+
+function bindPromo(root) {
+  const btn = root.querySelector('[data-share]');
+  const probe = typeof File === 'function' && new File([''], 'v.mp4', { type: 'video/mp4' });
+  if (!btn || !navigator.canShare?.({ files: [probe] })) return;
+  btn.hidden = false;
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try {
+      toast('Preparando o vídeo…');
+      const blob = await (await fetch(VIDEO)).blob();
+      await navigator.share({ files: [new File([blob], 'zayed-ai-video.mp4', { type: 'video/mp4' })], title: 'Zayed AI', text: 'Atendimento e vendas no WhatsApp, no automático.' });
+    } catch (e) {
+      if (e.name !== 'AbortError') toast('Não deu para compartilhar daqui. Use Baixar vídeo.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
 
 export default {
   mount(root) {
     root.innerHTML = `<div class="page">
       <div class="page-head"><div><h1>Indique e Ganhe</h1><p>Indique outros negócios com o seu link e receba comissão quando eles assinarem pela primeira vez.</p></div></div>
+      ${promoHtml()}
       <div id="body"><div class="loading">Carregando…</div></div></div>`;
     const $ = (s) => root.querySelector(s);
+    bindPromo(root);
     let r = null;
 
     const perks = () => `<ul class="aff-perks">
