@@ -827,12 +827,16 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     if (!configured()) claude(); // explica que falta a chave
     aiCanSpend(req.user.id, 1); // ativar exige créditos (o adicional é pago à parte)
   }
+  // O celular com WhatsApp do administrador é obrigatório: é para lá que a IA manda as dúvidas.
+  const phone = body.notify_phone !== undefined ? String(body.notify_phone).replace(/\D/g, '').slice(0, 15) : b.notify_phone;
+  const willBeOn = body.enabled !== undefined ? !!body.enabled : !!b.enabled;
+  if (willBeOn && phone.length < 12) throw fail(400, 'Cadastre o seu celular principal com WhatsApp (com DDI e DDD, ex.: 5571999999999). É para ele que a IA manda as dúvidas que não souber responder.');
   const val = (k, max) => (body[k] !== undefined ? String(body[k]).slice(0, max) : b[k]);
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
     body.enabled !== undefined ? (body.enabled ? 1 : 0) : b.enabled,
     val('knowledge', MAX_KNOWLEDGE),
     val('instructions', 4000),
-    body.notify_phone !== undefined ? String(body.notify_phone).replace(/\D/g, '').slice(0, 15) : b.notify_phone,
+    phone,
     conn.id
   );
   if (body.enabled) db.prepare('UPDATE connections SET wa_ai = 0 WHERE id = ?').run(conn.id); // o Atendente IA Zayed assume
