@@ -102,6 +102,15 @@ if (!db.prepare('SELECT 1 FROM plans LIMIT 1').get()) {
   ins.run('Profissional', 'Mais números, equipe maior e áudios com voz clonada.', 19700, 3, 5, 1, 2, 10000, 1, 2);
   ins.run('Escala', 'Para operações com vários números e muitos atendentes.', 39700, 10, 15, 1, 5, 30000, 0, 3);
 }
+// Uma vez só: o Essencial deixa de incluir o Atendente com IA (só do Plus para cima). O administrador pode mudar depois.
+db.exec('CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY, at TEXT NOT NULL DEFAULT (datetime(\'now\')))');
+if (!db.prepare("SELECT 1 FROM app_migrations WHERE name = 'essencial_sem_ia'").get()) {
+  for (const p of db.prepare("SELECT id, blocked FROM plans WHERE lower(name) LIKE 'essencial%'").all()) {
+    const off = String(p.blocked || '').split(',').filter(Boolean);
+    if (!off.includes('ai_agent')) db.prepare('UPDATE plans SET blocked = ? WHERE id = ?').run([...off, 'ai_agent'].join(','), p.id);
+  }
+  db.prepare("INSERT INTO app_migrations (name) VALUES ('essencial_sem_ia')").run();
+}
 // Plano anual começa com 2 meses grátis (10x o mensal); o administrador muda pelo painel.
 if (annualNew) db.exec('UPDATE plans SET annual_price_cents = price_cents * 10 WHERE days = 30');
 const PACKS = [[10000, 1666, 0], [25000, 4166, 0], [50000, 8332, 0], [100000, 16663, 1], [150000, 24995, 0], [200000, 33330, 0],
@@ -266,7 +275,9 @@ export function billingState(accountId) {
       ? {
         // No teste grátis só 1 número de WhatsApp: mais números só depois de assinar um plano que ofereça.
         connections: a.on_trial ? Math.min(1, plan.max_connections) : plan.max_connections + (a.extra_numbers || 0),
-        members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices, features: planFeatureMap(plan),
+        members: plan.max_members, voice: !!plan.voice, voices: plan.max_voices,
+        // No teste grátis o Atendente com IA funciona em qualquer plano; depois de assinar, vale o que o plano libera.
+        features: a.on_trial ? { ...planFeatureMap(plan), ai_agent: true } : planFeatureMap(plan),
       }
       : NO_PLAN_LIMITS;
   return {

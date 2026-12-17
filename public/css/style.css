@@ -2046,3 +2046,5 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .promo-video { display: block; width: 100%; aspect-ratio: 16 / 9; margin: 14px 0; border-radius: 12px; background: #000; }
 .promo-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .promo-note { margin-top: 10px !important; font-size: 13px; }
+.palette button.locked { opacity: .55; }
+.palette button.locked svg.mini { margin-left: auto; width: 13px; height: 13px; }

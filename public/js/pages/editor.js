@@ -1,8 +1,9 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612170745';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612170745';
-import { mountPanel } from './flowsPanel.js?v=202612170745';
-import { openAiReport } from '../aiReport.js?v=202612170745';
+import { api, auth, apiUrl } from '../api.js?v=202612170808';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612170808';
+import { mountPanel } from './flowsPanel.js?v=202612170808';
+import { openAiReport } from '../aiReport.js?v=202612170808';
+import { canUse } from '../plan.js?v=202612170808';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -103,7 +104,7 @@ function preview(node) {
     }
     case 'handoff':
       return (d.text ? esc(d.text) : ph('Sem mensagem de aviso')) +
-        (d.ai_wait_on !== false ? note(`${icon('sparkle', 'mini')} sem resposta da equipe em ${unitLabel(d.ai_wait_amount ?? 5, d.ai_wait_unit || 'm')}, a Zayed AI avisa e tira as dúvidas`) : '');
+        (d.ai_wait_on !== false && canUse('ai_agent') ? note(`${icon('sparkle', 'mini')} sem resposta da equipe em ${unitLabel(d.ai_wait_amount ?? 5, d.ai_wait_unit || 'm')}, a Zayed AI avisa e tira as dúvidas`) : '');
     case 'message':
       return d.text ? esc(d.text) : ph('Mensagem vazia');
     case 'media': {
@@ -443,7 +444,9 @@ export default {
         }
         case 'handoff': {
           const on = d.ai_wait_on !== false;
-          return `${field('Mensagem de aviso (opcional)', `<textarea class="textarea" data-f="text" rows="5" placeholder="Digite o texto…">${esc(d.text || '')}</textarea>${varChips()}`)}
+          const warn = `${field('Mensagem de aviso (opcional)', `<textarea class="textarea" data-f="text" rows="5" placeholder="Digite o texto…">${esc(d.text || '')}</textarea>${varChips()}`)}`;
+          if (!canUse('ai_agent')) return `${warn}<p class="hint">${icon('lock', 'mini')} Com o plano Plus ou acima, a Zayed AI também pode avisar o cliente e tirar as dúvidas dele enquanto a equipe não responde.</p>`;
+          return `${warn}
             <label class="check-row"><input type="checkbox" data-f="ai_wait_on" data-rerender ${on ? 'checked' : ''} /> Se ninguém da equipe responder, a Zayed AI avisa o cliente e tira as dúvidas dele</label>
             ${on ? `
               ${field('Esperar a equipe por', `<div class="row-2"><input class="input" type="number" min="1" data-f="ai_wait_amount" data-rerender value="${Number(d.ai_wait_amount ?? 5)}" />${unitSelect('ai_wait_unit', d.ai_wait_unit || 'm')}</div>`)}
@@ -1151,7 +1154,12 @@ export default {
         }
       });
 
-      root.querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => addNode(b.dataset.add)));
+      root.querySelectorAll('[data-add]').forEach((b) => {
+        // Zayed AI só nos planos que incluem o Atendente com IA (o Essencial não inclui).
+        const locked = b.dataset.add === 'ai' && !canUse('ai_agent');
+        if (locked) { b.classList.add('locked'); b.title = 'Não está no seu plano. Disponível a partir do plano Plus.'; b.insertAdjacentHTML('beforeend', icon('lock', 'mini')); }
+        b.addEventListener('click', () => (locked ? toast('O bloco Zayed AI não está no seu plano. Ele está disponível a partir do plano Plus.', 'error') : addNode(b.dataset.add)));
+      });
       $('#zoomIn').onclick = () => { const r = wrap.getBoundingClientRect(); zoomAt(1.2, r.width / 2, r.height / 2); };
       $('#zoomOut').onclick = () => { const r = wrap.getBoundingClientRect(); zoomAt(1 / 1.2, r.width / 2, r.height / 2); };
       $('#fit').onclick = fit;
