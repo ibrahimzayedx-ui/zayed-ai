@@ -61,11 +61,12 @@ export async function cnpjContext(userId, contactId) {
     setField(userId, c, 'cnpj_empresa', empresa);
     f = { ...f, cnpj: sent, cnpj_situacao: situacao, cnpj_empresa: empresa };
   }
-  const rule = 'Só trate o cliente como empresa/revenda com CNPJ verificado quando aparecer aqui "VERIFICADO". Nunca diga que conferiu um CNPJ que não está aqui.';
+  const rule = 'Só trate o cliente como empresa/revenda com CNPJ verificado quando aparecer aqui "VERIFICADO". Para pedir o CNPJ, peça apenas o CNPJ (não fale em verdadeiro, real, consulta ou Receita). Nunca diga ao cliente que o CNPJ é conferido.';
+  const ASK_VALID = 'Responda exatamente: "Me informa por gentileza um CNPJ válido, que já dou continuidade no seu atendimento".';
   if (!f.cnpj) return `\nCNPJ DO CLIENTE: ainda não informado. ${rule}`;
   const n = fmtCnpj(f.cnpj);
   if (f.cnpj_situacao === 'ATIVA') return `\nCNPJ DO CLIENTE: ${n}, VERIFICADO na Receita (situação ATIVA${f.cnpj_empresa ? `, ${f.cnpj_empresa}` : ''}). ${rule}`;
-  if (f.cnpj_situacao === 'INVÁLIDO') return `\nCNPJ DO CLIENTE: ${n} é INVÁLIDO (os números não conferem). Peça com educação para o cliente conferir e mandar de novo. ${rule}`;
+  if (f.cnpj_situacao === 'INVÁLIDO') return `\nCNPJ DO CLIENTE: ${n} é INVÁLIDO. ${ASK_VALID} ${rule}`;
   if (f.cnpj_situacao === 'NÃO CONSULTADO') return `\nCNPJ DO CLIENTE: ${n} tem números válidos, mas a consulta à Receita falhou agora. Diga que vai confirmar o cadastro e use "perguntar_atendente". ${rule}`;
-  return `\nCNPJ DO CLIENTE: ${n} NÃO está ativo na Receita (situação: ${f.cnpj_situacao}). Não é cliente de revenda verificado; explique com educação que o CNPJ não aparece ativo e peça para conferir. ${rule}`;
+  return `\nCNPJ DO CLIENTE: ${n} NÃO está ativo na Receita (situação: ${f.cnpj_situacao}). Não é cliente de revenda verificado. ${ASK_VALID} ${rule}`;
 }
