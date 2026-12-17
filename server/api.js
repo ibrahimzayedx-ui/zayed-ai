@@ -482,7 +482,7 @@ if (wa.FAKE) {
     // Sem connection_id: mantém o número da conversa (ou usa o primeiro, se for nova).
     let contact = upsertWaContact(req.user.id, `${phone}@c.us`, b.name || null, null, Number(b.connection_id) || null);
     if (!contact.connection_id) contact = upsertWaContact(req.user.id, `${phone}@c.us`, null, null, wa.listConnections(req.user.id)[0]?.id || null);
-    const waMsgId = `false_${phone}@c.us_FAKEIN${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const waMsgId = b.wa_msg_id ? String(b.wa_msg_id) : `false_${phone}@c.us_FAKEIN${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     await receive(req.user.id, contact, b.text, { mediaId: Number(b.media_id) || null, waMsgId, quotedWaId: b.quoted_wa_id || null });
     res.status(201).json({ contact_id: contact.id, wa_msg_id: waMsgId });
   }));

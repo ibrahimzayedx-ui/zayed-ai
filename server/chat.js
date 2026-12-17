@@ -256,7 +256,21 @@ export async function receive(userId, contact, body, opts = {}) {
       .prepare("SELECT id FROM messages WHERE contact_id = ? AND wa_msg_id IS NOT NULL AND (wa_msg_id = ? OR wa_msg_id LIKE '%\\_' || ? ESCAPE '\\') ORDER BY id DESC")
       .get(contact.id, quotedWa, stanza)?.id || null;
   }
-  recordMessage(userId, contact, 'in', text, 'contact', { mediaId, waMsgId, quotedId });
+  // A mesma mensagem chegando duas vezes (o WhatsApp Web às vezes repete o aviso, por exemplo ao reconectar,
+  // ou dois processos do servidor ligados ao mesmo número) não pode rodar o fluxo de novo: ignora a repetida.
+  // Verificar e gravar na mesma transação garante isso até entre processos que usam o mesmo banco.
+  if (waMsgId) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const dup = db.prepare("SELECT 1 FROM messages WHERE user_id = ? AND direction = 'in' AND wa_msg_id = ? LIMIT 1").get(userId, String(waMsgId));
+      if (!dup) recordMessage(userId, contact, 'in', text, 'contact', { mediaId, waMsgId, quotedId });
+      db.exec('COMMIT');
+      if (dup) return void console.warn(`[whatsapp] mensagem repetida ignorada (${waMsgId})`);
+    } catch (e) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw e;
+    }
+  } else recordMessage(userId, contact, 'in', text, 'contact', { mediaId, waMsgId, quotedId });
   if (!contact.is_test) await awayReply(userId, contact).catch((e) => console.warn('[horário]', e.message));
   // Primeira mensagem que esta pessoa manda: dispara os fluxos de "contato novo".
   const isNew = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE contact_id = ? AND direction = 'in'").get(contact.id).n === 1;
