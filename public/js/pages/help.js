@@ -1,5 +1,5 @@
 // Ajuda: perguntas frequentes com busca e atalhos para as telas certas.
-import { icon, esc } from '../ui.js?v=202612170811';
+import { icon, esc } from '../ui.js?v=202612170812';
 
 const FAQ = [
   ['Primeiros passos', 'Como conecto meu WhatsApp?', 'Vá em <b>Configurações › Conexões</b>, clique em <b>Conectar número</b> e leia o QR Code com o celular (WhatsApp › Aparelhos conectados › Conectar um aparelho).', '/app/configuracoes/conexoes'],
@@ -7,6 +7,8 @@ const FAQ = [
   ['Automações', 'O que é o fluxo padrão (estrela)?', 'É o fluxo que responde quando nenhuma palavra-chave combina. Cada número tem o seu; um padrão marcado para "todos os números" cobre os que não têm um próprio. O primeiro fluxo ativado vira o padrão sozinho.', '/app/automacoes'],
   ['Automações', 'Como faço um fluxo responder só em um número?', 'No editor, escolha o número no seletor do topo (ao lado do nome do fluxo). "Todos os números" responde em qualquer um.', '/app/automacoes'],
   ['Automações', 'Como testo sem mandar mensagem de verdade?', 'No editor, abra o <b>simulador</b>: ele conversa com o fluxo como se fosse um cliente, sem usar o WhatsApp.', '/app/automacoes'],
+  ['Agente inteligente', 'O Zayed AI responde sozinho, mesmo sem fluxo?', 'Sim. Em <b>Atendente IA</b>, o agente inteligente lê as conversas do número, aprende seus produtos, preços e o seu jeito de atender, e conversa com os clientes de forma natural, mesmo sem nenhum fluxo criado. Quando não sabe, manda a dúvida para a equipe e aprende com a resposta.', '/app/ia'],
+  ['Agente inteligente', 'Em qual plano está o agente inteligente?', 'O atendimento automático com o agente inteligente está disponível <b>a partir do plano Plus</b>. No teste grátis ele funciona em qualquer plano. No Essencial ficam os fluxos de automação, sem o agente.', '/app/configuracoes/assinatura'],
   ['Chat ao vivo', 'Como paro o robô numa conversa?', 'Clique em <b>Assumir</b> na conversa. O robô fica em silêncio até você finalizar o atendimento. Para desligar o robô num número inteiro, use a chave <b>Respostas automáticas</b> em Conexões.', '/app/conversas'],
   ['Chat ao vivo', 'Como uso as respostas rápidas?', 'No campo de mensagem, digite <b>/</b> e o atalho. Cadastre as respostas em <b>Configurações › Respostas rápidas</b>.', '/app/configuracoes/respostas'],
   ['Equipe', 'Como coloco um atendente?', 'Em <b>Configurações › Equipe</b>, clique em <b>Convidar</b> e mande o link. A pessoa cria a própria senha.', '/app/configuracoes/equipe'],
