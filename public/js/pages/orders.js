@@ -1,14 +1,14 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api, query, auth } from '../api.js?v=202612170030';
+import { api, query, auth } from '../api.js?v=202612170032';
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
 
 // Situação da entrega (Correios)
 const TRK = { posted: ['Postado', 'trk-posted'], in_transit: ['Em trânsito', 'trk-transit'], out_for_delivery: ['Saiu para entrega', 'trk-out'], pickup: ['Aguardando retirada', 'trk-pickup'], delivered: ['Entregue', 'trk-done'], issue: ['Problema na entrega', 'trk-issue'], returned: ['Devolvido', 'trk-issue'] };
 const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170030';
-import { periodPicker } from '../period.js?v=202612170030';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170030';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170032';
+import { periodPicker } from '../period.js?v=202612170032';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170032';
 
 export default {
   mount(root) {
@@ -113,8 +113,12 @@ export default {
     function render() {
       const q = $('#q').value.trim().toLowerCase();
       const list = orders.filter((o) => !q || [o.customer_name, o.contact_name, o.product, o.customer_email, o.customer_phone, o.external_id].some((v) => String(v || '').toLowerCase().includes(q)));
-      $('#board').innerHTML = ORDER_STATUS.map((s) => {
-        const col = list.filter((o) => o.status === s.key);
+      // "Em trânsito": pedidos pagos com código de rastreio que ainda não chegaram (saem de Pago enquanto viajam).
+      const moving = (o) => o.status === 'paid' && o.tracking_code && !['delivered', 'returned'].includes(o.tracking_status);
+      const cols = [...ORDER_STATUS];
+      cols.splice(cols.findIndex((s) => s.key === 'paid') + 1, 0, { key: 'transit', label: 'Em trânsito', hint: 'Enviado pelos Correios' });
+      $('#board').innerHTML = cols.map((s) => {
+        const col = list.filter((o) => (s.key === 'transit' ? moving(o) : s.key === 'paid' ? o.status === 'paid' && !moving(o) : o.status === s.key));
         const total = col.reduce((a, o) => a + (o.amount_cents || 0), 0);
         return `<div class="bcol" data-status="${s.key}">
           <div class="bcol-head st-${s.key}">
@@ -134,6 +138,13 @@ export default {
 
     async function move(id, status) {
       const o = orders.find((x) => x.id === id);
+      // Soltou em "Em trânsito": o pedido fica Pago e abre para colar o código de rastreio do cliente.
+      if (status === 'transit') {
+        if (!o) return;
+        if (o.status !== 'paid') await move(id, 'paid');
+        if (!o.tracking_code) toast('Cole o código de rastreio do cliente para ele ir para Em trânsito.');
+        return openOrder(id);
+      }
       if (!o || o.status === status) return;
       const old = o.status;
       o.status = status;
