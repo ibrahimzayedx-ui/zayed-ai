@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612170917';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612170917';
-import { openAiReport } from '../aiReport.js?v=202612170917';
+import { api, auth, query } from '../api.js?v=202612170943';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612170943';
+import { openAiReport } from '../aiReport.js?v=202612170943';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -225,7 +225,7 @@ export default {
           </div>
           <div class="field" style="margin:14px 0 0"><label>Seu celular principal com WhatsApp <span style="color:#ef4444">*</span></label>
             <input class="input" id="notify" inputmode="tel" maxlength="20" placeholder="ex.: 5571999999999" value="${esc(b.notify_phone)}" style="max-width:260px" />
-            ${(b.notify_phone || '').length < 12 ? `<div class="notice" style="margin-top:8px">${icon('alert')}<span><b>Obrigatório para ligar a IA.</b> Quando ela não souber responder, pergunta direto neste WhatsApp. Você responde por lá (texto, foto, documento ou áudio), a resposta vai para o cliente e a IA aprende.</span></div>` : '<div class="hint">Quando a IA não souber responder, ela pergunta direto neste WhatsApp, pelo próprio número da conversa. É só responder por lá (texto, foto, documento ou áudio): a resposta vai para o cliente e a IA aprende.</div>'}</div>
+            ${(b.notify_phone || '').length < 12 ? `<div class="notice" style="margin-top:8px">${icon('alert')}<span><b>Obrigatório para ligar a IA.</b> Quando ela não souber responder, pergunta direto neste WhatsApp. Você responde por lá (texto, foto, documento ou áudio), a resposta vai para o cliente e a IA aprende.</span></div>` : '<div class="hint">A IA acha este WhatsApp, salva como Administrador e se apresenta por lá. Quando ela não souber responder, pergunta direto nele, pelo próprio número da conversa. É só responder por lá (texto, foto, documento ou áudio): a resposta vai para o cliente e a IA aprende.</div>'}</div>
           <p class="muted small" style="margin:12px 0 0">${b.wa_ai ? 'Ligar aqui desmarca "Outra IA ou atendente responde neste número". ' : ''}Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
 
@@ -267,7 +267,7 @@ export default {
       $('#enabled').onchange = async (e) => {
         try {
           Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { enabled: e.target.checked, notify_phone: $('#notify').value } }));
-          toast(b.enabled ? 'A IA passou a atender este número.' : 'A IA parou de atender este número.');
+          toast(b.greeted ? 'Achei o seu WhatsApp e mandei uma mensagem de apresentação. A IA já está atendendo este número.' : b.enabled ? 'A IA passou a atender este número.' : 'A IA parou de atender este número.');
           render();
         } catch (err) {
           e.target.checked = !e.target.checked;
@@ -278,7 +278,7 @@ export default {
         try {
           Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { knowledge: $('#knowledge').value, instructions: $('#instructions').value, notify_phone: $('#notify').value } }));
           dirty = false;
-          toast('Salvo.');
+          toast(b.greeted ? 'Salvo. Achei o seu WhatsApp e mandei uma mensagem de apresentação: é por lá que a IA vai tirar as dúvidas.' : 'Salvo.');
           render();
         } catch (err) {
           toast(err.message, 'error');

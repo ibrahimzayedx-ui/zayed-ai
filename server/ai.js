@@ -49,6 +49,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_questions ON ai_questions (user_id, status, id);
 `);
+// Conversa com o administrador (achada no WhatsApp quando ele cadastra o celular), por número conectado.
+if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === 'notify_contact_id')) db.exec('ALTER TABLE ai_brains ADD COLUMN notify_contact_id INTEGER');
 // Dúvida mandada no WhatsApp do administrador: em qual conversa e qual mensagem (para reconhecer a resposta citada).
 for (const col of ['notify_contact_id INTEGER', 'notify_msg_id INTEGER']) {
   const name = col.split(' ')[0];
@@ -536,7 +538,7 @@ async function openQuestion(userId, contact, question, brain) {
   const phone = String(brain.notify_phone || '').replace(/\D/g, '');
   if (phone.length >= 10) {
     try {
-      const admin = upsertWaContact(userId, `${phone}@c.us`, null, null, contact.connection_id);
+      const admin = await adminContact(userId, contact.connection_id, phone);
       const who = contact.name || formatPhoneBr(contact.phone);
       const text = `🤖 *Dúvida da IA* · cliente ${who}\n\n${question}${lastIn ? `\n\n_O cliente escreveu: "${lastIn.slice(0, 300)}"_` : ''}\n\n👉 *Responda esta mensagem* (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo a resposta.`;
       const m = await sendToContact(userId, admin.id, text, 'ai');
@@ -545,6 +547,27 @@ async function openQuestion(userId, contact, question, brain) {
       console.warn('[ia] aviso da dúvida:', e.message);
     }
   }
+}
+
+/**
+ * A conversa com o administrador neste número: a IA acha o WhatsApp dele (com ou sem o 9), salva como contato
+ * "Administrador" e guarda no Atendente IA. Na primeira vez, manda uma mensagem se apresentando.
+ */
+async function adminContact(userId, cid, phone, { hello = false } = {}) {
+  const b = brainRow(userId, cid);
+  const saved = b.notify_contact_id && getContact(userId, b.notify_contact_id);
+  if (saved && samePhone(saved.phone, phone) && !hello) return saved;
+  const found = await wa.findWhatsApp(cid, phone);
+  if (!found.ok && found.reason === 'missing') throw fail(400, `O número ${formatPhoneBr(phone)} não tem WhatsApp. Confira o DDD e o número.`);
+  const chatId = found.ok ? found.chatId : `${phone}@c.us`; // número desconectado agora: usa o endereço padrão
+  const c = upsertWaContact(userId, chatId, null, String(chatId).endsWith('@c.us') ? chatId.replace(/@.*/, '') : phone, cid);
+  if (!c.name) db.prepare('UPDATE contacts SET name = ? WHERE id = ?').run('Administrador (dúvidas da IA)', c.id);
+  db.prepare('UPDATE ai_brains SET notify_contact_id = ? WHERE connection_id = ?').run(c.id, cid);
+  if (hello) {
+    const biz = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'seu negócio';
+    await sendToContact(userId, c.id, `👋 Olá! Aqui é o agente inteligente do atendimento de *${biz}*.\n\nA partir de agora, quando eu não souber responder um cliente, vou te perguntar por aqui. É só responder a mensagem da dúvida (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo para as próximas vezes. 😉`, 'ai');
+  }
+  return getContact(userId, c.id);
 }
 
 const formatPhoneBr = (p) => String(p || '').replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3');
@@ -860,6 +883,13 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
   const phone = body.notify_phone !== undefined ? String(body.notify_phone).replace(/\D/g, '').slice(0, 15) : b.notify_phone;
   const willBeOn = body.enabled !== undefined ? !!body.enabled : !!b.enabled;
   if (willBeOn && phone.length < 12) throw fail(400, 'Cadastre o seu celular principal com WhatsApp (com DDI e DDD, ex.: 5571999999999). É para ele que a IA manda as dúvidas que não souber responder.');
+  // Celular novo: a IA acha o WhatsApp do administrador, salva a conversa e se apresenta por lá.
+  let greeted = false;
+  if (phone && phone.length >= 12 && (!samePhone(phone, b.notify_phone) || !b.notify_contact_id)) {
+    if (samePhone(phone, conn.phone)) throw fail(400, 'Use outro celular: este é o próprio número conectado, e ele não consegue mandar mensagem para ele mesmo.');
+    await adminContact(req.user.id, conn.id, phone, { hello: true });
+    greeted = true;
+  }
   const val = (k, max) => (body[k] !== undefined ? String(body[k]).slice(0, max) : b[k]);
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
     body.enabled !== undefined ? (body.enabled ? 1 : 0) : b.enabled,
@@ -869,7 +899,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     conn.id
   );
   if (body.enabled) db.prepare('UPDATE connections SET wa_ai = 0 WHERE id = ?').run(conn.id); // o Atendente IA Zayed assume
-  res.json(brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)));
+  res.json({ ...brainOut(req.user.id, db.prepare('SELECT * FROM connections WHERE id = ?').get(conn.id)), greeted });
 }));
 
 // Relatório da última leitura de cada número (dúvidas e objeções dos clientes), para o Ao vivo e a Automação.

@@ -513,6 +513,26 @@ function fakeSend(userId, chatId) {
 }
 
 /** Envia texto; devolve o id da mensagem no WhatsApp. */
+/**
+ * Acha o WhatsApp de um telefone pelo número conectado: devolve { ok, chatId } ou { ok: false, reason }.
+ * Tenta também com e sem o 9 dos celulares do Brasil (contas antigas ficaram sem o 9 no WhatsApp).
+ */
+export async function findWhatsApp(cid, phone) {
+  const d = String(phone || '').replace(/\D/g, '');
+  if (FAKE) return { ok: true, chatId: `${d}@c.us` };
+  const s = state(cid);
+  if (!s.client || s.status !== 'connected') return { ok: false, reason: 'offline' };
+  const tries = [d];
+  if (/^55\d{2}9\d{8}$/.test(d)) tries.push(d.slice(0, 4) + d.slice(5));
+  else if (/^55\d{2}\d{8}$/.test(d)) tries.push(`${d.slice(0, 4)}9${d.slice(4)}`);
+  for (const t of tries) {
+    const r = await withTimeout(s.client.checkNumberStatus(`${t}@c.us`).catch(() => null), 10000);
+    const id = r?.id?._serialized || (typeof r?.id === 'string' ? r.id : null);
+    if (r && (r.numberExists || r.canReceiveMessage) && id) return { ok: true, chatId: id };
+  }
+  return { ok: false, reason: 'missing' };
+}
+
 export async function sendText(userId, chatId, text, { quotedWaId = null } = {}) {
   if (FAKE) return fakeSend(userId, chatId);
   const r = await clientFor(userId, chatId).sendText(chatId, text, quotedWaId ? { quotedMsg: quotedWaId } : undefined);
