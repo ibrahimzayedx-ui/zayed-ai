@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
+import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, upsertWaContact, setService, autoAssign, addContactEvent } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 
@@ -370,7 +371,7 @@ const REPLY_SCHEMA = {
   },
 };
 
-function replySystem(userId, brain) {
+function replySystem(userId, brain, extraInfo = '') {
   const business = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'o negócio';
   return `Você é o atendente virtual no WhatsApp de ${business}. Você conversa com clientes de verdade.
 
@@ -386,6 +387,7 @@ Escolha a ação:
 - "perguntar_atendente": falta uma informação para responder (preço que não está na base, disponibilidade, algo novo ou que você não tem certeza). Em "resposta" escreva uma mensagem curta dizendo ao cliente que vai confirmar e já retorna. Em "duvida" escreva a pergunta objetiva para o atendente (ex.: "Qual o preço do bronzeamento a jato com hidratação?").
 - "transferir": o cliente pede para falar com uma pessoa, reclama, tem um problema com pedido ou pagamento, ou o assunto exige um humano. Em "resposta" avise que um atendente vai continuar a conversa. "duvida" vazia.
 ${brain.instructions?.trim() ? `\nORIENTAÇÕES DO DONO DO NEGÓCIO (siga sempre):\n${brain.instructions.trim()}\n` : ''}
+${extraInfo}
 BASE DE CONHECIMENTO:
 ${brain.knowledge?.trim() || '(ainda vazia: use "perguntar_atendente" para qualquer informação sobre o negócio)'}`;
 }
@@ -414,7 +416,8 @@ function historyOf(contactId, extra = null) {
 async function decide(userId, brain, contactId, extra = null) {
   const messages = historyOf(contactId, extra);
   if (!messages.length || messages[messages.length - 1].role !== 'user') return null; // já foi respondido
-  return ask({ system: replySystem(userId, brain), messages, maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
+  const info = await cnpjContext(userId, contactId).catch((e) => (console.warn('[ia] cnpj:', e.message), ''));
+  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
 }
 
 /** Avisa uma vez quando os créditos da IA acabam. */
