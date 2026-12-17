@@ -4,9 +4,13 @@ import { db } from './db.js';
 import { publish } from './events.js';
 import { parseTags, addTags, ensureTags } from './leads.js';
 import { startFlow } from './flowEngine.js';
+import { checkOrder, trackingReady, validCode, stageChanged } from './tracking.js';
 
-export const STATUSES = ['pending', 'abandoned', 'paid', 'canceled', 'refunded'];
-export const STATUS_LABEL = { pending: 'Pendente', abandoned: 'Carrinho abandonado', paid: 'Pago', canceled: 'Cancelado', refunded: 'Reembolsado' };
+// refused = pagamento recusado; defaulted = inadimplente/frustrado (recebeu e não pagou, ou a encomenda voltou).
+export const STATUSES = ['pending', 'abandoned', 'paid', 'refused', 'defaulted', 'canceled', 'refunded'];
+export const STATUS_LABEL = { pending: 'Pendente', abandoned: 'Carrinho abandonado', paid: 'Pago', refused: 'Pagamento recusado', defaulted: 'Inadimplente/Frustrado', canceled: 'Cancelado', refunded: 'Reembolsado' };
+// Situação da entrega que alguns checkouts (pagamento na entrega / After Pay) mandam no próprio aviso.
+export const DELIVERY = ['in_transit', 'out_for_delivery', 'pickup', 'delivered'];
 
 // ---------- leitura do que o checkout mandou ----------
 const plain = (v) =>
@@ -63,9 +67,25 @@ export function mapStatus(...values) {
     if (!v) continue;
     if (/refund|reembols|chargeback|charged_back|estorn|devolv/.test(v)) return 'refunded';
     if (/abandon|out_of_shopping_cart|carrinho|cart_/.test(v)) return 'abandoned';
-    if (/cancel|refus|recusad|expir|declin|fail|negad|protest|denied|voided/.test(v)) return 'canceled';
+    if (/frustrad|inadimpl|nao_pag|nao pag|unpaid|default/.test(v)) return 'defaulted';
+    if (/refus|recusad|declin|fail|negad|denied|reprovad|rejeit|rejected/.test(v)) return 'refused';
+    if (/cancel|expir|protest|voided/.test(v)) return 'canceled';
     if (/approv|aprovad|paid|pago|paga\b|complet|succe|confirm|settled|conclu/.test(v)) return 'paid';
-    if (/pend|wait|aguard|billet|boleto|process|created|gerad|open|aberta|delayed|analysis|analise/.test(v)) return 'pending';
+    if (/pend|wait|aguard|billet|boleto|process|created|criad|gerad|open|aberta|delayed|analysis|analise|agend|schedul/.test(v)) return 'pending';
+    if (deliveryOf(v)) return 'pending';
+  }
+  return null;
+}
+
+/** Etapa da entrega escrita na situação do aviso ("Em trânsito", "Saiu para entrega"...). */
+export function deliveryOf(...values) {
+  for (const raw of values) {
+    const v = plain(raw);
+    if (!v) continue;
+    if (/saiu|out_for_delivery|out for delivery|em rota/.test(v)) return 'out_for_delivery';
+    if (/retirad|pickup|pick_up|agencia/.test(v)) return 'pickup';
+    if (/entregue|delivered/.test(v)) return 'delivered';
+    if (/transit|transito|enviad|shipped|postad|despachad|expedid/.test(v)) return 'in_transit';
   }
   return null;
 }
@@ -127,6 +147,12 @@ export function parseOrder(body) {
     val(['mobile', 'checkout_phone', 'cellphone', 'cus_cel', 'client_cel', 'client_phone', 'whatsapp', 'celular', 'phone_number', 'phone', 'telefone', 'cus_tel'], PERSON)
   );
   const product = val(['product_name', 'product.name', 'offer_name', 'plan_name', 'produto', 'item_name', 'product.title', 'title']);
+  const event = val(['webhook_event_type', 'event', 'trigger', 'event_type']);
+  const code = String(val(['tracking_code', 'trans_tracking_code', 'trans_tracking', 'codigo_rastreio', 'cod_rastreio', 'rastreio', 'tracking_number', 'shipping_tracking_code', 'tracking']) || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const link = val(['checkout_url', 'checkout_link', 'link_checkout', 'url_checkout', 'payment_url', 'payment_link', 'link_pagamento', 'billet_url', 'boleto_url', 'pix_url', 'trans_url']);
+  const plan = val(['plan_name', 'plan.name', 'offer_name', 'plano']);
   const method = val(['payment_method', 'payment.type', 'payment_type', 'trans_paymentmethod', 'trans_payment', 'forma_pagamento', 'method']);
   let externalId = val(['order_id', 'purchase.transaction', 'transaction', 'trans_cod', 'trans_key', 'transaction_id', 'sale_code', 'order_ref', 'order_code', 'code', 'id']);
   if (!externalId) {
@@ -144,6 +170,10 @@ export function parseOrder(body) {
     customer_email: String(email || '').slice(0, 160).toLowerCase(),
     customer_phone: phone,
     payment_method: String(method || '').slice(0, 40),
+    plan: String(plan && plan !== product ? plan : '').slice(0, 120),
+    checkout_url: /^https?:\/\//i.test(String(link || '')) ? String(link).slice(0, 600) : '',
+    tracking_code: validCode(code) ? code : '',
+    delivery: deliveryOf(event, rawStatus),
     // Rastreio do anúncio: as plataformas mandam utm_* (às vezes dentro de "tracking"); src/sck viram campanha/conteúdo.
     utm_source: String(val(['utm_source', 'tracking.utm_source']) || '').slice(0, 200),
     utm_medium: String(val(['utm_medium', 'tracking.utm_medium']) || '').slice(0, 200),
@@ -197,6 +227,7 @@ export function upsertOrder(userId, data) {
          product = COALESCE(NULLIF(?, ''), product), customer_name = COALESCE(NULLIF(?, ''), customer_name),
          customer_email = COALESCE(NULLIF(?, ''), customer_email), customer_phone = COALESCE(NULLIF(?, ''), customer_phone),
          payment_method = COALESCE(NULLIF(?, ''), payment_method), contact_id = COALESCE(contact_id, ?),
+         plan = COALESCE(NULLIF(?, ''), plan), checkout_url = COALESCE(NULLIF(?, ''), checkout_url),
          webhook_id = COALESCE(webhook_id, ?), updated_at = datetime('now'),
          utm_source = COALESCE(NULLIF(?, ''), utm_source), utm_medium = COALESCE(NULLIF(?, ''), utm_medium),
          utm_campaign = COALESCE(NULLIF(?, ''), utm_campaign), utm_content = COALESCE(NULLIF(?, ''), utm_content),
@@ -213,6 +244,8 @@ export function upsertOrder(userId, data) {
       data.customer_phone || '',
       data.payment_method || '',
       data.contact_id || null,
+      data.plan || '',
+      data.checkout_url || '',
       data.webhook_id || null,
       data.utm_source || '',
       data.utm_medium || '',
@@ -222,6 +255,7 @@ export function upsertOrder(userId, data) {
       next,
       cur.id
     );
+    applyDelivery(cur.id, data);
     const order = getOrder(userId, cur.id);
     publish(userId, 'order', { order });
     return { order, previous: cur.status };
@@ -229,8 +263,8 @@ export function upsertOrder(userId, data) {
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO orders (user_id, contact_id, webhook_id, source, external_id, status, amount_cents, currency, product,
-         customer_name, customer_email, customer_phone, payment_method, utm_source, utm_medium, utm_campaign, utm_content, utm_term, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'paid' THEN datetime('now') END)`
+         customer_name, customer_email, customer_phone, payment_method, plan, checkout_url, utm_source, utm_medium, utm_campaign, utm_content, utm_term, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'paid' THEN datetime('now') END)`
     )
     .run(
       userId,
@@ -246,6 +280,8 @@ export function upsertOrder(userId, data) {
       data.customer_email || '',
       data.customer_phone || '',
       data.payment_method || '',
+      data.plan || '',
+      data.checkout_url || '',
       data.utm_source || '',
       data.utm_medium || '',
       data.utm_campaign || '',
@@ -253,9 +289,31 @@ export function upsertOrder(userId, data) {
       data.utm_term || '',
       status
     );
+  applyDelivery(lastInsertRowid, data);
   const order = getOrder(userId, lastInsertRowid);
   publish(userId, 'order', { order });
   return { order, previous: null };
+}
+
+/**
+ * Código de rastreio e etapa da entrega vindos do checkout. Com código, os Correios passam a mover o cartão sozinhos;
+ * sem código, a etapa escrita no aviso ("Em trânsito", "Entregue"...) é que move.
+ */
+function applyDelivery(orderId, data) {
+  const o = db.prepare('SELECT tracking_code, tracking_status FROM orders WHERE id = ?').get(orderId);
+  if (!o) return;
+  if (data.tracking_code && data.tracking_code !== o.tracking_code) {
+    db.prepare('DELETE FROM tracking_events WHERE order_id = ?').run(orderId);
+    db.prepare("UPDATE orders SET tracking_code = ?, tracking_status = ?, tracking_last = '', tracking_error = NULL, tracking_checked_at = NULL, tracking_added_at = datetime('now') WHERE id = ?")
+      .run(data.tracking_code, data.delivery || 'in_transit', orderId);
+    stageChanged(orderId);
+    if (trackingReady()) checkOrder(db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId), { quiet: true }).catch(() => {});
+    return;
+  }
+  if (data.delivery && DELIVERY.includes(data.delivery) && data.delivery !== o.tracking_status) {
+    db.prepare('UPDATE orders SET tracking_status = ? WHERE id = ?').run(data.delivery, orderId);
+    stageChanged(orderId);
+  }
 }
 
 /** Recebe o aviso de um checkout. Com dryRun só mostra o que seria registrado. */

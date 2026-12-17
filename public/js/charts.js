@@ -1,6 +1,6 @@
 // Gráficos simples em HTML (barras por dia e barras horizontais), com dica ao passar o mouse.
-import { esc } from './ui.js?v=202612170943';
-import { locale } from './i18n.js?v=202612170943';
+import { esc } from './ui.js?v=202612171026';
+import { locale } from './i18n.js?v=202612171026';
 
 // Cores das séries (validadas para daltonismo no fundo escuro do painel).
 export const SERIES = { green: '#3b82f6', blue: '#22d3ee' };
@@ -122,6 +122,8 @@ export const ORDER_STATUS = [
   { key: 'pending', label: 'Pendente', hint: 'Pix ou boleto gerado' },
   { key: 'abandoned', label: 'Carrinho abandonado', hint: 'Saiu sem pagar' },
   { key: 'paid', label: 'Pago', hint: 'Venda confirmada' },
-  { key: 'canceled', label: 'Cancelado', hint: 'Recusado ou expirado' },
+  { key: 'refused', label: 'Pagamento recusado', hint: 'Cartão ou Pix recusado' },
+  { key: 'defaulted', label: 'Inadimplente/Frustrado', hint: 'Recebeu e não pagou, ou voltou' },
+  { key: 'canceled', label: 'Cancelado', hint: 'Cancelado ou expirado' },
   { key: 'refunded', label: 'Reembolsado', hint: 'Devolvido ou chargeback' },
 ];

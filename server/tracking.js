@@ -32,8 +32,8 @@ db.exec('CREATE INDEX IF NOT EXISTS tracking_events_user ON tracking_events(user
   add('received_at TEXT'); // entregue e o dono confirmou que recebeu o pagamento (botão "Já recebi")
 }
 
-/** Pedidos lançados aqui (não vieram pago de um checkout) que chegaram na casa do cliente e falta receber. */
-export const TO_CHARGE = "o.webhook_id IS NULL AND o.tracking_code != '' AND o.tracking_status = 'delivered' AND o.received_at IS NULL AND o.status NOT IN ('canceled', 'refunded')";
+/** Pedidos que chegaram na casa do cliente e ainda não foram pagos (pagamento na entrega / After Pay): é hora de cobrar. */
+export const TO_CHARGE = "o.tracking_status = 'delivered' AND o.received_at IS NULL AND o.status = 'pending'";
 
 /** Aviso de todo dia: clientes que já receberam a encomenda e ainda não pagaram. Fechar esconde só até amanhã. */
 export function chargeAlerts(userId) {
@@ -48,6 +48,15 @@ export function chargeAlerts(userId) {
     text: `${rows.length === 1 ? 'Um cliente já recebeu a encomenda' : `${rows.length} clientes já receberam a encomenda`} e falta receber o pagamento${total ? ` (${money(total)})` : ''}: ${who}. Cobre hoje e clique em "Já recebi" no pedido.`,
   }];
 }
+
+// Quem quer saber quando a etapa da entrega muda (mensagens automáticas ao cliente, em orderNotify.js).
+let stageHook = null;
+export const setStageHook = (fn) => (stageHook = fn);
+export const stageChanged = (orderId) => {
+  try {
+    stageHook?.(orderId);
+  } catch {}
+};
 
 export const TRACK_LABEL = {
   posted: 'Postado', in_transit: 'Em trânsito', out_for_delivery: 'Saiu para entrega', pickup: 'Aguardando retirada',
@@ -242,9 +251,11 @@ export async function checkOrder(order, { quiet = false } = {}) {
     if (r.changes) fresh.push({ id: Number(r.lastInsertRowid), status: st, description: e.descricao, detail: e.detalhe, place: e.place, happened_at: e.at, seen });
   });
   const last = sorted[sorted.length - 1];
+  const before = db.prepare('SELECT tracking_status FROM orders WHERE id = ?').get(order.id)?.tracking_status;
   db.prepare(`UPDATE orders SET tracking_checked_at = datetime('now'), tracking_error = NULL,
       tracking_status = COALESCE(?, tracking_status), tracking_last = COALESCE(?, tracking_last), updated_at = CASE WHEN ? > 0 THEN datetime('now') ELSE updated_at END WHERE id = ?`)
     .run(last ? last.status || statusOf(last) : null, last ? [last.descricao, last.place].filter(Boolean).join(' · ') : null, fresh.length, order.id);
+  if (last && (last.status || statusOf(last)) !== before) stageChanged(order.id);
   if (fresh.length) {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id);
     const latest = fresh[fresh.length - 1];

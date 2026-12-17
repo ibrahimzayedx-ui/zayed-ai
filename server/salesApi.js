@@ -9,7 +9,8 @@ import { STATUSES, upsertOrder, getOrder, findOrCreateContact, normalizePhone, p
 import { publish } from './events.js';
 import { processCustom } from './inHooks.js';
 import { isSuper } from './billing.js';
-import { validCode, checkOrder, eventsOf, markSeen, trackingReady, correiosInfo, setCredentials, testCredentials, setTrack17, forgetCode, TRACK_LABEL } from './tracking.js';
+import { validCode, checkOrder, eventsOf, markSeen, trackingReady, correiosInfo, setCredentials, testCredentials, setTrack17, forgetCode, TRACK_LABEL, stageChanged } from './tracking.js';
+import { getOrderMsgs, setOrderMsgs, notifyStage, fillMessage, sentStages, STAGES } from './orderNotify.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -232,7 +233,7 @@ salesRouter.get('/metrics/flows/:id', wrap(async (req, res) => {
 }));
 
 // ---------- pedidos ----------
-const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_phone, w.name AS webhook_name
+const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_phone, c.tags AS contact_tags, w.name AS webhook_name
   FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id LEFT JOIN webhooks w ON w.id = o.webhook_id`;
 
 salesRouter.get('/orders', (req, res) => {
@@ -243,11 +244,15 @@ salesRouter.get('/orders', (req, res) => {
   const rows = db
     .prepare(
       `${ORDER_SELECT}
-        WHERE o.user_id = ? AND date(o.created_at, ?) BETWEEN ? AND ?
-          AND (o.product LIKE ? OR o.customer_name LIKE ? OR o.customer_email LIKE ? OR o.customer_phone LIKE ? OR o.external_id LIKE ?)
-        ORDER BY o.updated_at DESC LIMIT 1000`
+        WHERE o.user_id = ? AND (? = 1 OR date(o.created_at, ?) BETWEEN ? AND ?)
+          AND (o.product LIKE ? OR o.plan LIKE ? OR o.customer_name LIKE ? OR o.customer_email LIKE ? OR o.customer_phone LIKE ? OR o.external_id LIKE ? OR o.tracking_code LIKE ?)
+        ORDER BY o.updated_at DESC LIMIT 5000`
     )
-    .all(req.user.id, p.mod, p.from, p.to, q, q, q, q, q);
+    .all(req.user.id, req.query.all === '1' ? 1 : 0, p.mod, p.from, p.to, q, q, q, q, q, q, q);
+  // Mensagens já mandadas ao cliente em cada etapa (o cartão mostra o que falta mandar).
+  const sent = {};
+  for (const n of db.prepare('SELECT order_id, stage, auto, sent_at FROM order_notices WHERE user_id = ?').all(req.user.id)) (sent[n.order_id] ||= []).push(n);
+  for (const r of rows) r.notices = sent[r.id] || [];
   res.json({ period: p, orders: rows });
 });
 
@@ -284,14 +289,32 @@ salesRouter.patch('/orders/:id', wrap(async (req, res) => {
   const status = b.status !== undefined ? (STATUSES.includes(b.status) ? b.status : o.status) : o.status;
   const amount = b.amount !== undefined ? centsFrom(b.amount) : o.amount_cents;
   const product = b.product !== undefined ? String(b.product).slice(0, 200) : o.product;
+  // Etapa da entrega mudada à mão (arrastar para Em trânsito, Saiu para entrega...). Com código dos Correios, eles corrigem na próxima conferência.
+  const trk = b.tracking_status !== undefined && ['', 'in_transit', 'out_for_delivery', 'pickup', 'delivered'].includes(b.tracking_status) ? b.tracking_status : o.tracking_status;
   db.prepare(
-    `UPDATE orders SET status = ?, amount_cents = ?, product = ?, updated_at = datetime('now'),
+    `UPDATE orders SET status = ?, amount_cents = ?, product = ?, tracking_status = ?, updated_at = datetime('now'),
+       received_at = CASE WHEN ? = 'paid' THEN received_at ELSE NULL END,
        paid_at = CASE WHEN ? = 'paid' THEN COALESCE(paid_at, datetime('now')) ELSE NULL END
      WHERE id = ?`
-  ).run(status, amount, product, status, o.id);
+  ).run(status, amount, product, trk, status, status, o.id);
+  if (trk !== o.tracking_status) stageChanged(o.id);
   const order = db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id);
   publish(req.user.id, 'order', { order });
   res.json(order);
+}));
+
+// Mensagens prontas de cada etapa da entrega (rastreio, saiu para entrega, retirada, cobrança)
+salesRouter.get('/orders/messages', (req, res) => res.json(getOrderMsgs(req.user.id)));
+salesRouter.put('/orders/messages', wrap(async (req, res) => res.json(setOrderMsgs(req.user.id, req.body || {}))));
+// Texto da etapa já preenchido com os dados do cliente (para conferir antes de mandar)
+salesRouter.get('/orders/:id/message/:stage', wrap(async (req, res) => {
+  if (!STAGES.includes(req.params.stage)) throw fail(400, 'Etapa inválida.');
+  const o = db.prepare(`${ORDER_SELECT} WHERE o.id = ? AND o.user_id = ?`).get(req.params.id, req.user.id);
+  if (!o) throw fail(404, 'Pedido não encontrado.');
+  res.json({ text: fillMessage(getOrderMsgs(req.user.id)[req.params.stage].text, o), notices: sentStages(o.id) });
+}));
+salesRouter.post('/orders/:id/notify', wrap(async (req, res) => {
+  res.json(await notifyStage(req.user.id, Number(req.params.id), req.body?.stage, { text: req.body?.text || null, sentBy: req.member?.id || null }));
 }));
 
 // "Já recebi": o cliente pagou a encomenda que chegou. Sai da coluna Entregue e para de avisar. undo = desfazer.

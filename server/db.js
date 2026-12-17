@@ -198,6 +198,8 @@ addColumn('contacts', 'presence_at TEXT'); // quando o status mudou
 addColumn('contacts', 'last_seen TEXT'); // visto por último (UTC)
 // UTMs da venda (para juntar com as campanhas do Meta Ads)
 for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']) addColumn('orders', `${k} TEXT NOT NULL DEFAULT ''`);
+addColumn('orders', "plan TEXT NOT NULL DEFAULT ''"); // plano/oferta (ex.: 4 Meses)
+addColumn('orders', "checkout_url TEXT NOT NULL DEFAULT ''"); // link de pagamento do cliente (já preenchido)
 // Anúncio que trouxe o contato (clique para o WhatsApp): primeiro toque, para medir leads e vendas por criativo.
 addColumn('contacts', 'ad_id TEXT');
 addColumn('contacts', 'ad_title TEXT');
