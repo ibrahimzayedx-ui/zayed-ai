@@ -1,12 +1,14 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api, query } from '../api.js?v=202612170021';
+import { api, query, auth } from '../api.js?v=202612170030';
+// Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
+const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
 
 // Situação da entrega (Correios)
 const TRK = { posted: ['Postado', 'trk-posted'], in_transit: ['Em trânsito', 'trk-transit'], out_for_delivery: ['Saiu para entrega', 'trk-out'], pickup: ['Aguardando retirada', 'trk-pickup'], delivered: ['Entregue', 'trk-done'], issue: ['Problema na entrega', 'trk-issue'], returned: ['Devolvido', 'trk-issue'] };
 const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170021';
-import { periodPicker } from '../period.js?v=202612170021';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170021';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170030';
+import { periodPicker } from '../period.js?v=202612170030';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170030';
 
 export default {
   mount(root) {
@@ -57,7 +59,7 @@ export default {
           <p class="muted small">Acompanhamento automático dos Correios: cada movimentação atualiza aqui na hora e gera um aviso.</p></div>
           <button class="btn btn-sm" data-trk-new>${icon('plus')} Rastrear código</button></div>
         ${transit.length ? `<div class="tr-list">${transit.map(transitItem).join('')}</div>`
-          : `<div class="tr-empty muted small">${trkReady ? 'Nenhuma entrega sendo acompanhada. Clique em <b>Rastrear código</b> e cole o código dos Correios que você recebeu.' : 'O rastreio ainda não foi ativado nesta plataforma (Administração › Ajustes › Rastreio de encomendas).'}</div>`}`;
+          : `<div class="tr-empty muted small">${trkReady ? 'Nenhuma entrega sendo acompanhada. Clique em <b>Rastrear código</b> e cole o código dos Correios que você recebeu.' : `O rastreio ainda não foi ativado nesta plataforma.${activate()}`}</div>`}`;
     }
     async function loadTransit() {
       const r = await api('/tracking/active');
@@ -194,7 +196,7 @@ export default {
       if (!t.code) {
         box.innerHTML = `<div class="trk-head"><b>${icon('send')} Rastreio da entrega</b></div>
           ${t.ready ? `<div class="trk-add"><input class="input" id="trkCode" maxlength="20" placeholder="Código dos Correios, ex.: AB123456789BR" /><button type="button" class="btn btn-primary" id="trkGo">Rastrear</button></div>
-          <div class="hint">O Zayed AI confere sozinho e avisa você a cada movimentação da encomenda.</div>` : '<div class="muted small">O rastreio dos Correios ainda não foi ativado nesta plataforma.</div>'}`;
+          <div class="hint">O Zayed AI confere sozinho e avisa você a cada movimentação da encomenda.</div>` : `<div class="muted small">Aqui você cola o código de rastreio dos Correios do cliente e o sistema acompanha a entrega sozinho. O rastreio ainda não foi ativado nesta plataforma.${activate()}</div>`}`;
         const go = box.querySelector('#trkGo');
         if (go) {
           const send = async () => {
