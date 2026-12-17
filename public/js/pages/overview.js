@@ -1,10 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openMetaAds } from '../metaAds.js?v=202612170035';
-import { openExtensionModal } from '../extension.js?v=202612170035';
-import { api, auth, query } from '../api.js?v=202612170035';
-import { icon, esc, timeLabel, toast } from '../ui.js?v=202612170035';
-import { periodPicker, periodLabel } from '../period.js?v=202612170035';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612170035';
+import { openMetaAds } from '../metaAds.js?v=202612170039';
+import { openExtensionModal } from '../extension.js?v=202612170039';
+import { api, auth, query } from '../api.js?v=202612170039';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612170039';
+import { periodPicker, periodLabel } from '../period.js?v=202612170039';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612170039';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 
@@ -46,7 +46,7 @@ export default {
           <button data-tab="resumo">${icon('chart')} Resumo</button>
           <button data-tab="trafego">${icon('trend')} Tráfego pago · Facebook</button>
         </div>
-        <div id="period" class="period-row"></div>
+        <div class="period-row metrics-filters"><div id="period"></div><label class="num-select" id="connWrap">${icon('whatsapp')}<select class="input" id="conn" title="Qual número analisar"><option value="0">Todos os números</option></select></label></div>
         <div id="ov"><div class="loading">Carregando…</div></div>
       </div>`;
     const $ = (s) => root.querySelector(s);
@@ -57,7 +57,25 @@ export default {
     if (qs.get('meta')) history.replaceState(history.state, '', location.href.replace(/([?&])meta=[^&#]*(&msg=[^&#]*)?&?/, '$1').replace(/[?&](#|$)/, '$1'));
     if (qs.get('meta') === 'ok') setTimeout(() => openMetaAds(() => load().catch(showError)), 300);
     else if (qs.get('meta') === 'erro') setTimeout(() => toast(`Não deu para conectar o Facebook: ${qs.get('msg') || 'tente de novo.'}`, 'error'), 300);
-    const paintTabs = () => root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    // Qual número analisar (vale só para o Resumo; fica guardado para a próxima vez).
+    const CONN_KEY = 'zayed_overview_conn';
+    api('/connections').then((r) => {
+      const list = r.connections || [];
+      $('#conn').innerHTML += list.map((c) => `<option value="${c.id}">${esc(c.name)}${c.phone ? ` - ${esc(String(c.phone).slice(-4))}` : ''}</option>`).join('');
+      const saved = localStorage.getItem(CONN_KEY);
+      if (saved && list.some((c) => String(c.id) === saved)) {
+        $('#conn').value = saved;
+        if (tab === 'resumo') load().catch(showError);
+      }
+    }).catch(() => {});
+    $('#conn').onchange = () => {
+      localStorage.setItem(CONN_KEY, $('#conn').value);
+      load().catch(showError);
+    };
+    const paintTabs = () => {
+      root.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+      $('#connWrap').hidden = tab !== 'resumo';
+    };
     paintTabs();
     root.querySelector('#ovTabs').onclick = (e) => {
       const b = e.target.closest('[data-tab]');
@@ -484,11 +502,12 @@ export default {
 
     async function load() {
       if (tab === 'trafego') return loadTraffic();
-      const s = await api(`/stats/overview?${range.qs}`);
+      const conn = Number($('#conn').value) || 0;
+      const s = await api(`/stats/overview?${range.qs}&conn=${conn}`);
       const ads = null;
       const c = s.current;
       const p = s.previous;
-      $('#sub').textContent = `O resumo do seu negócio: ${periodLabel()}.`;
+      $('#sub').textContent = `O resumo do seu negócio: ${periodLabel()}${conn ? ` · número ${$('#conn').selectedOptions[0].textContent}` : ''}.`;
       const days = daysOf(s.period.from, s.period.to, s.daily);
       const ticket = c.sales ? Math.round(c.revenue / c.sales) : 0;
       const ticketPrev = p.sales ? Math.round(p.revenue / p.sales) : 0;

@@ -46,50 +46,59 @@ function period(q) {
   return { from, to, prevFrom, prevTo, days, mod: `${-tz} minutes` };
 }
 
-function periodStats(uid, from, to, mod) {
+/** Filtro por número do WhatsApp (0 = todos). O id é um número inteiro, por isso vai direto no SQL. */
+function connFilter(conn) {
+  const id = Math.max(0, Math.trunc(Number(conn) || 0));
+  if (!id) return { orders: '', o: '', c: '', contacts: '' };
+  const sub = `(SELECT id FROM contacts WHERE connection_id = ${id})`;
+  return { orders: ` AND contact_id IN ${sub}`, o: ` AND o.contact_id IN ${sub}`, c: ` AND c.connection_id = ${id}`, contacts: ` AND connection_id = ${id}` };
+}
+
+function periodStats(uid, from, to, mod, conn = 0) {
+  const F = connFilter(conn);
   const one = (sql, ...p) => Object.values(db.prepare(sql).get(...p))[0] || 0;
   const inRange = (col) => `date(${col}, ?) BETWEEN ? AND ?`;
   const r = [mod, from, to];
   return {
-    sales: one(`SELECT COUNT(*) FROM orders WHERE user_id = ? AND status = 'paid' AND ${inRange('paid_at')}`, uid, ...r),
-    revenue: one(`SELECT COALESCE(SUM(amount_cents), 0) FROM orders WHERE user_id = ? AND status = 'paid' AND ${inRange('paid_at')}`, uid, ...r),
+    sales: one(`SELECT COUNT(*) FROM orders WHERE user_id = ? AND status = 'paid' AND ${inRange('paid_at')}${F.orders}`, uid, ...r),
+    revenue: one(`SELECT COALESCE(SUM(amount_cents), 0) FROM orders WHERE user_id = ? AND status = 'paid' AND ${inRange('paid_at')}${F.orders}`, uid, ...r),
     buyers: one(
-      `SELECT COUNT(DISTINCT contact_id) FROM orders WHERE user_id = ? AND status = 'paid' AND contact_id IS NOT NULL AND ${inRange('paid_at')}`,
+      `SELECT COUNT(DISTINCT contact_id) FROM orders WHERE user_id = ? AND status = 'paid' AND contact_id IS NOT NULL AND ${inRange('paid_at')}${F.orders}`,
       uid,
       ...r
     ),
     soldConversations: one(
       `SELECT COUNT(DISTINCT o.contact_id) FROM orders o
-        WHERE o.user_id = ? AND o.status = 'paid' AND ${inRange('o.paid_at')}
+        WHERE o.user_id = ? AND o.status = 'paid' AND ${inRange('o.paid_at')}${F.o}
           AND EXISTS (SELECT 1 FROM messages m WHERE m.contact_id = o.contact_id AND m.direction = 'in')`,
       uid,
       ...r
     ),
     conversations: one(
       `SELECT COUNT(DISTINCT m.contact_id) FROM messages m JOIN contacts c ON c.id = m.contact_id
-        WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND ${inRange('m.created_at')}`,
+        WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND ${inRange('m.created_at')}${F.c}`,
       uid,
       ...r
     ),
-    leads: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND lead_at IS NOT NULL AND ${inRange('lead_at')}`, uid, ...r),
-    newContacts: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND ${inRange('created_at')}`, uid, ...r),
+    leads: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND lead_at IS NOT NULL AND ${inRange('lead_at')}${F.contacts}`, uid, ...r),
+    newContacts: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND ${inRange('created_at')}${F.contacts}`, uid, ...r),
     received: one(
-      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND ${inRange('m.created_at')}`,
+      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND ${inRange('m.created_at')}${F.c}`,
       uid,
       ...r
     ),
     sent: one(
-      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'out' AND ${inRange('m.created_at')}`,
+      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'out' AND ${inRange('m.created_at')}${F.c}`,
       uid,
       ...r
     ),
     automated: one(
-      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source = 'flow' AND ${inRange('m.created_at')}`,
+      `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.source = 'flow' AND ${inRange('m.created_at')}${F.c}`,
       uid,
       ...r
     ),
-    executions: one(`SELECT COUNT(*) FROM flow_executions WHERE user_id = ? AND ${inRange('started_at')}`, uid, ...r),
-    completed: one(`SELECT COUNT(*) FROM flow_executions WHERE user_id = ? AND status IN ('completed', 'handoff') AND ${inRange('started_at')}`, uid, ...r),
+    executions: one(`SELECT COUNT(*) FROM flow_executions WHERE user_id = ? AND ${inRange('started_at')}${F.orders}`, uid, ...r),
+    completed: one(`SELECT COUNT(*) FROM flow_executions WHERE user_id = ? AND status IN ('completed', 'handoff') AND ${inRange('started_at')}${F.orders}`, uid, ...r),
   };
 }
 
@@ -100,50 +109,52 @@ salesRouter.get('/stats/overview', (req, res) => {
   const uid = req.user.id;
   const p = period(req.query);
   const r = [p.mod, p.from, p.to];
+  const conn = Number(req.query.conn) || 0;
+  const F = connFilter(conn);
   const daily = db
     .prepare(
       `SELECT d AS day, SUM(rev) AS revenue, SUM(sales) AS sales, SUM(rin) AS received, SUM(rout) AS sent FROM (
          SELECT date(paid_at, ?) AS d, amount_cents AS rev, 1 AS sales, 0 AS rin, 0 AS rout
-           FROM orders WHERE user_id = ? AND status = 'paid' AND date(paid_at, ?) BETWEEN ? AND ?
+           FROM orders WHERE user_id = ? AND status = 'paid' AND date(paid_at, ?) BETWEEN ? AND ?${F.orders}
          UNION ALL
          SELECT date(m.created_at, ?), 0, 0, m.direction = 'in', m.direction = 'out'
            FROM messages m JOIN contacts c ON c.id = m.contact_id
-          WHERE m.user_id = ? AND c.is_test = 0 AND date(m.created_at, ?) BETWEEN ? AND ?
+          WHERE m.user_id = ? AND c.is_test = 0 AND date(m.created_at, ?) BETWEEN ? AND ?${F.c}
        ) GROUP BY d ORDER BY d`
     )
     .all(p.mod, uid, ...r, p.mod, uid, ...r);
   const sources = db
     .prepare(
       `SELECT source, COUNT(*) AS sales, SUM(amount_cents) AS revenue FROM orders
-        WHERE user_id = ? AND status = 'paid' AND date(paid_at, ?) BETWEEN ? AND ? GROUP BY source ORDER BY revenue DESC`
+        WHERE user_id = ? AND status = 'paid' AND date(paid_at, ?) BETWEEN ? AND ?${F.orders} GROUP BY source ORDER BY revenue DESC`
     )
     .all(uid, ...r);
   const products = db
     .prepare(
       `SELECT COALESCE(NULLIF(product, ''), 'Sem nome') AS product, COUNT(*) AS sales, SUM(amount_cents) AS revenue FROM orders
-        WHERE user_id = ? AND status = 'paid' AND date(paid_at, ?) BETWEEN ? AND ? GROUP BY 1 ORDER BY revenue DESC LIMIT 6`
+        WHERE user_id = ? AND status = 'paid' AND date(paid_at, ?) BETWEEN ? AND ?${F.orders} GROUP BY 1 ORDER BY revenue DESC LIMIT 6`
     )
     .all(uid, ...r);
   const recent = db
     .prepare(
       `SELECT o.*, c.name AS contact_name FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id
-        WHERE o.user_id = ? AND o.status = 'paid' ORDER BY o.paid_at DESC LIMIT 5`
+        WHERE o.user_id = ? AND o.status = 'paid'${F.o} ORDER BY o.paid_at DESC LIMIT 5`
     )
     .all(uid);
   const one = (sql) => Object.values(db.prepare(sql).get(uid))[0] || 0;
   res.json({
     period: p,
-    current: periodStats(uid, p.from, p.to, p.mod),
-    previous: periodStats(uid, p.prevFrom, p.prevTo, p.mod),
+    current: periodStats(uid, p.from, p.to, p.mod, conn),
+    previous: periodStats(uid, p.prevFrom, p.prevTo, p.mod, conn),
     daily,
     sources,
     products,
     recent,
     hasOrders: !!one('SELECT COUNT(*) FROM orders WHERE user_id = ?'),
     hasValuedTags: !!one('SELECT COUNT(*) FROM tags WHERE user_id = ? AND value_cents > 0'),
-    contacts: one('SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0'),
-    unread: one('SELECT COALESCE(SUM(unread), 0) FROM contacts WHERE user_id = ? AND is_test = 0'),
-    waiting: one('SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND in_service = 1 AND service_taken = 0'),
+    contacts: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0${F.contacts}`),
+    unread: one(`SELECT COALESCE(SUM(unread), 0) FROM contacts WHERE user_id = ? AND is_test = 0${F.contacts}`),
+    waiting: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND in_service = 1 AND service_taken = 0${F.contacts}`),
     activeFlows: one('SELECT COUNT(*) FROM flows WHERE user_id = ? AND active = 1 AND archived = 0'),
     whatsapp: wa.getStatus(uid),
   });
