@@ -1,9 +1,9 @@
 // Pedidos: quadro (pipeline) no modelo pagamento na entrega / After Pay. Cada pedido que chega pelo webhook entra no
 // quadro e se move sozinho quando o status muda (aviso do checkout ou rastreio dos Correios). Em cada etapa da entrega
 // há uma mensagem pronta para o cliente (rastreio, saiu para entrega, retirada, cobrança) — com um clique ou automática.
-import { api, query, auth } from '../api.js?v=202612171049';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612171049';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612171049';
+import { api, query, auth } from '../api.js?v=202612171106';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612171106';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612171106';
 
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
@@ -282,16 +282,23 @@ export default {
     }
     async function editMessages() {
       let m;
+      let al;
       try {
-        m = await api('/orders/messages');
+        [m, al] = await Promise.all([api('/orders/messages'), api('/orders/alerts')]);
       } catch (e) {
         return toast(e.message, 'error');
       }
       await modal({
         title: 'Mensagens de acompanhamento',
-        text: 'O texto que vai para o cliente em cada etapa da entrega. Ligue "Automático" para o Zayed AI mandar sozinho assim que o pedido chegar na etapa (uma vez por pedido).',
+        text: 'O texto que vai para o cliente em cada etapa da entrega. Com "Automático" ligado, o Zayed AI manda sozinho assim que o pedido chega na etapa (uma vez por pedido).',
         wide: true,
-        body: `${STAGES.map((s) => `<div class="field pb-msg">
+        body: `<div class="pb-admin">
+            <div class="pb-msg-h"><label>${icon('whatsapp')} Avisar você no WhatsApp a cada movimentação da entrega</label>
+              <label class="pb-auto"><span class="switch"><input type="checkbox" name="al_on" ${al.on ? 'checked' : ''} /><span></span></span> Ligado</label></div>
+            <input class="input" name="al_phone" inputmode="tel" placeholder="Seu celular com DDI e DDD, ex.: 5571999999999" value="${esc(al.phone || '')}" />
+            <div class="hint">Vai pelo seu número conectado: cliente, produto, código, a nova situação e se a mensagem já foi para o cliente. Use um celular diferente do número conectado.</div>
+          </div>
+          ${STAGES.map((s) => `<div class="field pb-msg">
             <div class="pb-msg-h"><label>${esc(s.label)} · ${esc(s.action)}</label>
               <label class="pb-auto"><span class="switch"><input type="checkbox" name="auto_${s.key}" ${m[s.key].auto ? 'checked' : ''} /><span></span></span> Automático</label></div>
             <textarea class="input" name="text_${s.key}" rows="4" maxlength="2000">${esc(m[s.key].text)}</textarea></div>`).join('')}
@@ -301,6 +308,7 @@ export default {
           const body = {};
           for (const s of STAGES) body[s.key] = { text: f[`text_${s.key}`].value, auto: f[`auto_${s.key}`].checked };
           await api('/orders/messages', { method: 'PUT', body });
+          await api('/orders/alerts', { method: 'PUT', body: { phone: f.al_phone.value, on: f.al_on.checked } });
           toast('Mensagens salvas.');
         },
       });

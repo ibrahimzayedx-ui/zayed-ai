@@ -52,6 +52,9 @@ export function chargeAlerts(userId) {
 // Quem quer saber quando a etapa da entrega muda (mensagens automáticas ao cliente, em orderNotify.js).
 let stageHook = null;
 export const setStageHook = (fn) => (stageHook = fn);
+// Movimentação nova do rastreio (para avisar o administrador no WhatsApp).
+let moveHook = null;
+export const setMoveHook = (fn) => (moveHook = fn);
 export const stageChanged = (orderId) => {
   try {
     stageHook?.(orderId);
@@ -259,6 +262,11 @@ export async function checkOrder(order, { quiet = false } = {}) {
   if (fresh.length) {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id);
     const latest = fresh[fresh.length - 1];
+    if (!latest.seen) {
+      try {
+        moveHook?.(o.id, latest);
+      } catch {}
+    }
     publish(order.user_id, 'tracking', { order_id: o.id, code, status: o.tracking_status, label: TRACK_LABEL[o.tracking_status], event: latest, notify: !latest.seen,
       customer: o.customer_name || o.customer_phone || 'Cliente' });
     publish(order.user_id, 'order', { order: { id: o.id, tracking_status: o.tracking_status, tracking_last: o.tracking_last, tracking_code: o.tracking_code, updated_at: o.updated_at } });

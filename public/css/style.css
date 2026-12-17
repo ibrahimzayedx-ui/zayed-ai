@@ -2145,3 +2145,25 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .fp-plan .icon { width: 11px; height: 11px; }
 .sf-steps { margin: 10px 0 12px 18px; display: grid; gap: 10px; }
 .sf-steps li span { display: block; font-size: 13px; margin-top: 2px; }
+
+/* Pop-up "Situação das entregas" ao entrar */
+.dp-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+.dp-chip { padding: 6px 11px; border-radius: 999px; font-size: 13px; background: rgba(255,255,255,.06); }
+.dp-chip b { font-size: 14px; margin-right: 3px; }
+.dp-chip.ok { background: rgba(34,197,94,.14); color: #86efac; }
+.dp-chip.warn { background: rgba(245,158,11,.14); color: #fcd34d; }
+.dp-chip.danger { background: rgba(239,68,68,.14); color: #fca5a5; }
+.dp-chip.info { background: rgba(59,130,246,.14); color: #93c5fd; }
+.dp-list { max-height: 52vh; overflow: auto; display: grid; gap: 6px; }
+.dp-row { display: grid; grid-template-columns: 10px minmax(0,1.3fr) minmax(0,1.6fr) 130px 70px; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; background: rgba(255,255,255,.035); }
+.dp-row > div { display: flex; flex-direction: column; min-width: 0; }
+.dp-row span.muted, .dp-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-row .muted { font-size: 12px; }
+.dp-dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; }
+.dp-dot.ok { background: #22c55e; } .dp-dot.warn { background: #f59e0b; } .dp-dot.danger { background: #ef4444; } .dp-dot.info { background: #3b82f6; }
+.dp-msg { font-size: 12px; color: #fca5a5; flex-direction: row !important; align-items: center; gap: 4px; }
+.dp-msg.ok { color: #86efac; }
+.pb-admin { padding: 12px 14px; margin-bottom: 14px; border-radius: 12px; background: rgba(34,197,94,.07); border: 1px solid rgba(34,197,94,.25); }
+.pb-admin label .icon { width: 15px; height: 15px; vertical-align: -3px; color: #4ade80; }
+.pb-admin .input { margin-top: 8px; }
+@media (max-width: 720px) { .dp-row { grid-template-columns: 10px 1fr; } .dp-row > :nth-child(n+3) { grid-column: 2; } }

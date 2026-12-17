@@ -10,7 +10,7 @@ import { publish } from './events.js';
 import { processCustom } from './inHooks.js';
 import { isSuper } from './billing.js';
 import { validCode, checkOrder, eventsOf, markSeen, trackingReady, correiosInfo, setCredentials, testCredentials, setTrack17, forgetCode, TRACK_LABEL, stageChanged } from './tracking.js';
-import { getOrderMsgs, setOrderMsgs, notifyStage, fillMessage, sentStages, STAGES } from './orderNotify.js';
+import { getOrderMsgs, setOrderMsgs, notifyStage, fillMessage, sentStages, STAGES, getAdminAlerts, setAdminAlerts, deliverySummary } from './orderNotify.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -306,6 +306,10 @@ salesRouter.patch('/orders/:id', wrap(async (req, res) => {
 // Mensagens prontas de cada etapa da entrega (rastreio, saiu para entrega, retirada, cobrança)
 salesRouter.get('/orders/messages', (req, res) => res.json(getOrderMsgs(req.user.id)));
 salesRouter.put('/orders/messages', wrap(async (req, res) => res.json(setOrderMsgs(req.user.id, req.body || {}))));
+// Avisos de entrega no WhatsApp do administrador e o resumo mostrado ao entrar no painel.
+salesRouter.get('/orders/alerts', (req, res) => res.json(getAdminAlerts(req.user.id)));
+salesRouter.put('/orders/alerts', wrap(async (req, res) => res.json(setAdminAlerts(req.user.id, req.body || {}))));
+salesRouter.get('/orders/delivery-summary', (req, res) => res.json(deliverySummary(req.user.id)));
 // Texto da etapa já preenchido com os dados do cliente (para conferir antes de mandar)
 salesRouter.get('/orders/:id/message/:stage', wrap(async (req, res) => {
   if (!STAGES.includes(req.params.stage)) throw fail(400, 'Etapa inválida.');
