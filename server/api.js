@@ -12,6 +12,7 @@ import { parseTags, joinTags, ensureTags, TAG_COLORS, getFields, cleanVarName, a
 import { recordTagSales } from './sales.js';
 import { requireFeature } from './billing.js';
 import { queueAvatars, AVATAR_DIR } from './avatars.js';
+import { salesFunnelFlows } from './funnelTemplate.js';
 
 /** Rotas sem login: só a leitura de fluxos compartilhados por link. */
 export const publicRouter = Router();
@@ -781,6 +782,14 @@ api.post('/flows/:id/duplicate', wrap(async (req, res) => {
   requireFeature(req.user.id, 'flows');
   const f = getFlow(req.user.id, req.params.id);
   res.status(201).json(insertFlow(req.user.id, `${f.name} (cópia)`.slice(0, 80), f.graph, f.folder));
+}));
+
+/** Funil de vendas pronto (plano Escala): cria as automações do funil como rascunho, na pasta "Funil de vendas". */
+api.post('/flows/sales-funnel', wrap(async (req, res) => {
+  requireFeature(req.user.id, 'flows');
+  requireFeature(req.user.id, 'sales_funnel');
+  const created = salesFunnelFlows().map((f) => insertFlow(req.user.id, f.name, f.graph, f.folder));
+  res.status(201).json({ created: created.map((f) => ({ id: f.id, name: f.name })) });
 }));
 
 /** Arquivo para baixar e importar em outra conta. */

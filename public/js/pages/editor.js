@@ -1,9 +1,9 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612171026';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612171026';
-import { mountPanel } from './flowsPanel.js?v=202612171026';
-import { openAiReport } from '../aiReport.js?v=202612171026';
-import { canUse } from '../plan.js?v=202612171026';
+import { api, auth, apiUrl } from '../api.js?v=202612171049';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612171049';
+import { mountPanel } from './flowsPanel.js?v=202612171049';
+import { openAiReport } from '../aiReport.js?v=202612171049';
+import { canUse } from '../plan.js?v=202612171049';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -109,7 +109,7 @@ function preview(node) {
       return d.text ? esc(d.text) : ph('Mensagem vazia');
     case 'media': {
       const m = refs.media.find((x) => x.id === d.media_id);
-      if (!m) return ph(d.missing ? 'Arquivo não veio na importação: escolha outro' : 'Escolha um arquivo');
+      if (!m) return ph(d.missing ? 'Arquivo não veio na importação: escolha outro' : d.hint ? `Escolha o arquivo: ${esc(d.hint)}` : 'Escolha um arquivo');
       return `${icon('paperclip', 'mini')} ${esc(m.original_name)}${d.as_voice ? note('enviado como gravação de voz') : d.caption ? `\n${esc(d.caption)}` : ''}`;
     }
     case 'tts': {

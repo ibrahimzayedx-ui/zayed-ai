@@ -1,6 +1,6 @@
 // Funções que dependem do plano da conta (Administração › Planos decide o que cada plano libera).
-import { auth } from './api.js?v=202612171026';
-import { icon } from './ui.js?v=202612171026';
+import { auth } from './api.js?v=202612171049';
+import { icon } from './ui.js?v=202612171049';
 
 export const FEATURE_LABEL = {
   flows: 'Fluxos de automação',
@@ -11,6 +11,7 @@ export const FEATURE_LABEL = {
   ai_voice: 'Vozes com IA',
   voice_clone: 'Clonagem de voz',
   ai_agent: 'Atendente com IA',
+  sales_funnel: 'Funil de vendas pronto',
 };
 
 /** A conta pode usar esta função? */

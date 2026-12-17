@@ -71,10 +71,11 @@ function recordMessage(userId, contact, direction, body, source, { mediaId = nul
   db.prepare(
     `UPDATE contacts
         SET last_message = ?, last_message_at = datetime('now'),
+            last_in_at = CASE WHEN ? = 'in' THEN datetime('now') ELSE last_in_at END,
             unread = CASE WHEN ? = 'in' THEN unread + 1 ELSE unread END,
             archived = CASE WHEN ? = 'in' THEN 0 ELSE archived END
       WHERE id = ?`
-  ).run(body.slice(0, 200), direction, direction, contact.id);
+  ).run(body.slice(0, 200), direction, direction, direction, contact.id);
 
   if (sentBy) db.prepare('UPDATE contacts SET last_agent = ?, assigned_to = ? WHERE id = ?').run(sentBy, sentBy, contact.id);
   const message = messageById(lastInsertRowid);

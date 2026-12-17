@@ -198,6 +198,23 @@ addColumn('contacts', 'presence_at TEXT'); // quando o status mudou
 addColumn('contacts', 'last_seen TEXT'); // visto por último (UTC)
 // UTMs da venda (para juntar com as campanhas do Meta Ads)
 for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']) addColumn('orders', `${k} TEXT NOT NULL DEFAULT ''`);
+// Fim do funil (automação concluída ou passada para a equipe) e última mensagem do cliente:
+// "voltou depois do funil" = mandou mensagem depois que o funil terminou (aviso e filtro do chat).
+{
+  const had = db.prepare('PRAGMA table_info(contacts)').all().some((c) => c.name === 'funnel_done_at');
+  addColumn('contacts', 'funnel_done_at TEXT');
+  addColumn('contacts', 'last_in_at TEXT');
+  if (!had) {
+    db.exec(`UPDATE contacts SET
+      funnel_done_at = (SELECT MAX(ended_at) FROM flow_executions e WHERE e.contact_id = contacts.id AND e.status IN ('completed', 'handoff')),
+      last_in_at = (SELECT MAX(created_at) FROM messages m WHERE m.contact_id = contacts.id AND m.direction = 'in')`);
+    // Funil que começou de novo depois de terminar ainda não terminou.
+    db.exec(`UPDATE contacts SET funnel_done_at = NULL WHERE funnel_done_at IS NOT NULL AND EXISTS
+      (SELECT 1 FROM flow_executions e WHERE e.contact_id = contacts.id AND e.started_at > contacts.funnel_done_at)`);
+  }
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_exec_contact ON flow_executions (contact_id)');
+addColumn('messages', 'transcript TEXT'); // texto do áudio (botão "Transcrever áudio")
 addColumn('orders', "plan TEXT NOT NULL DEFAULT ''"); // plano/oferta (ex.: 4 Meses)
 addColumn('orders', "checkout_url TEXT NOT NULL DEFAULT ''"); // link de pagamento do cliente (já preenchido)
 // Anúncio que trouxe o contato (clique para o WhatsApp): primeiro toque, para medir leads e vendas por criativo.

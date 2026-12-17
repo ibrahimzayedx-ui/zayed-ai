@@ -1,15 +1,16 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612171026';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612171026';
-import { dispatchFlow } from '../dispatch.js?v=202612171026';
-import { openSendPicker } from '../sendPicker.js?v=202612171026';
-import { openAiReport } from '../aiReport.js?v=202612171026';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612171026';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612171049';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612171049';
+import { dispatchFlow } from '../dispatch.js?v=202612171049';
+import { openSendPicker } from '../sendPicker.js?v=202612171049';
+import { openAiReport } from '../aiReport.js?v=202612171049';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612171049';
 
 const TABS = [
   ['all', 'Todas'],
   ['mine', 'Minhas'],
   ['unread', 'Não lidas'],
+  ['funnel', 'Voltou do funil'],
   ['waiting', 'Aguardando'],
   ['open', 'Em atendimento'],
   ['bot', 'Robô'],
@@ -21,6 +22,8 @@ const PERIODS = [
   ['7', 'Últimos 7 dias'],
   ['30', 'Últimos 30 dias'],
 ];
+// Terminou o funil (automação concluída ou passada para a equipe) e mandou mensagem depois: é hora de fechar a venda.
+const afterFunnel = (c) => !c.archived && !!c.funnel_done_at && !!c.last_in_at && c.last_in_at > c.funnel_done_at;
 const EDIT_WINDOW_MS = 15 * 60 * 1000;
 const NL = String.fromCharCode(10);
 
@@ -173,9 +176,11 @@ export default {
               <div class="search">${icon('search')}<input class="input" id="q" placeholder="Buscar por nome, telefone ou mensagem" /></div>
               <div class="notify-row">
                 ${icon('bell')}
+                <span class="notify-lbl">Avisar</span>
                 <select class="select select-sm" id="notifyMode" title="Quando avisar com som">
-                  <option value="return">quando o lead voltar</option><option value="all">a cada mensagem</option><option value="none">nunca</option>
+                  <option value="funnel">quando o lead voltar depois do funil</option><option value="return">quando o lead voltar</option><option value="all">a cada mensagem</option><option value="none">nunca</option>
                 </select>
+                <button class="btn btn-sm notify-on" id="notifyOn" hidden title="Deixe o navegador mostrar o aviso mesmo com o painel em outra aba">Ativar avisos</button>
                 <button class="btn btn-sm btn-icon notify-mute" id="mute" title="Som"></button>
               </div>
               <div class="chat-tabs" id="tabs"></div>
@@ -195,13 +200,35 @@ export default {
     const $ = (s) => root.querySelector(s);
     const wrap = $('#wrap');
 
+    // "Transcrever áudio": mostra o texto do áudio embaixo do player (cobra tokens só na primeira vez).
+    wrap.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-transcribe]');
+      if (!b || !contact) return;
+      const id = Number(b.dataset.transcribe);
+      b.disabled = true;
+      b.innerHTML = '<span class="spinner sm"></span> Transcrevendo…';
+      try {
+        const r = await api(`/chats/${contact.id}/messages/${id}/transcribe`, { method: 'POST' });
+        const i = messages.findIndex((x) => x.id === id);
+        if (i >= 0) {
+          messages[i] = { ...messages[i], transcript: r.transcript };
+          const el = $(`#m${id}`);
+          if (el) el.outerHTML = messageHtml(messages[i]);
+        }
+      } catch (err) {
+        toast(err.message, 'error');
+        b.disabled = false;
+        b.innerHTML = `${icon('file', 'mini')} Transcrever áudio`;
+      }
+    });
+
     // ---------- aviso sonoro de mensagens ----------
     const NKEY = 'zayed_notify';
     const np = (() => {
       try {
-        return { mode: 'return', muted: false, ...JSON.parse(localStorage.getItem(NKEY) || '{}') };
+        return { mode: 'funnel', muted: false, ...JSON.parse(localStorage.getItem(NKEY) || '{}') };
       } catch {
-        return { mode: 'return', muted: false };
+        return { mode: 'funnel', muted: false };
       }
     })();
     // O som só pode ser ligado quando há aviso ("quando o lead voltar" ou "a cada mensagem").
@@ -212,6 +239,7 @@ export default {
       $('#mute').innerHTML = icon(silent ? 'bellOff' : 'bell');
       $('#mute').classList.toggle('on', silent);
       $('#mute').disabled = off;
+      $('#notifyOn').hidden = off || !('Notification' in window) || Notification.permission === 'granted';
       $('#mute').title = off ? 'Escolha quando avisar para poder ligar o som'
         : np.muted ? 'Som desligado (clique para ligar)' : 'Som ligado (clique para silenciar)';
       localStorage.setItem(NKEY, JSON.stringify(np));
@@ -223,6 +251,13 @@ export default {
       paintNotify();
       if (np.mode !== 'none' && !np.muted) beep();
       if (np.mode !== 'none' && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    };
+    $('#notifyOn').onclick = async () => {
+      try {
+        const r = await Notification.requestPermission();
+        toast(r === 'granted' ? 'Avisos ativados. O navegador avisa mesmo com o painel em outra aba.' : 'O navegador bloqueou os avisos. Libere nas permissões do site (cadeado ao lado do endereço).', r === 'granted' ? 'ok' : 'error');
+      } catch {}
+      paintNotify();
     };
     $('#mute').onclick = () => {
       if (np.mode === 'none') return;
@@ -272,6 +307,7 @@ export default {
       const prev = known?.last_message_at ? parseDate(known.last_message_at) : null;
       const back = !known || !prev || Date.now() - prev.getTime() > 60 * 60 * 1000;
       if (np.mode === 'return' && !back) return;
+      if (np.mode === 'funnel' && !afterFunnel(c)) return;
       if (!np.muted) beep();
       if ('Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) {
         try {
@@ -296,6 +332,7 @@ export default {
       if (c.archived) return false;
       if (tab === 'mine') return c.assigned_to === me;
       if (tab === 'unread') return c.unread > 0;
+      if (tab === 'funnel') return afterFunnel(c);
       if (tab === 'waiting' || tab === 'open') return stageOf(c) === tab;
       if (tab === 'bot') return stageOf(c) === 'bot';
       return true;
@@ -397,7 +434,10 @@ export default {
         const who = m.direction === 'in' && contact
           ? `<span class="avatar audio-av">${esc(initials(contactName(contact)))}${avatarImg(contact)}<span class="audio-mic">${icon('mic')}</span></span>`
           : '';
-        return `<div class="msg-voice">${who}<audio class="msg-audio" src="${url}" controls preload="metadata"></audio></div>`;
+        const tr = m.transcript
+          ? `<div class="msg-transcript">${icon('file', 'mini')}<span>${esc(m.transcript)}</span></div>`
+          : `<button type="button" class="msg-transcribe" data-transcribe="${m.id}">${icon('file', 'mini')} Transcrever áudio</button>`;
+        return `<div class="msg-voice">${who}<audio class="msg-audio" src="${url}" controls preload="metadata"></audio></div>${tr}`;
       }
       return `<a class="msg-file" href="${url}" target="_blank" rel="noopener">${icon('file')}<span>${esc(md.original_name)}</span><small>${Math.max(1, Math.round(md.size / 1024))} KB</small></a>`;
     }

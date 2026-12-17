@@ -1,8 +1,9 @@
 // Painel de automações (coluna ao lado do menu): busca, adicionar, importar, fluxos padrão e pastas.
 // Usado na lista de automações e no editor, como nos dois prints.
-import { api } from '../api.js?v=202612171026';
-import { icon, esc, toast, modal } from '../ui.js?v=202612171026';
-import { locale } from '../i18n.js?v=202612171026';
+import { api } from '../api.js?v=202612171049';
+import { icon, esc, toast, modal } from '../ui.js?v=202612171049';
+import { locale } from '../i18n.js?v=202612171049';
+import { canUse } from '../plan.js?v=202612171049';
 
 const KEY = 'zayed_flow_panel';
 const prefs = () => {
@@ -77,6 +78,40 @@ export async function importFlow(ctx, flows, reload) {
   await pending;
 }
 
+/** Funil de vendas pronto (plano Escala): cria o funil de 4 etapas e os fluxos de endereço e declaração. */
+export async function salesFunnel(ctx, reload) {
+  if (!canUse('sales_funnel')) {
+    const go = await modal({
+      title: 'Funil de vendas pronto',
+      body: `<p>O funil de vendas pronto é do <b>plano Escala</b>: as 4 etapas da venda pós-paga (avaliação, como funciona, depoimentos e oferta) já montadas, mais os fluxos de pedir o endereço e a declaração de compra.</p>
+        <p class="muted">Mude para o Escala para criar o funil com um clique.</p>`,
+      confirm: 'Ver planos',
+    });
+    if (go) ctx.navigate('/app/configuracoes/assinatura');
+    return;
+  }
+  const ok = await modal({
+    title: 'Funil de vendas pronto',
+    wide: true,
+    body: `<p>Vamos criar 3 automações na pasta <b>Funil de vendas</b>, como rascunho:</p>
+      <ol class="sf-steps">
+        <li><b>Funil de vendas (4 etapas)</b>: começa quando alguém chama pela primeira vez (anúncio).
+          <span class="muted">1. Avaliação · 2. Como funciona · 3. Depoimentos · 4. Oferta. Cada etapa termina numa pergunta e só segue quando o cliente responde.</span></li>
+        <li><b>Me envie seu endereço</b>: dispare pelo chat quando o cliente escolher o tratamento.</li>
+        <li><b>Declaração de compra pós-paga</b>: dispare pelo chat para o cliente confirmar o pedido.</li>
+      </ol>
+      <p class="hint">Os blocos de áudio e imagem chegam vazios, com a dica do que colocar: suba os seus arquivos, ajuste os textos e preços e ative. Quando o cliente responde depois da oferta, a conversa aparece em "Voltou do funil" no chat.</p>`,
+    confirm: 'Criar funil',
+    onConfirm: () => api('/flows/sales-funnel', { method: 'POST' }),
+  });
+  if (!ok) return;
+  toast('Funil de vendas criado. Suba os áudios e imagens e ative.');
+  await reload?.();
+  const flows = await api('/flows');
+  const main = flows.filter((f) => f.name === 'Funil de vendas (4 etapas)').sort((a, b) => b.id - a.id)[0];
+  if (main) ctx.navigate(`/app/automacoes/${main.id}`);
+}
+
 /**
  * Monta o painel em `el`. opts: { ctx, activeId, onFilter(), onChange(flows) }.
  * Devolve { reload(), flows() }.
@@ -102,6 +137,7 @@ export function mountPanel(el, { ctx, activeId = null, onFilter, onChange, defau
           <button class="fp-power ${panelState.onlyActive ? 'on' : ''}" data-only-active title="${panelState.onlyActive ? 'Mostrando só as ativas' : 'Mostrar só as ativas'}">${icon('power')}</button></div>
         <button class="btn btn-primary btn-block fp-add" data-add>${icon('plus')} Adicionar automação</button>
         <button class="btn btn-block fp-import" data-import>${icon('download')} Importar fluxo</button>
+        <button class="btn btn-block fp-funnel" data-funnel>${icon('trend')} Funil de vendas pronto${canUse('sales_funnel') ? '' : ` <span class="fp-plan">${icon('lock', 'mini')} Escala</span>`}</button>
         <a class="fp-defaults ${defaultsPage ? 'on' : ''}" href="/app/automacoes/padrao" data-link>${icon('star')} <span>Fluxos padrão</span></a>
         <div class="fp-tree">
           ${groups.map((g) => {
@@ -140,6 +176,7 @@ export function mountPanel(el, { ctx, activeId = null, onFilter, onChange, defau
     }
     if (t.closest('[data-add]')) return createFlow(ctx, flows);
     if (t.closest('[data-import]')) return importFlow(ctx, flows, reload);
+    if (t.closest('[data-funnel]')) return salesFunnel(ctx, reload);
     if (t.closest('[data-only-active]')) {
       panelState.onlyActive = !panelState.onlyActive;
       draw();

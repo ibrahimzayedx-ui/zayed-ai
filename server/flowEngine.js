@@ -704,6 +704,10 @@ async function processMessage(userId, contact, text, { testFlowId, isNew } = {})
 
   const flow = testFlow || forced || pickFlow(userId, text, { isNew, connectionId: contact.connection_id });
   if (!flow) return;
+  // Fluxo de "primeira mensagem" roda uma única vez por pessoa, mesmo sendo o padrão do número
+  // (ex.: o funil de vendas termina na oferta; a resposta do cliente vai para a equipe, não recomeça o funil).
+  if (!testFlow && trigger(startNode(parseGraph(flow))) === 'new_contact' &&
+      db.prepare('SELECT 1 FROM flow_executions WHERE contact_id = ? AND flow_id = ? LIMIT 1').get(contact.id, flow.id)) return;
   const ctx = contextFor(userId, contact, flow, !!testFlow);
   await execute(ctx, startNode(ctx.graph));
 }

@@ -9,6 +9,8 @@ export function execStart(ctx) {
     .prepare('INSERT INTO flow_executions (user_id, flow_id, contact_id) VALUES (?, ?, ?)')
     .run(ctx.userId, ctx.flow.id, ctx.contact.id);
   ctx.execId = Number(lastInsertRowid);
+  // Começou um funil de novo: ele ainda não terminou para este contato.
+  db.prepare('UPDATE contacts SET funnel_done_at = NULL WHERE id = ?').run(ctx.contact.id);
   return ctx.execId;
 }
 
@@ -43,6 +45,9 @@ export function execSet(execId, status, error = null) {
             ended_at = CASE WHEN ? THEN datetime('now') ELSE NULL END
       WHERE id = ?`
   ).run(status, error, FINAL.includes(status) ? 1 : 0, execId);
+  // Chegou ao fim do funil (ou foi passado para a equipe): marca no contato.
+  if (status === 'completed' || status === 'handoff')
+    db.prepare("UPDATE contacts SET funnel_done_at = datetime('now') WHERE id = (SELECT contact_id FROM flow_executions WHERE id = ?)").run(execId);
 }
 
 /** O fluxo parou sem terminar (pausado, recomeçou, sem resposta): só muda se ainda estava aberto. */

@@ -331,8 +331,9 @@ voiceRouter.get('/admin/voice-report', superOnly, wrap(async (req, res) => {
   const tp = tokenPrice(p);
   const byMonth = {};
   for (const r of months) {
-    const m = (byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, zayedvoz_chars: 0, clones: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 });
+    const m = (byMonth[r.month] ||= { month: r.month, eleven_chars: 0, minimax_chars: 0, zayedvoz_chars: 0, clones: 0, stt_seconds: 0, tokens: 0, cost: 0, packs_cents: 0, packs: 0 });
     if (r.kind === 'clone') m.clones += r.uses;
+    else if (r.kind === 'stt') m.stt_seconds += r.units; // transcrição: segundos de áudio
     else m[r.provider === 'minimax' ? 'minimax_chars' : r.provider === 'zayedvoz' ? 'zayedvoz_chars' : 'eleven_chars'] += r.units;
     m.tokens += r.tokens;
     m.cost += r.cost;
@@ -534,4 +535,54 @@ voiceRouter.post('/voices/:id/preview', adminOnly, wrap(async (req, res) => {
   const m = db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId);
   res.set('Content-Type', 'audio/mpeg');
   res.sendFile(path.join(MEDIA_DIR, m.file));
+}));
+
+// ---------- transcrever áudio do chat (ElevenLabs Scribe, com a chave da plataforma) ----------
+// Cobra em tokens por minuto de áudio (o dono da plataforma não gasta). O texto fica guardado na mensagem:
+// abrir de novo não cobra outra vez.
+const STT_TOKENS_MIN = Math.max(1, Number(process.env.STT_TOKENS_MIN) || 60);
+const STT_COST_HOUR = Number(process.env.STT_COST_HOUR_BRL) || 2.4; // custo real aproximado (R$ por hora de áudio)
+const sttTokens = (seconds) => Math.max(10, Math.ceil((seconds / 60) * STT_TOKENS_MIN));
+
+export async function transcribeMessage(userId, contactId, messageId) {
+  const m = db.prepare('SELECT * FROM messages WHERE id = ? AND contact_id = ? AND user_id = ?').get(messageId, contactId, userId);
+  if (!m) throw fail(404, 'Mensagem não encontrada.');
+  if (m.transcript) return { transcript: m.transcript, tokens: 0 };
+  const md = m.media_id && db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(m.media_id, userId);
+  if (!md || !String(md.mime).startsWith('audio/')) throw fail(400, 'Esta mensagem não é um áudio.');
+  const file = path.join(MEDIA_DIR, md.file);
+  if (!fs.existsSync(file)) throw fail(404, 'O arquivo deste áudio não está mais no servidor.');
+  // Estimativa antes (áudio do WhatsApp ≈ 2 KB por segundo) para não começar sem saldo.
+  canSpend(userId, sttTokens(md.size / 2000), 'a transcrição de áudio', { needVoice: false });
+  let text;
+  let seconds;
+  if (FAKE()) {
+    text = 'Transcrição de teste: olá, eu queria saber se o produto funciona mesmo e quanto tempo demora para chegar.';
+    seconds = Math.max(3, Math.round(md.size / 2000));
+  } else {
+    const form = new FormData();
+    form.append('model_id', 'scribe_v1');
+    form.append('language_code', 'por');
+    form.append('tag_audio_events', 'false');
+    form.append('file', new Blob([fs.readFileSync(file)], { type: md.mime }), md.original_name || 'audio.ogg');
+    const r = await eleven(userId, '/speech-to-text', { method: 'POST', body: form });
+    const j = await r.json().catch(() => ({}));
+    text = String(j.text || '').trim();
+    const words = Array.isArray(j.words) ? j.words : [];
+    seconds = Math.max(1, Math.round(words.length ? Number(words[words.length - 1].end) || 0 : md.size / 2000));
+  }
+  if (!text) text = '(áudio sem fala)';
+  const tokens = sttTokens(seconds);
+  spendTokens(userId, tokens, 'stt', `Transcrição de áudio (${seconds} s)`, { needVoice: false });
+  const charged = billingState(userId)?.unlimited ? 0 : tokens;
+  db.prepare('INSERT INTO voice_usage (user_id, provider, kind, units, tokens, cost) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(userId, 'eleven', 'stt', seconds, charged, (seconds / 3600) * STT_COST_HOUR);
+  db.prepare('UPDATE messages SET transcript = ? WHERE id = ?').run(text.slice(0, 8000), m.id);
+  return { transcript: text, tokens: charged };
+}
+
+voiceRouter.post('/chats/:cid/messages/:mid/transcribe', wrap(async (req, res) => {
+  const c = db.prepare('SELECT id, assigned_to FROM contacts WHERE id = ? AND user_id = ?').get(req.params.cid, req.user.id);
+  if (!c) throw fail(404, 'Conversa não encontrada.');
+  res.json(await transcribeMessage(req.user.id, c.id, Number(req.params.mid)));
 }));

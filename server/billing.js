@@ -111,6 +111,14 @@ if (!db.prepare("SELECT 1 FROM app_migrations WHERE name = 'essencial_sem_ia'").
   }
   db.prepare("INSERT INTO app_migrations (name) VALUES ('essencial_sem_ia')").run();
 }
+// Uma vez só: o Funil de vendas pronto é só do plano Escala. O administrador pode liberar em outros pelo painel.
+if (!db.prepare("SELECT 1 FROM app_migrations WHERE name = 'funil_so_escala'").get()) {
+  for (const p of db.prepare("SELECT id, blocked FROM plans WHERE lower(name) NOT LIKE 'escala%'").all()) {
+    const off = String(p.blocked || '').split(',').filter(Boolean);
+    if (!off.includes('sales_funnel')) db.prepare('UPDATE plans SET blocked = ? WHERE id = ?').run([...off, 'sales_funnel'].join(','), p.id);
+  }
+  db.prepare("INSERT INTO app_migrations (name) VALUES ('funil_so_escala')").run();
+}
 // Plano anual começa com 2 meses grátis (10x o mensal); o administrador muda pelo painel.
 if (annualNew) db.exec('UPDATE plans SET annual_price_cents = price_cents * 10 WHERE days = 30');
 const PACKS = [[10000, 1666, 0], [25000, 4166, 0], [50000, 8332, 0], [100000, 16663, 1], [150000, 24995, 0], [200000, 33330, 0],
@@ -249,6 +257,7 @@ export const PLAN_FEATURES = {
   ai_voice: 'Vozes com IA',
   voice_clone: 'Clonagem de voz',
   ai_agent: 'Atendente com IA',
+  sales_funnel: 'Funil de vendas pronto',
 };
 const ALL_FEATURES = Object.fromEntries(Object.keys(PLAN_FEATURES).map((k) => [k, true]));
 const planFeatureMap = (p) => {
