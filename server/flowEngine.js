@@ -38,7 +38,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS handoff_waits (
   phase INTEGER NOT NULL DEFAULT 1, due_at TEXT, text TEXT NOT NULL DEFAULT ''
 )`);
 export const HANDOFF_AI_TEXT = '{{primeiro_nome}}, já já alguém da equipe vai falar com você! 😊 Enquanto isso, se quiser, pode me perguntar qualquer dúvida que eu te respondo agora.';
-const HANDOFF_AI_ORIENT = 'Uma pessoa da equipe já foi chamada para falar com o cliente, e ele já foi avisado disso. Enquanto isso, responda as dúvidas dele com a base, com naturalidade. NÃO repita que a equipe vai falar com ele: só toque nesse assunto de novo se ele perguntar quando vai ser atendido ou insistir em falar com uma pessoa (sem prometer horário).';
+const HANDOFF_AI_ORIENT = 'Uma pessoa da equipe já foi chamada para falar com o cliente, e ele já foi avisado disso. Enquanto isso, responda as dúvidas dele com a base, com naturalidade. Se ele pedir a tabela de preços (varejo, ou atacado quando as regras deixarem), mande você mesmo, sem esperar a equipe. NÃO repita que a equipe vai falar com ele: só toque nesse assunto de novo se ele perguntar quando vai ser atendido ou insistir em falar com uma pessoa (sem prometer horário).';
 
 const MAX_STEPS = 80;
 const INLINE_WAIT_SECONDS = 20; // pausas até isso rodam na hora; maiores ficam agendadas
@@ -634,9 +634,30 @@ async function handoffDue(w) {
 
 const handoffTimers = new Map();
 /** Cliente mandou mensagem enquanto espera a equipe: a IA responde (se a equipe ainda não assumiu). */
-function handoffMessage(userId, contact) {
+const TABLE_ASK = /tabela|lista de pre[cç]os?|cat[aá]logo|\bpre[cç]os\b|\bvalores\b/i;
+const TABLE_ORIENT = 'O cliente está esperando alguém da equipe, que ainda não assumiu a conversa. Ele pediu a tabela de preços: mande você mesmo a tabela que ele pode receber (varejo/cliente final; atacado só quando as regras deixarem), com naturalidade e sem repetir que a equipe vai falar com ele.';
+
+/** Esperando a equipe e o cliente pediu a tabela de preços: a IA manda, se ninguém da equipe assumiu nem respondeu há pouco. */
+function tableWhileWaiting(userId, contact, text) {
+  if (!TABLE_ASK.test(String(text || '')) || contact.service_taken || !aiReady(userId, contact)) return;
+  const cn = contact.connection_id ? db.prepare('SELECT paused, wa_ai FROM connections WHERE id = ?').get(contact.connection_id) : null;
+  if (cn?.paused || cn?.wa_ai || !planActive(userId)) return;
+  const human = db.prepare("SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'out' AND source IN ('manual', 'phone') AND created_at > datetime('now', '-30 minutes') LIMIT 1").get(contact.id);
+  if (human) return;
+  clearTimeout(handoffTimers.get(contact.id));
+  handoffTimers.set(contact.id, setTimeout(() => {
+    handoffTimers.delete(contact.id);
+    enqueue(contact.id, async () => {
+      const c = db.prepare('SELECT * FROM contacts WHERE id = ?').get(contact.id);
+      if (!c?.bot_paused || c.service_taken) return;
+      await aiFlowReply(userId, c, { instructions: TABLE_ORIENT });
+    });
+  }, Number(process.env.AI_DEBOUNCE_MS) || 8000));
+}
+
+function handoffMessage(userId, contact, text = '') {
   const w = db.prepare('SELECT * FROM handoff_waits WHERE contact_id = ? AND phase = 2').get(contact.id);
-  if (!w) return;
+  if (!w) return void (contact.is_test ? null : tableWhileWaiting(userId, contact, text));
   clearTimeout(handoffTimers.get(contact.id));
   handoffTimers.set(contact.id, setTimeout(() => {
     handoffTimers.delete(contact.id);
@@ -651,7 +672,7 @@ function handoffMessage(userId, contact) {
 }
 
 async function processMessage(userId, contact, text, { testFlowId, isNew } = {}) {
-  if (contact.bot_paused) return void handoffMessage(userId, contact);
+  if (contact.bot_paused) return void handoffMessage(userId, contact, text);
   // Robô desligado no número desta conversa (Configurações > Conexões): só a equipe responde.
   const cn = !testFlowId && contact.connection_id ? db.prepare('SELECT paused, wa_ai FROM connections WHERE id = ?').get(contact.connection_id) : null;
   if (cn?.paused) return;

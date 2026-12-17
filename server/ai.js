@@ -385,6 +385,7 @@ Como responder:
 Escolha a ação:
 - "responder": a base tem a informação. Coloque a mensagem para o cliente em "resposta" e deixe "duvida" vazia.
 - "perguntar_atendente": falta uma informação para responder (preço que não está na base, disponibilidade, algo novo ou que você não tem certeza). Em "resposta" escreva uma mensagem curta dizendo ao cliente que vai confirmar e já retorna. Em "duvida" escreva a pergunta objetiva para o atendente (ex.: "Qual o preço do bronzeamento a jato com hidratação?").
+- Pedido de tabela de preços, lista de produtos ou valores que estão na base (de varejo/cliente final, ou de atacado quando as regras deixarem): é "responder". Mande você mesmo a tabela, sem esperar nem chamar a equipe, mesmo que ninguém da equipe tenha assumido a conversa.
 - "transferir": o cliente pede para falar com uma pessoa, reclama, tem um problema com pedido ou pagamento, ou o assunto exige um humano. Em "resposta" avise que um atendente vai continuar a conversa. "duvida" vazia.
 ${brain.instructions?.trim() ? `\nORIENTAÇÕES DO DONO DO NEGÓCIO (siga sempre):\n${brain.instructions.trim()}\n` : ''}
 ${extraInfo}
