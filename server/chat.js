@@ -279,7 +279,7 @@ export async function receive(userId, contact, body, opts = {}) {
     }
   } else recordMessage(userId, contact, 'in', text, 'contact', { mediaId, waMsgId, quotedId });
   if (setInboundHook.fn && !contact.is_test) {
-    const handled = await Promise.resolve(setInboundHook.fn(userId, getContact(userId, contact.id), text, { mediaId, quotedId })).catch((e) => (console.error('[dúvida por WhatsApp]', e.message), false));
+    const handled = await Promise.resolve(setInboundHook.fn(userId, getContact(userId, contact.id), text, { mediaId, quotedId, quotedWa })).catch((e) => (console.error('[dúvida por WhatsApp]', e.message), false));
     if (handled) return;
   }
   if (!contact.is_test) await awayReply(userId, contact).catch((e) => console.warn('[horário]', e.message));

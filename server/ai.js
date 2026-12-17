@@ -432,15 +432,17 @@ function creditsOut(userId) {
   publish(userId, 'ai', { credits_out: true });
 }
 
-async function replyNow(userId, contactId, extra = null) {
+/** Responde o cliente agora. Com answer (resposta da equipe a uma dúvida), só escreve a resposta. Devolve true se mandou. */
+async function replyNow(userId, contactId, extra = null, { answer = false } = {}) {
   const contact = getContact(userId, contactId);
-  if (!contact || !(extra || aiHandles(userId, contact))) return;
+  if (!contact || !(extra || aiHandles(userId, contact))) return false;
   const brain = brainRow(userId, contact.connection_id);
   const cost = platform().ai_reply_cost;
   try {
     aiCanSpend(userId, cost);
   } catch {
-    return creditsOut(userId);
+    creditsOut(userId);
+    return false;
   }
   let r;
   try {
@@ -449,10 +451,16 @@ async function replyNow(userId, contactId, extra = null) {
     aiCost(userId, 'ai_reply_fail', 'Falha ao responder', e.usd);
     throw e;
   }
-  if (!r) return;
+  if (!r) return false;
   const out = r.out;
   aiSpend(userId, cost, 'ai_reply', `Resposta para ${contact.name || contact.phone}`, r.usd);
   const text = String(out.resposta || '').trim();
+  if (answer) {
+    // Resposta da equipe: só a mensagem para o cliente (sem nova dúvida nem transferência).
+    if (!text || out.acao !== 'responder') return false;
+    await sendToContact(userId, contact.id, text, 'ai');
+    return true;
+  }
   if (text) await sendToContact(userId, contact.id, text, 'ai');
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
@@ -552,12 +560,28 @@ const samePhone = (a, b) => {
  * O administrador respondeu pelo WhatsApp: se a mensagem é a resposta de uma dúvida aberta da IA, a resposta vai para
  * o cliente que perguntou (texto pela IA; foto, documento ou áudio encaminhado) e a IA aprende. Devolve true se tratou.
  */
-async function adminReply(userId, contact, text, { mediaId = null, quotedId = null } = {}) {
+async function adminReply(userId, contact, text, { mediaId = null, quotedId = null, quotedWa = null } = {}) {
   const open = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND status = 'open' AND notify_contact_id IS NOT NULL ORDER BY id DESC").all(userId);
-  const mine = open.filter((q) => q.notify_contact_id === contact.id || samePhone(db.prepare('SELECT phone FROM contacts WHERE id = ?').get(q.notify_contact_id)?.phone, contact.phone));
+  if (!open.length) return false;
+  const notifyOf = (q) => db.prepare('SELECT phone, wa_id FROM contacts WHERE id = ?').get(q.notify_contact_id) || {};
+  const brainPhones = db.prepare("SELECT notify_phone FROM ai_brains WHERE user_id = ? AND notify_phone <> ''").all(userId).map((r) => r.notify_phone);
+  // É o administrador: a mesma conversa, o mesmo telefone ou endereço do WhatsApp, ou o celular cadastrado no Atendente IA.
+  const isAdmin = brainPhones.some((p) => samePhone(p, contact.phone));
+  let mine = open.filter((q) => q.notify_contact_id === contact.id || isAdmin || samePhone(notifyOf(q).phone, contact.phone) || (contact.wa_id && notifyOf(q).wa_id === contact.wa_id));
+  // Citou a mensagem da dúvida (vale mesmo se o WhatsApp mostrar o administrador com outro endereço, como "@lid").
+  let quoted = null;
+  if (quotedWa) {
+    const stanza = String(quotedWa).split('_').pop();
+    quoted = open.find((q) => {
+      const w = q.notify_msg_id && db.prepare('SELECT wa_msg_id FROM messages WHERE id = ?').get(q.notify_msg_id)?.wa_msg_id;
+      return w && (w === quotedWa || String(w).endsWith(`_${stanza}`) || String(w).split('_').pop() === stanza);
+    });
+    if (quoted && !mine.includes(quoted)) mine = [quoted, ...mine];
+  }
   if (!mine.length) return false;
   // Respondeu citando uma dúvida: é essa. Senão, a mais recente.
-  const q = (quotedId && mine.find((x) => x.notify_msg_id === quotedId)) || mine[0];
+  const q = quoted || (quotedId && mine.find((x) => x.notify_msg_id === quotedId)) || mine[0];
+  console.log(`[ia] resposta do administrador para a dúvida ${q.id}${mediaId ? ' (arquivo)' : ''}`);
   const client = q.contact_id && getContact(userId, q.contact_id);
   if (!client) return false;
   const media = mediaId ? db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId) : null;
@@ -570,7 +594,7 @@ async function adminReply(userId, contact, text, { mediaId = null, quotedId = nu
       const what = /^image\//.test(kind) ? 'uma imagem' : /^video\//.test(kind) ? 'um vídeo' : /^audio\//.test(kind) ? 'um áudio' : `o arquivo ${media.name || ''}`.trim();
       await answerQuestion(userId, userId, q.id, `[A equipe mandou ${what} para o cliente]${caption ? ` ${caption}` : ''}`, { silent: true, learn: !!caption });
     } else {
-      await answerQuestion(userId, userId, q.id, caption, { force: true });
+      await answerQuestion(userId, userId, q.id, caption);
     }
   } catch (e) {
     await sendToContact(userId, contact.id, `⚠️ Não consegui passar a resposta para ${client.name || formatPhoneBr(client.phone)}: ${e.message}`, 'ai').catch(() => {});
@@ -589,7 +613,7 @@ function questionOut(q) {
 }
 
 /** O atendente respondeu: a IA guarda no conhecimento e responde o cliente. */
-async function answerQuestion(userId, memberId, id, answer, { silent = false, force = false, learn = true } = {}) {
+async function answerQuestion(userId, memberId, id, answer, { silent = false, learn = true } = {}) {
   const q = db.prepare('SELECT * FROM ai_questions WHERE id = ? AND user_id = ?').get(Number(id), userId);
   if (!q) throw fail(404, 'Dúvida não encontrada.');
   if (q.status !== 'open') throw fail(409, 'Esta dúvida já foi respondida.');
@@ -604,10 +628,15 @@ async function answerQuestion(userId, memberId, id, answer, { silent = false, fo
     db.prepare("UPDATE ai_brains SET knowledge = ?, updated_at = datetime('now') WHERE connection_id = ?").run(k.trim().slice(-MAX_KNOWLEDGE), q.connection_id);
   }
   publish(userId, 'ai_question', { question: questionOut(db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(q.id)) });
+  // A resposta sempre volta para o cliente que perguntou, mesmo com a conversa em atendimento.
   const contact = q.contact_id && getContact(userId, q.contact_id);
-  if (contact && !silent && (force || (!contact.in_service && !contact.bot_paused))) {
-    const note = `[Mensagem interna da equipe, o cliente não vê. A dúvida "${q.question}" foi respondida: "${a}". Agora escreva para o cliente com essa informação, retomando a conversa.]`;
-    await replyNow(userId, contact.id, note).catch((e) => console.error('[ia] responder depois da dúvida:', e.status ? e.message : e));
+  if (!contact || silent || contact.is_test) return;
+  const note = `[Mensagem interna da equipe, o cliente não vê. A dúvida "${q.question}" foi respondida: "${a}". Agora escreva para o cliente com essa informação, retomando a conversa. Use a ação "responder".]`;
+  const sent = await replyNow(userId, contact.id, note, { answer: true }).catch((e) => (console.error('[ia] responder depois da dúvida:', e.status ? e.message : e), false));
+  if (!sent) {
+    // A IA não conseguiu escrever (sem créditos, falha, ou não quis responder): a resposta da equipe vai como está.
+    console.warn(`[ia] dúvida ${q.id}: IA não respondeu, mandando a resposta da equipe direto ao cliente`);
+    await sendToContact(userId, contact.id, a, 'manual', { sentBy: memberId || null });
   }
 }
 
