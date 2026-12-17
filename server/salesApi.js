@@ -283,6 +283,17 @@ salesRouter.patch('/orders/:id', wrap(async (req, res) => {
   res.json(order);
 }));
 
+// "Já recebi": o cliente pagou a encomenda que chegou. Sai da coluna Entregue e para de avisar. undo = desfazer.
+salesRouter.post('/orders/:id/received', wrap(async (req, res) => {
+  const o = getOrder(req.user.id, req.params.id);
+  if (!o) throw fail(404, 'Pedido não encontrado.');
+  if (req.body?.undo) db.prepare("UPDATE orders SET received_at = NULL, updated_at = datetime('now') WHERE id = ?").run(o.id);
+  else db.prepare("UPDATE orders SET received_at = datetime('now'), status = 'paid', paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").run(o.id);
+  const order = db.prepare(`${ORDER_SELECT} WHERE o.id = ?`).get(o.id);
+  publish(req.user.id, 'order', { order });
+  res.json(order);
+}));
+
 // ---------- rastreio dos Correios ----------
 salesRouter.get('/orders/:id/tracking', wrap(async (req, res) => {
   const o = getOrder(req.user.id, req.params.id);

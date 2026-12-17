@@ -9,7 +9,7 @@ import * as wa from './whatsapp.js';
 import { billingState, platform, aiState } from './billing.js';
 import { voiceBalanceAlerts } from './voice.js';
 import { aiBalanceAlerts } from './billing.js';
-import { trackingAlerts } from './tracking.js';
+import { trackingAlerts, chargeAlerts } from './tracking.js';
 
 const wrap = (fn) => async (req, res) => {
   try {
@@ -149,6 +149,7 @@ configRouter.get('/alerts', (req, res) => {
       text: 'Seu pedido de parceria foi aprovado! Seu link de indicação já está liberado em Indique e Ganhe.' });
   }
   alerts.push(...trackingAlerts(req.user.id)); // movimentações novas das entregas (Correios)
+  if (req.role !== 'agent') alerts.push(...chargeAlerts(req.user.id)); // entregues e ainda não pagos: cobrar
   if (!bill.active) alerts.splice(0, alerts.length, ...alerts.filter((a) => a.id === 'noplan')); // travada: só o aviso do plano
   res.json(req.role === 'agent' ? alerts.filter((a) => a.level !== 'info').map((a) => ({ ...a, action: null })) : alerts);
 });

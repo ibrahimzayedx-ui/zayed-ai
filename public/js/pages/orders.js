@@ -1,17 +1,21 @@
 // Pedidos: quadro por situação. Os avisos do checkout mudam os cartões de coluna sozinhos.
-import { api, query, auth } from '../api.js?v=202612170032';
+import { api, query, auth } from '../api.js?v=202612170035';
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
 
 // Situação da entrega (Correios)
 const TRK = { posted: ['Postado', 'trk-posted'], in_transit: ['Em trânsito', 'trk-transit'], out_for_delivery: ['Saiu para entrega', 'trk-out'], pickup: ['Aguardando retirada', 'trk-pickup'], delivered: ['Entregue', 'trk-done'], issue: ['Problema na entrega', 'trk-issue'], returned: ['Devolvido', 'trk-issue'] };
+// Chegou na casa do cliente e falta receber (pedidos lançados aqui, não pagos num checkout).
+const toCharge = (o) => !o.webhook_id && o.tracking_code && o.tracking_status === 'delivered' && !o.received_at && !['canceled', 'refunded'].includes(o.status);
+const moving = (o) => o.status === 'paid' && o.tracking_code && !['delivered', 'returned'].includes(o.tracking_status);
+const bucket = (o) => (toCharge(o) ? 'delivered' : moving(o) ? 'transit' : o.status);
 const trkBadge = (o) => (o.tracking_code ? `<span class="trk-badge ${TRK[o.tracking_status]?.[1] || ''}" title="${esc(o.tracking_last || o.tracking_code)}">${icon('send', 'mini')} ${TRK[o.tracking_status]?.[0] || 'Rastreando'}</span>` : '');
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170032';
-import { periodPicker } from '../period.js?v=202612170032';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170032';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612170035';
+import { periodPicker } from '../period.js?v=202612170035';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612170035';
 
 export default {
-  mount(root) {
+  mount(root, _params, ctx = {}) {
     root.innerHTML = `
       <div class="page page-wide">
         <div class="page-head">
@@ -102,10 +106,12 @@ export default {
 
     function card(o) {
       const who = o.customer_name || o.contact_name || formatPhone(o.customer_phone) || o.customer_email || 'Cliente';
-      return `<div class="ocard" draggable="true" data-id="${o.id}">
+      const charge = toCharge(o);
+      return `<div class="ocard ${charge ? 'ocard-charge' : ''}" draggable="true" data-id="${o.id}">
         <div class="ocard-top"><b>${esc(who)}</b><span class="oval">${money(o.amount_cents, o.currency)}</span></div>
         <div class="ocard-prod">${esc(o.product || '—')}</div>
-        ${trkBadge(o)}
+        ${charge ? `<div class="charge-note">${icon('check', 'mini')} Chegou na casa do cliente. <b>Cobre o pagamento.</b></div>
+          <button type="button" class="btn btn-sm btn-success" data-received="${o.id}">${icon('money')} Já recebi</button>` : trkBadge(o)}
         <div class="ocard-foot"><span class="badge">${esc(sourceLabel(o.source))}</span><span>${timeLabel(o.updated_at)}</span></div>
       </div>`;
     }
@@ -114,11 +120,13 @@ export default {
       const q = $('#q').value.trim().toLowerCase();
       const list = orders.filter((o) => !q || [o.customer_name, o.contact_name, o.product, o.customer_email, o.customer_phone, o.external_id].some((v) => String(v || '').toLowerCase().includes(q)));
       // "Em trânsito": pedidos pagos com código de rastreio que ainda não chegaram (saem de Pago enquanto viajam).
-      const moving = (o) => o.status === 'paid' && o.tracking_code && !['delivered', 'returned'].includes(o.tracking_status);
+      // "Entregue · cobrar": chegaram na casa do cliente e falta receber; com "Já recebi" vão para Pago.
       const cols = [...ORDER_STATUS];
-      cols.splice(cols.findIndex((s) => s.key === 'paid') + 1, 0, { key: 'transit', label: 'Em trânsito', hint: 'Enviado pelos Correios' });
+      cols.splice(cols.findIndex((s) => s.key === 'paid') + 1, 0,
+        { key: 'transit', label: 'Em trânsito', hint: 'Enviado pelos Correios' },
+        { key: 'delivered', label: 'Entregue · cobrar', hint: 'Chegou: falta receber' });
       $('#board').innerHTML = cols.map((s) => {
-        const col = list.filter((o) => (s.key === 'transit' ? moving(o) : s.key === 'paid' ? o.status === 'paid' && !moving(o) : o.status === s.key));
+        const col = list.filter((o) => bucket(o) === s.key);
         const total = col.reduce((a, o) => a + (o.amount_cents || 0), 0);
         return `<div class="bcol" data-status="${s.key}">
           <div class="bcol-head st-${s.key}">
@@ -138,6 +146,7 @@ export default {
 
     async function move(id, status) {
       const o = orders.find((x) => x.id === id);
+      if (status === 'delivered') return toast('Os pedidos vão para Entregue sozinhos quando os Correios confirmam a entrega.');
       // Soltou em "Em trânsito": o pedido fica Pago e abre para colar o código de rastreio do cliente.
       if (status === 'transit') {
         if (!o) return;
@@ -190,7 +199,21 @@ export default {
     });
 
     // Detalhes do pedido
+    async function received(id, undo = false) {
+      try {
+        const r = await api(`/orders/${id}/received`, { method: 'POST', body: { undo } });
+        const o = orders.find((x) => x.id === id);
+        if (o) Object.assign(o, r);
+        render();
+        ctx.refreshAlerts?.();
+        toast(undo ? 'Voltou para Entregue · cobrar.' : 'Pagamento recebido. O pedido foi para Pago e o aviso parou.');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
     $('#board').addEventListener('click', (e) => {
+      const rb = e.target.closest('[data-received]');
+      if (rb) return void received(Number(rb.dataset.received));
       const c = e.target.closest('.ocard');
       if (c) openOrder(Number(c.dataset.id));
     });
@@ -287,6 +310,9 @@ export default {
             ${row('Pago em', o.paid_at ? timeLabel(o.paid_at) : '')}
             ${o.checkout_url ? row('Link de pagamento', `<a href="${esc(o.checkout_url)}" target="_blank" rel="noopener">abrir</a>`) : ''}
           </div>
+          ${toCharge(o) ? `<div class="charge-box">${icon('check')}<div><b>Chegou na casa do cliente!</b><span>Agora é cobrar o pagamento. Enquanto não marcar "Já recebi", o sistema lembra você todo dia.</span></div>
+            <button type="button" class="btn btn-sm btn-success" data-mreceived>${icon('money')} Já recebi</button></div>`
+            : o.received_at ? `<div class="charge-box done">${icon('check')}<div><b>Pagamento recebido</b><span>Marcado ${timeLabel(o.received_at)}.</span></div><button type="button" class="btn btn-sm btn-ghost" data-mundo>Desfazer</button></div>` : ''}
           <div class="trk-box" id="trkBox"></div>
           <div class="modal-extra">
             ${o.contact_id ? `<a class="btn btn-sm" href="/app/conversas/${o.contact_id}" data-link data-go>${icon('chat')} Abrir conversa</a>` : ''}
@@ -301,6 +327,8 @@ export default {
             resolve('delete');
           });
           back?.querySelector('[data-go]')?.addEventListener('click', () => back.remove());
+          back?.querySelector('[data-mreceived]')?.addEventListener('click', () => (back.remove(), resolve(null), received(o.id)));
+          back?.querySelector('[data-mundo]')?.addEventListener('click', () => (back.remove(), resolve(null), received(o.id, true)));
           const tb = back?.querySelector('#trkBox');
           if (tb) drawTracking(tb, o);
         });

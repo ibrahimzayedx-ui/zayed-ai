@@ -646,7 +646,7 @@ table.table { width: 100%; border-collapse: collapse; }
 
 /* pedidos */
 .page-wide { max-width: none; }
-.board { display: grid; grid-template-columns: repeat(6, minmax(180px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 8px; }
+.board { display: grid; grid-template-columns: repeat(7, minmax(180px, 1fr)); gap: 10px; overflow-x: auto; padding-bottom: 8px; }
 .bcol { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; min-height: 320px; transition: border-color .15s, background .15s; }
 .bcol.over { border-color: var(--accent); background: var(--accent-soft); }
 .bcol-head { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; border-top: 3px solid var(--border-strong); border-radius: var(--radius) var(--radius) 0 0; }
@@ -654,6 +654,19 @@ table.table { width: 100%; border-collapse: collapse; }
 .st-abandoned { border-top-color: #a78bfa !important; }
 .st-paid { border-top-color: var(--accent) !important; }
 .st-transit { border-top-color: #0ea5e9 !important; }
+.st-delivered { border-top-color: #22c55e !important; }
+/* Entregue · cobrar (verde = deu certo, falta receber) */
+.btn-success { background: #16a34a; border-color: #16a34a; color: #fff; }
+.btn-success:hover { background: #15803d; border-color: #15803d; }
+.ocard-charge { border-color: rgba(34,197,94,.55); background: rgba(34,197,94,.08); }
+.charge-note { margin: 6px 0 8px; font-size: 12.5px; color: #16a34a; }
+[data-theme="dark"] .charge-note, :root:not([data-theme="light"]) .charge-note { color: #4ade80; }
+.ocard-charge .btn-success { width: 100%; justify-content: center; margin-bottom: 6px; }
+.charge-box { display: flex; align-items: center; gap: 12px; margin: 12px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid rgba(34,197,94,.5); background: rgba(34,197,94,.1); }
+.charge-box > .icon { color: #22c55e; flex: none; }
+.charge-box > div { flex: 1; display: grid; gap: 2px; }
+.charge-box > div span { font-size: 13px; color: var(--muted); }
+.charge-box.done { border-color: var(--border); background: var(--surface-2); }
 .st-canceled { border-top-color: var(--faint) !important; }
 .st-refunded { border-top-color: var(--danger) !important; }
 .count-pill { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--surface-3); font-size: 11.5px; color: var(--muted); margin-left: 4px; }
@@ -704,7 +717,7 @@ table.table { width: 100%; border-collapse: collapse; }
 @media (max-width: 900px) {
   .grid-2.grid-wide { grid-template-columns: 1fr; }
   .rule { grid-template-columns: 1fr; }
-  .board { grid-template-columns: repeat(6, 260px); }
+  .board { grid-template-columns: repeat(7, 260px); }
 }
 
 /* ---------- equipe, números e configurações (Etapa 4) ---------- */

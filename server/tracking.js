@@ -29,6 +29,24 @@ db.exec('CREATE INDEX IF NOT EXISTS tracking_events_user ON tracking_events(user
   add('tracking_checked_at TEXT');
   add('tracking_added_at TEXT');
   add('tracking_error TEXT');
+  add('received_at TEXT'); // entregue e o dono confirmou que recebeu o pagamento (botão "Já recebi")
+}
+
+/** Pedidos lançados aqui (não vieram pago de um checkout) que chegaram na casa do cliente e falta receber. */
+export const TO_CHARGE = "o.webhook_id IS NULL AND o.tracking_code != '' AND o.tracking_status = 'delivered' AND o.received_at IS NULL AND o.status NOT IN ('canceled', 'refunded')";
+
+/** Aviso de todo dia: clientes que já receberam a encomenda e ainda não pagaram. Fechar esconde só até amanhã. */
+export function chargeAlerts(userId) {
+  const rows = db.prepare(`SELECT o.id, o.customer_name, o.customer_phone, o.amount_cents FROM orders o WHERE o.user_id = ? AND ${TO_CHARGE} ORDER BY o.updated_at`).all(userId);
+  if (!rows.length) return [];
+  const day = new Date().toISOString().slice(0, 10);
+  const total = rows.reduce((a, r) => a + (r.amount_cents || 0), 0);
+  const money = (c) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const who = rows.slice(0, 3).map((r) => r.customer_name || r.customer_phone || 'cliente').join(', ') + (rows.length > 3 ? ` e mais ${rows.length - 3}` : '');
+  return [{
+    id: `cobrar-${day}-${rows.length}`, level: 'warn', icon: 'money', action: 'Ver quem cobrar', href: rows.length === 1 ? `/app/pedidos?pedido=${rows[0].id}` : '/app/pedidos',
+    text: `${rows.length === 1 ? 'Um cliente já recebeu a encomenda' : `${rows.length} clientes já receberam a encomenda`} e falta receber o pagamento${total ? ` (${money(total)})` : ''}: ${who}. Cobre hoje e clique em "Já recebi" no pedido.`,
+  }];
 }
 
 export const TRACK_LABEL = {
