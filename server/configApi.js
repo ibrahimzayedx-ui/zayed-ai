@@ -57,6 +57,12 @@ const startOf = (graph) => {
   }
 };
 
+// "(6519) Vendas": os 4 últimos dígitos e o nome, como o número aparece no painel.
+const numLabel = (c) => {
+  const d = String(c.phone || '').replace(/\D/g, '');
+  return d.length >= 4 ? `(${d.slice(-4)}) ${c.name}` : c.name;
+};
+
 configRouter.get('/alerts', (req, res) => {
   const conns = wa.listConnections(req.user.id);
   const flows = db.prepare('SELECT graph FROM flows WHERE user_id = ? AND active = 1 AND archived = 0').all(req.user.id);
@@ -77,7 +83,7 @@ configRouter.get('/alerts', (req, res) => {
   if (noFlow.length) {
     alerts.push({
       id: `noflow-${noFlow.map((c) => c.id).join('-')}`, level: 'warn', action: 'Escolher fluxo', href: '/app/automacoes/padrao',
-      text: `${noFlow.length === 1 ? 'O número' : `${noFlow.length} números`} ${noFlow.map((c) => c.name).join(', ')} ${noFlow.length === 1 ? 'está conectado' : 'estão conectados'} sem nenhuma automação ativa. Quem mandar mensagem não recebe resposta automática.`,
+      text: `${noFlow.length === 1 ? 'O número' : `${noFlow.length} números`} ${noFlow.map(numLabel).join(', ')} ${noFlow.length === 1 ? 'está conectado' : 'estão conectados'} sem nenhuma automação ativa. Quem mandar mensagem não recebe resposta automática.`,
     });
   }
   // Atendente IA ligado, mas os créditos acabaram ou estão no fim.
@@ -92,8 +98,8 @@ configRouter.get('/alerts', (req, res) => {
   const down = conns.filter((c) => ['disconnected', 'error'].includes(c.status));
   if (down.length && req.role !== 'agent') {
     alerts.push({
-      id: `down-${down.map((c) => c.id).join('-')}`, level: 'danger', action: 'Conectar', href: '/app/configuracoes/conexoes',
-      text: `${down.map((c) => c.name).join(', ')}: ${down.length === 1 ? 'número desconectado' : 'números desconectados'}. As mensagens não chegam até você conectar de novo.`,
+      id: `down-${down.map((c) => c.id).join('-')}`, level: 'danger', icon: 'wifi', action: 'Reconectar', href: '/app/configuracoes/conexoes',
+      text: `${down.length} número(s) fora do ar: ${down.map(numLabel).join(', ')}. Nada é enviado nem recebido por ${down.length === 1 ? 'ele' : 'eles'}.`,
     });
   }
   const bill = billingState(req.user.id);
@@ -105,8 +111,8 @@ configRouter.get('/alerts', (req, res) => {
       });
     } else if (bill.days_left !== null && bill.days_left <= 3) {
       alerts.push({
-        id: `ending-${bill.plan_until}`, level: 'warn', action: 'Renovar', href: '/app/configuracoes/assinatura',
-        text: bill.trial ? `Seu teste grátis termina em ${bill.hours_left <= 48 ? `${bill.hours_left} ${bill.hours_left === 1 ? 'hora' : 'horas'}` : `${bill.days_left} dias`}. Assine um plano para continuar usando o sistema depois disso.` : `Seu plano vence em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Renove para o robô não parar.`,
+        id: `ending-${bill.plan_until}`, level: 'warn', action: bill.trial ? 'Assinar agora' : 'Renovar agora', href: '/app/configuracoes/assinatura',
+        text: bill.trial ? `Seu teste grátis termina em ${bill.hours_left <= 48 ? `${bill.hours_left} ${bill.hours_left === 1 ? 'hora' : 'horas'}` : `${bill.days_left} dias`}. Assine um plano para continuar usando o sistema depois disso.` : `Sua licença vence em ${bill.days_left} ${bill.days_left === 1 ? 'dia' : 'dias'}. Renove para não interromper suas automações.`,
       });
     }
     if (bill.numbers_offer && req.role !== 'agent') {

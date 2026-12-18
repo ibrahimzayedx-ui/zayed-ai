@@ -1,9 +1,9 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612181954';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612181954';
-import { mountPanel } from './flowsPanel.js?v=202612181954';
-import { openAiReport } from '../aiReport.js?v=202612181954';
-import { canUse } from '../plan.js?v=202612181954';
+import { api, auth, apiUrl } from '../api.js?v=202612182021';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612182021';
+import { mountPanel } from './flowsPanel.js?v=202612182021';
+import { openAiReport } from '../aiReport.js?v=202612182021';
+import { canUse } from '../plan.js?v=202612182021';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -178,6 +178,7 @@ export default {
       numbers = r.connections || [];
       const el = root.querySelector('#numLabel');
       if (el) el.textContent = numLabel();
+      instWarn();
     }).catch(() => {});
     const flowId = Number(params[0]);
     let flow = null;
@@ -202,7 +203,17 @@ export default {
       const cid = Number(startOf()?.data?.connection_id) || 0;
       const n = numbers.find((x) => x.id === cid);
       if (!cid || !n) return 'Todos os números';
-      return `${n.name}${n.phone ? ` - ${String(n.phone).slice(-4)}` : ''}`;
+      const d = String(n.phone || '').replace(/\D/g, '').slice(-4);
+      return d ? `(${d}) ${n.name.toUpperCase()} - ${d}` : n.name;
+    }
+    // Aviso no topo do editor quando o número do fluxo (ou nenhum número da conta) está conectado.
+    function instWarn() {
+      const box = root.querySelector('#instWarn');
+      if (!box) return;
+      const cid = Number(startOf()?.data?.connection_id) || 0;
+      const n = numbers.find((x) => x.id === cid);
+      const off = cid && n ? n.status !== 'connected' : !numbers.some((x) => x.status === 'connected');
+      box.hidden = !off || startOf()?.data?.trigger === 'manual' && !cid;
     }
     const startOf = () => graph?.nodes.find((n) => n.type === 'start');
 
@@ -226,6 +237,7 @@ export default {
               <span class="status-pill ${flow.active ? 'on' : ''}" id="statusPill"><span class="dot"></span><span>${flow.active ? 'Ativo' : 'Rascunho'}</span></span>
               <button class="btn btn-sm btn-activate ${flow.active ? 'is-on' : ''}" id="activeBtn">${flow.active ? 'Pausar' : 'Ativar'}</button>
             </div>
+            <div class="inst-warn" id="instWarn" hidden>${icon('alert')}<span>Esta instância não está conectada. Conecte um número para ativar este fluxo. Você pode continuar editando, mas ele não vai funcionar enquanto o número estiver desconectado.</span><a class="btn btn-sm" href="/app/configuracoes/conexoes" data-link>Conectar número</a></div>
             <div class="editor-body" id="body">
               <div class="canvas-wrap" id="wrap">
                 <div class="palette" id="palette">
@@ -1217,9 +1229,9 @@ export default {
         closePops();
         if (had) return;
         const cur = Number(startOf()?.data?.connection_id) || 0;
-        const item = (id, name, sub) => `<button class="dd-item ${cur === id ? 'current' : ''}" data-num="${id}">${icon(id ? 'whatsapp' : 'globe')}<span>${esc(name)}${sub ? ` <span class="muted small">${esc(sub)}</span>` : ''}</span>${cur === id ? icon('check', 'ok') : ''}</button>`;
+        const item = (id, name, sub, off) => `<button class="dd-item ${cur === id ? 'current' : ''}" data-num="${id}">${icon(id ? 'whatsapp' : 'globe')}<span>${esc(name)}${sub ? ` <span class="muted small">${esc(sub)}</span>` : ''}${off ? ' <span class="num-off">desconectado</span>' : ''}</span>${cur === id ? icon('check', 'ok') : ''}</button>`;
         $('#numPill').parentElement.insertAdjacentHTML('beforeend', `<div class="dropdown ed-pop num">
-          ${item(0, 'Todos os números', '')}${numbers.map((n) => item(n.id, n.name, n.phone ? formatPhone(n.phone) : '')).join('')}
+          ${item(0, 'Todos os números', '')}${numbers.map((n) => { const d = String(n.phone || '').replace(/\D/g, '').slice(-4); return item(n.id, d ? `(${d}) ${n.name}` : n.name, n.phone ? formatPhone(n.phone) : '', n.status !== 'connected'); }).join('')}
           ${startOf()?.data?.trigger === 'manual' ? '<p class="hint" style="padding:6px 10px;margin:0">Disparo manual: responde no número da conversa.</p>' : ''}</div>`);
         root.querySelector('.ed-pop.num').onclick = (e) => {
           const b = e.target.closest('[data-num]');
@@ -1227,6 +1239,7 @@ export default {
           const st = startOf();
           st.data = { ...(st.data || {}), connection_id: Number(b.dataset.num) || 0 };
           $('#numLabel').textContent = numLabel();
+          instWarn();
           closePops();
           refreshNode(st);
           if (selected?.kind === 'node' && selected.id === st.id) renderInspector();
@@ -1282,6 +1295,7 @@ export default {
         flow = f;
         graph = f.graph;
         layout();
+        instWarn();
         panel = mountPanel($('#fpanel'), { ctx, activeId: flow.id });
         applyView();
         renderNodes();

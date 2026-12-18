@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612181954';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate } from '../ui.js?v=202612181954';
-import { dispatchFlow } from '../dispatch.js?v=202612181954';
-import { openSendPicker } from '../sendPicker.js?v=202612181954';
-import { openAiReport } from '../aiReport.js?v=202612181954';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612181954';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612182021';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612182021';
+import { dispatchFlow } from '../dispatch.js?v=202612182021';
+import { openSendPicker } from '../sendPicker.js?v=202612182021';
+import { openAiReport } from '../aiReport.js?v=202612182021';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612182021';
 
 const TABS = [
   ['all', 'Todas'],
@@ -14,8 +14,17 @@ const TABS = [
   ['waiting', 'Aguardando'],
   ['open', 'Em atendimento'],
   ['bot', 'Robô'],
-  ['archived', 'Arquivadas'],
 ];
+// Etapa (painel "Filtrar"): em que ponto da automação o lead está.
+const STAGES = [
+  ['', 'Qualquer um'],
+  ['running', 'No funil (automação rodando)'],
+  ['done', 'Finalizadas (terminou o funil)'],
+  ['back', 'Voltou depois do funil'],
+  ['waiting', 'Aguardando atendente'],
+  ['open', 'Em atendimento'],
+];
+const NO_FILTER = { stage: '', num: 0, flow: 0, from: '', to: '', tags: [], today: false, unread: false };
 const PERIODS = [
   ['', 'Qualquer data'],
   ['1', 'Hoje'],
@@ -152,13 +161,14 @@ export default {
       if (c.last_agent && !(c.in_service && !c.service_taken)) return `<span class="${cls} done">${icon('check', 'mini')} Atendido por ${esc(c.last_agent === me ? 'você' : memberName(c.last_agent))}</span>`;
       return `<span class="${cls} none">${icon('alert', 'mini')} Cliente sem atendimento</span>`;
     }
-    const numberName = (id) => (numbers.length > 1 ? numbers.find((n) => n.id === id)?.name || '' : '');
+    const numberName = (id) => numLabel(numbers.find((n) => n.id === id));
     let openId = params[0] ? Number(params[0]) : null;
     let contact = null;
     let messages = [];
     let events = []; // registros da equipe na conversa (transferências)
     let hasOlder = false;
-    const view = { q: '', tab: 'all', tag: '', period: '', num: Number(localStorage.getItem('zayed_chat_num')) || 0 };
+    const view = { q: '', tab: 'all', ...NO_FILTER, num: Number(localStorage.getItem('zayed_chat_num')) || 0 };
+    let flowsList = []; // automações (filtro por fluxo)
     // Estado do campo de mensagem
     let replyTo = null; // mensagem sendo citada
     let editing = null; // mensagem sendo editada
@@ -184,11 +194,12 @@ export default {
                 <button class="btn btn-sm btn-icon notify-mute" id="mute" title="Som"></button>
               </div>
               <div class="chat-tabs" id="tabs"></div>
-              <div class="chat-filters">
-                <select class="select select-sm" id="fNum" hidden title="Mostrar conversas de qual número"></select>
-                <select class="select select-sm" id="fTag"><option value="">Todas as etiquetas</option></select>
-                <select class="select select-sm" id="fPeriod">${PERIODS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+              <div class="chat-filterbar">
+                <button class="btn btn-sm" id="filterBtn">${icon('filter')} Filtrar <span class="count" id="filterCount" hidden></span></button>
+                <button class="btn btn-sm btn-ghost" id="filterClear" hidden>Limpar</button>
+                <button class="btn btn-sm" id="archBtn">${icon('archive')} Arquivadas <span class="count" id="archCount"></span></button>
               </div>
+              <div class="filter-pop card" id="filterPop" hidden></div>
             </div>
             <div class="chat-items" id="items"><div class="loading">Carregando…</div></div>
           </section>
@@ -299,6 +310,25 @@ export default {
         bell(523.25, t0 + 0.26, 0.75); // dó
       } catch {}
     }
+    // Aviso no canto da tela: "Fulana voltou a falar depois de terminar a automação." (clique abre a conversa).
+    function funnelToast(c) {
+      let box = document.getElementById('funnelToasts');
+      if (!box) document.body.append(box = Object.assign(document.createElement('div'), { id: 'funnelToasts', className: 'funnel-toasts' }));
+      box.querySelector(`[data-c="${c.id}"]`)?.remove();
+      const t = document.createElement('div');
+      t.className = 'funnel-toast';
+      t.dataset.c = c.id;
+      t.innerHTML = `${icon('bell')}<span><b>${esc(contactName(c))}</b> voltou a falar depois de terminar a automação.</span><button type="button" class="ft-x" title="Fechar">${icon('x')}</button>`;
+      t.onclick = (e) => {
+        t.remove();
+        if (e.target.closest('.ft-x')) return;
+        history.pushState({}, '', url(`/app/conversas/${c.id}`));
+        dispatchEvent(new PopStateEvent('popstate'));
+      };
+      box.append(t);
+      setTimeout(() => t.remove(), 12000);
+    }
+
     // "Quando o lead voltar": conversa nova ou que estava parada há mais de 1 hora.
     function notify(c, known) {
       if (np.mode === 'none') return;
@@ -309,6 +339,7 @@ export default {
       if (np.mode === 'return' && !back) return;
       if (np.mode === 'funnel' && !afterFunnel(c)) return;
       if (!np.muted) beep();
+      if (afterFunnel(c)) funnelToast(c);
       if ('Notification' in window && Notification.permission === 'granted' && !document.hasFocus()) {
         try {
           new Notification(contactName(c), { body: c.last_message || 'Nova mensagem', icon: 'img/logo-mark.svg', tag: `c${c.id}` });
@@ -318,13 +349,12 @@ export default {
 
     // ---------- lista ----------
     function inPeriod(c) {
-      if (!view.period) return true;
+      if (!view.from && !view.to) return true;
       const d = parseDate(c.last_message_at);
       if (!d) return false;
-      const start = new Date();
-      start.setHours(0, 0, 0, 0);
-      start.setDate(start.getDate() - (Number(view.period) - 1));
-      return d >= start;
+      if (view.from && d < new Date(`${view.from}T00:00:00`)) return false;
+      if (view.to && d > new Date(`${view.to}T23:59:59`)) return false;
+      return true;
     }
 
     function matchesTab(c, tab) {
@@ -338,16 +368,40 @@ export default {
       return true;
     }
 
+    const tagList = (v) => String(v || '').split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+    function matchesStage(c) {
+      if (!view.stage) return true;
+      if (view.stage === 'running') return !!c.run_flow_id;
+      if (view.stage === 'done') return !!c.funnel_done_at && !c.run_flow_id;
+      if (view.stage === 'back') return afterFunnel(c);
+      return stageOf(c) === view.stage;
+    }
     function baseFilter(c) {
       const q = view.q.trim().toLowerCase();
       if (q && !(contactName(c).toLowerCase().includes(q) || c.phone.includes(q) || String(c.last_message || '').toLowerCase().includes(q))) return false;
       if (view.num && c.connection_id !== view.num) return false;
-      if (view.tag && !String(c.tags || '').split(',').some((t) => t.trim().toLowerCase() === view.tag.toLowerCase())) return false;
+      if (view.flow && c.last_flow_id !== view.flow && c.run_flow_id !== view.flow) return false;
+      if (!matchesStage(c)) return false;
+      if (view.unread && !(c.unread > 0)) return false;
+      if (view.tags.length) {
+        const have = tagList(view.today ? c.tags_today : c.tags);
+        if (!view.tags.some((t) => have.includes(t.toLowerCase()))) return false;
+      } else if (view.today && !c.tags_today) return false;
       return inPeriod(c);
     }
+    const activeFilters = () => [view.stage, view.num, view.flow, view.from || view.to, view.tags.length, view.today, view.unread].filter(Boolean).length;
 
     function renderTabs() {
       const base = chats.filter(baseFilter);
+      const arch = base.filter((c) => c.archived).length;
+      $('#archCount').textContent = arch || '';
+      $('#archCount').hidden = !arch;
+      $('#archBtn').classList.toggle('active', view.tab === 'archived');
+      const n = activeFilters();
+      $('#filterCount').textContent = n;
+      $('#filterCount').hidden = !n;
+      $('#filterBtn').classList.toggle('active', !!n);
+      $('#filterClear').hidden = !n;
       $('#tabs').innerHTML = TABS.map(([k, l]) => {
         const n = base.filter((c) => matchesTab(c, k)).length;
         const showCount = n && k !== 'all' && k !== 'bot' && k !== 'archived';
@@ -357,6 +411,7 @@ export default {
 
     function renderList() {
       renderTabs();
+      paintRunBar();
       const rows = chats.filter((c) => baseFilter(c) && matchesTab(c, view.tab));
       if (!rows.length) {
         const any = chats.length > 0;
@@ -388,20 +443,37 @@ export default {
 
     // Filtro por número (chip): só aparece quando a conta tem mais de um número.
     function renderNumFilter() {
-      const sel = $('#fNum');
       if (!numbers.some((n) => n.id === view.num)) view.num = 0;
-      sel.hidden = numbers.length < 2;
-      sel.innerHTML = `<option value="0">Todos os números</option>${numbers.map((n) => `<option value="${n.id}">${esc(n.name)}${n.phone ? ` · ${esc(formatPhone(n.phone))}` : ''}</option>`).join('')}`;
-      sel.value = String(view.num);
-      sel.classList.toggle('on', !!view.num);
+    }
+    function renderTagFilter() {
+      view.tags = view.tags.filter((t) => tags.some((x) => x.name.toLowerCase() === t.toLowerCase()));
     }
 
-    function renderTagFilter() {
-      const sel = $('#fTag');
-      const cur = sel.value;
-      sel.innerHTML = `<option value="">Todas as etiquetas</option>${tags.map((t) => `<option value="${esc(t.name)}">${esc(t.name)}</option>`).join('')}`;
-      sel.value = tags.some((t) => t.name === cur) ? cur : '';
+    // Painel "Filtrar": etapa, número, fluxo, período, etiquetas, marcadas hoje e não lidas.
+    function renderFilterPop() {
+      const pop = $('#filterPop');
+      const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+      pop.innerHTML = `
+        <div class="fp-head"><b>Filtrar</b><button type="button" class="btn btn-sm btn-ghost btn-icon" data-fp-close title="Fechar">${icon('x')}</button></div>
+        <label class="fp-lbl">Etapa</label>
+        <select class="select select-sm" data-fp="stage">${STAGES.map(([v, l]) => opt(v, l, view.stage)).join('')}</select>
+        <label class="fp-lbl">Número</label>
+        <select class="select select-sm" data-fp="num">${opt(0, 'Qualquer um', view.num)}${numbers.map((n) => opt(n.id, `${numLabel(n)}${n.phone ? ` · ${formatPhone(n.phone)}` : ''}`, view.num)).join('')}</select>
+        <label class="fp-lbl">Fluxo</label>
+        <select class="select select-sm" data-fp="flow">${opt(0, 'Qualquer um', view.flow)}${flowsList.map((f) => opt(f.id, f.name, view.flow)).join('')}</select>
+        <label class="fp-lbl">Período</label>
+        <div class="fp-dates"><input type="date" class="input input-sm" data-fp="from" value="${esc(view.from)}" /><span class="muted small">até</span><input type="date" class="input input-sm" data-fp="to" value="${esc(view.to)}" /></div>
+        <label class="fp-lbl">Etiquetas</label>
+        <div class="fp-tags">${tags.length ? tags.map((t) => `<button type="button" class="fp-tag ${view.tags.some((x) => x.toLowerCase() === t.name.toLowerCase()) ? 'on' : ''}" data-fp-tag="${esc(t.name)}" style="--tc:${esc(t.color || '#64748b')}"><span class="dot"></span>${esc(t.name)}</button>`).join('') : '<span class="muted small">Nenhuma etiqueta criada.</span>'}</div>
+        <label class="fp-check"><input type="checkbox" data-fp="today" ${view.today ? 'checked' : ''} /> <b>Só as marcadas hoje</b></label>
+        <p class="hint fp-hint">Vale pela data em que a etiqueta entrou, não pela data da conversa. Sem etiqueta escolhida, mostra quem recebeu qualquer uma hoje.</p>
+        <label class="fp-check"><input type="checkbox" data-fp="unread" ${view.unread ? 'checked' : ''} /> Só conversas com mensagem não lida</label>`;
     }
+    const openFilter = (show) => {
+      const pop = $('#filterPop');
+      if (show) renderFilterPop();
+      pop.hidden = !show;
+    };
 
     function renderEmptyMain() {
       wrap.classList.remove('has-open');
@@ -677,6 +749,27 @@ export default {
       if (!on && dot) dot.remove();
     }
 
+    // Faixa acima do campo: qual automação está conduzindo este lead agora, com o botão Interromper.
+    function paintRunBar() {
+      const el = $('#runBar');
+      if (!el || !contact) return;
+      const row = chats.find((c) => c.id === contact.id);
+      if (!row?.run_flow_id) return void (el.innerHTML = '');
+      const num = numberName(row.connection_id);
+      el.innerHTML = `<div class="run-bar">${icon('bot')}<span>A automação <b>${esc(row.run_flow_name || 'Fluxo')}${num ? ` ${esc(num.replace(/^\((\d{4})\)\s*/, '($1) '))}` : ''}</b> está atendendo este lead. Responder não interrompe; para parar, use <b>Interromper</b>.</span>
+        <button type="button" class="btn btn-sm" id="stopRun">${icon('stop')} Interromper</button></div>`;
+      $('#stopRun').onclick = async () => {
+        try {
+          await api(`/chats/${contact.id}/stop-flow`, { method: 'POST' });
+          row.run_flow_id = null;
+          paintRunBar();
+          toast('Automação interrompida para este lead.');
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    }
+
     function renderHead() {
       const el = $('.chat-head .actions');
       if (el) el.innerHTML = headActions();
@@ -686,6 +779,7 @@ export default {
       if (bar) bar.innerHTML = stageBar();
       const svc = $('#headSvc');
       if (svc) svc.innerHTML = svcTag(contact, true);
+      paintRunBar();
     }
 
     // Fecha a conversa aberta e volta para a lista.
@@ -717,6 +811,7 @@ export default {
         <div id="stageBar">${stageBar()}</div>
         <div class="messages" id="msgs">${messagesHtml()}</div>
         <div class="composer-wrap">
+          <div id="runBar"></div>
           <div id="winBar"></div>
           <div class="qr-pop" id="qrPop" hidden></div>
           <div class="composer-bar" id="cBar" hidden></div>
@@ -1238,20 +1333,40 @@ export default {
       view.tab = b.dataset.tab;
       renderList();
     };
-    $('#fNum').onchange = (e) => {
-      view.num = Number(e.target.value) || 0;
-      localStorage.setItem('zayed_chat_num', String(view.num));
-      e.target.classList.toggle('on', !!view.num);
+    $('#filterBtn').onclick = () => openFilter($('#filterPop').hidden);
+    $('#filterClear').onclick = () => {
+      Object.assign(view, NO_FILTER);
+      localStorage.setItem('zayed_chat_num', '0');
+      if (!$('#filterPop').hidden) renderFilterPop();
       renderList();
     };
-    $('#fTag').onchange = (e) => {
-      view.tag = e.target.value;
+    $('#archBtn').onclick = () => {
+      view.tab = view.tab === 'archived' ? 'all' : 'archived';
       renderList();
     };
-    $('#fPeriod').onchange = (e) => {
-      view.period = e.target.value;
+    $('#filterPop').addEventListener('click', (e) => {
+      if (e.target.closest('[data-fp-close]')) return openFilter(false);
+      const t = e.target.closest('[data-fp-tag]');
+      if (!t) return;
+      const name = t.dataset.fpTag;
+      const has = view.tags.some((x) => x.toLowerCase() === name.toLowerCase());
+      view.tags = has ? view.tags.filter((x) => x.toLowerCase() !== name.toLowerCase()) : [...view.tags, name];
+      t.classList.toggle('on', !has);
       renderList();
-    };
+    });
+    $('#filterPop').addEventListener('change', (e) => {
+      const k = e.target.dataset.fp;
+      if (!k) return;
+      if (k === 'today' || k === 'unread') view[k] = e.target.checked;
+      else if (k === 'num' || k === 'flow') view[k] = Number(e.target.value) || 0;
+      else view[k] = e.target.value;
+      if (k === 'num') localStorage.setItem('zayed_chat_num', String(view.num));
+      renderList();
+    });
+    document.addEventListener('mousedown', (e) => {
+      if (!$('#filterPop') || $('#filterPop').hidden) return;
+      if (!e.target.closest('#filterPop, #filterBtn')) openFilter(false);
+    });
     $('#items').addEventListener('click', (e) => {
       const hb = e.target.closest('[data-hist]');
       if (hb) return showHistory(Number(hb.dataset.hist));
@@ -1410,8 +1525,10 @@ export default {
       api('/quick-replies').catch(() => []),
       api('/team').catch(() => ({ members: [] })),
       api('/connections').catch(() => ({ connections: [] })),
+      api('/flows').catch(() => []),
     ])
-      .then(([rows, t, q, tm, cn]) => {
+      .then(([rows, t, q, tm, cn, fl]) => {
+        flowsList = (Array.isArray(fl) ? fl : fl?.flows || []).filter((f) => !f.archived).map((f) => ({ id: f.id, name: f.name }));
         chats = rows;
         tags = t;
         quickReplies = q;

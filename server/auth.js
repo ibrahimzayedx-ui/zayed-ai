@@ -115,6 +115,7 @@ const AGENT_ALLOWED = [
   ['GET', /^\/(events|stats|alerts|whatsapp|connections|chats|chats\/\d+\/messages|chats\/\d+\/history|transfers\/pending|contacts|quick-replies|qr-profiles|tags|media|media\/\d+\/file|flows|team|me|devices|referral)$/],
   ['POST', /^\/(chats\/\d+\/(messages|media|read|unread|archive|service|assign)|media|contacts|flows\/\d+\/run|devices\/logout-others)$/],
   ['POST', /^\/chats\/\d+\/messages\/\d+\/transcribe$/], // transcrever áudio da conversa
+  ['POST', /^\/chats\/\d+\/stop-flow$/], // "Interromper" a automação que atende o lead
   ['DELETE', /^\/devices\/\d+$/],
   ['PATCH', /^\/(contacts\/\d+|messages\/\d+|me)$/],
   ['GET', /^\/team\/\d+\/photo$/], // foto de quem é da equipe

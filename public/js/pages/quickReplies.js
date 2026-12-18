@@ -1,7 +1,7 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612181954';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612181954';
+import { api, auth, apiUrl } from '../api.js?v=202612182021';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612182021';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
@@ -36,6 +36,7 @@ export default {
             <p>Atalhos que a equipe usa dentro da conversa: no chat, digite <b>/</b> e o atalho.</p>
           </div>
           <div class="toolbar">
+            <button class="btn" id="examples" title="Cria um perfil com atalhos prontos para venda com pagamento na entrega">${icon('sparkle')} Exemplos prontos (pós-pago)</button>
             <button class="btn" id="import">${icon('link')} Importar por link</button>
             <button class="btn btn-primary" id="add">${icon('plus')} Novo atalho</button>
           </div>
@@ -311,6 +312,20 @@ export default {
 
     $('#add').onclick = () => openForm();
     $('#q').oninput = renderList;
+    $('#examples').onclick = () => modal({
+      title: 'Atalhos prontos para pós-pago',
+      body: `<p class="muted" style="margin-top:0">Cria o perfil <b>Pós-pago (exemplos)</b> com 15 atalhos de texto, no roteiro de fechamento e cobrança:</p>
+        <ul class="muted small" style="line-height:1.7;margin:0 0 6px;padding-left:18px"><li><b>Fechamento:</b> endereço → CPF → declaração de compra → confirmar → pedido agendado</li><li><b>Entrega:</b> código de rastreio, saiu para entrega, retirar nos Correios</li><li><b>Cobrança:</b> link de pagamento, chave Pix, boleto, pagamento confirmado, cobrar atrasado, aviso de pendência, devolução</li></ul>
+        <p class="hint">Troque o que está entre colchetes (ex.: [SUA CHAVE PIX]) pelos seus dados. Os áudios de objeção você sobe na aba Áudios.</p>`,
+      confirm: 'Criar atalhos',
+      onConfirm: async () => {
+        const r = await api('/qr-profiles/examples', { method: 'POST' });
+        profileId = r.id;
+        type = 'text';
+        toast(`${r.imported} atalhos criados em "${r.name}".`);
+        await load();
+      },
+    });
     $('#import').onclick = () => modal({
       title: 'Importar por link',
       body: '<div class="field"><input class="input" name="link" placeholder="Cole o link que te enviaram" autocomplete="off" data-noi18n /></div><span class="hint">Os atalhos chegam num perfil novo. Se algum atalho já existir, ele ganha um número no fim.</span>',

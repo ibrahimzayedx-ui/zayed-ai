@@ -1,23 +1,23 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612181954';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612181954';
-import { canUse, lockedFeature } from './plan.js?v=202612181954';
-import overview from './pages/overview.js?v=202612181954';
-import chats from './pages/chats.js?v=202612181954';
-import contacts from './pages/contacts.js?v=202612181954';
-import flows from './pages/flows.js?v=202612181954';
-import editor from './pages/editor.js?v=202612181954';
-import flowDefaults from './pages/flowDefaults.js?v=202612181954';
-import metrics from './pages/metrics.js?v=202612181954';
-import orders from './pages/orders.js?v=202612181954';
-import config from './pages/config.js?v=202612181954';
-import referral from './pages/referral.js?v=202612181954';
-import news from './pages/news.js?v=202612181954';
-import help from './pages/help.js?v=202612181954';
-import admin from './pages/admin.js?v=202612181954';
-import aiPage from './pages/ai.js?v=202612181954';
-import { checkout, lockedPage } from './pages/billing.js?v=202612181954';
-import { deliveryPopup } from './deliveryPopup.js?v=202612181954';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612182021';
+import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612182021';
+import { canUse, lockedFeature } from './plan.js?v=202612182021';
+import overview from './pages/overview.js?v=202612182021';
+import chats from './pages/chats.js?v=202612182021';
+import contacts from './pages/contacts.js?v=202612182021';
+import flows from './pages/flows.js?v=202612182021';
+import editor from './pages/editor.js?v=202612182021';
+import flowDefaults from './pages/flowDefaults.js?v=202612182021';
+import metrics from './pages/metrics.js?v=202612182021';
+import orders from './pages/orders.js?v=202612182021';
+import config from './pages/config.js?v=202612182021';
+import referral from './pages/referral.js?v=202612182021';
+import news from './pages/news.js?v=202612182021';
+import help from './pages/help.js?v=202612182021';
+import admin from './pages/admin.js?v=202612182021';
+import aiPage from './pages/ai.js?v=202612182021';
+import { checkout, lockedPage } from './pages/billing.js?v=202612182021';
+import { deliveryPopup } from './deliveryPopup.js?v=202612182021';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -29,6 +29,7 @@ const MENU = [
   { path: '/app/configuracoes/conexoes', label: 'Conexões', icon: 'wifi', admin: true },
   { path: '/app/metricas', label: 'Métricas', icon: 'chart', admin: true },
   { path: '/app/pedidos', label: 'Pedidos', icon: 'bag', admin: true },
+  { path: '/app/configuracoes/respostas', label: 'Atalhos', icon: 'zap' },
 ];
 const ACCOUNT = [
   { path: '/app/indique', label: 'Indique e Ganhe', icon: 'gift', admin: true },

@@ -101,7 +101,13 @@ function canSee(req, c) {
 api.get('/chats', (req, res) => {
   const rows = db
     .prepare(
-      `SELECT c.*, u.name AS assigned_name, n.name AS connection_name FROM contacts c
+      `SELECT c.*, u.name AS assigned_name, n.name AS connection_name,
+         r.flow_id AS run_flow_id, rf.name AS run_flow_name,
+         (SELECT e.flow_id FROM flow_executions e WHERE e.contact_id = c.id ORDER BY e.id DESC LIMIT 1) AS last_flow_id,
+         (SELECT GROUP_CONCAT(l.tag, ',') FROM contact_tag_log l WHERE l.contact_id = c.id AND l.created_at >= datetime('now', '-3 hours', 'start of day', '+3 hours')) AS tags_today
+         FROM contacts c
+         LEFT JOIN flow_runs r ON r.contact_id = c.id
+         LEFT JOIN flows rf ON rf.id = r.flow_id
          LEFT JOIN users u ON u.id = c.assigned_to
          LEFT JOIN connections n ON n.id = c.connection_id
         WHERE c.user_id = ? AND c.is_test = 0 AND c.last_message_at IS NOT NULL
@@ -118,6 +124,14 @@ api.get('/chats', (req, res) => {
   res.json(mine);
   queueAvatars(mine.slice(0, 60)); // fotos de perfil: as conversas mais recentes primeiro
   wa.watchPresence(req.user.id, mine.slice(0, 40)).catch(() => {}); // status online das conversas recentes
+});
+
+/** "Interromper": para a automação que está atendendo este lead (a conversa continua normal). */
+api.post('/chats/:id/stop-flow', (req, res) => {
+  const c = getContact(req.user.id, req.params.id);
+  if (!canSee(req, c)) throw fail(404, 'Conversa não encontrada.');
+  resetRun(c.id);
+  res.json({ ok: true });
 });
 
 /** Foto de perfil do contato (buscada no WhatsApp). */
@@ -401,6 +415,40 @@ api.post('/qr-profiles/import', wrap(async (req, res) => {
     ins.run(req.user.id, s, it.body, pid);
   }
   res.status(201).json({ id: Number(pid), name, imported: items.length, renamed });
+}));
+
+// Atalhos de exemplo para venda com pagamento na entrega (pós-pago): o roteiro de fechamento
+// (endereço → CPF → declaração → pedido agendado) e as mensagens de cada etapa da entrega.
+// Os campos entre colchetes o cliente troca pelos dados dele.
+const POSTPAID_EXAMPLES = [
+  ['endereco', 'Para eu registrar o seu pedido, me envie o endereço completo 📦\n\nCEP:\nRua:\nNúmero:\nBairro:\nCidade:\nEstado:\nPonto de referência:'],
+  ['pedir-cpf', 'Agora só preciso do seu CPF, {{primeiro_nome}}. Ele vai apenas no cadastro do pedido, para a entrega sair no seu nome 🙏'],
+  ['declaracao', 'DECLARAÇÃO DE CONFIRMAÇÃO DE COMPRA\n\nEu, {{nome}}, CPF [CPF], residente em [ENDEREÇO], telefone {{telefone}}, declaro que fiz o pedido de [PRODUTO], [TRATAMENTO] no valor de [VALOR], na modalidade pagamento na entrega (pós-pago).\n\n• Confirmo a compra e me comprometo a pagar quando receber o produto.\n• Estou ciente de que, se o pagamento não for feito, poderei ser cobrado(a) pelos meios legais.\n\nPor ser verdade, confirmo.\n[CIDADE], [DATA]'],
+  ['confirmar-declaracao', 'Você leu a declaração acima? Se estiver tudo certo, responda *CONFIRMO* que eu já agendo o seu pedido 😊'],
+  ['pedido-agendado', 'Pedido agendado ✅ Assim que ele for postado eu te mando o código de rastreio por aqui.'],
+  ['codigo-rastreio', 'Oi, {{primeiro_nome}}! Seu pedido já foi enviado 🚚\nCódigo de rastreio: [CÓDIGO]\nVocê pode acompanhar no site dos Correios.'],
+  ['saiu-entrega', 'Oi, {{primeiro_nome}}! Seu pedido saiu para entrega hoje 🎉 Deixe alguém em casa para receber.'],
+  ['retirar-correios', 'Oi, {{primeiro_nome}}! Os Correios tentaram entregar, mas não encontraram ninguém. Seu pedido está esperando na agência: [ENDEREÇO DA AGÊNCIA]. Leve o código [CÓDIGO] e um documento com foto.'],
+  ['link-pagamento', 'Que bom que o seu pedido chegou, {{primeiro_nome}} 😊 Segue o link para pagamento: [LINK]\nVocê escolhe Pix, cartão ou boleto.'],
+  ['chave-pix', 'Segue a nossa chave Pix: [SUA CHAVE PIX]\nAssim que pagar, me mande o comprovante por aqui 🙏'],
+  ['boleto', 'Segue o seu boleto 🧾\nValor: [VALOR]\nVencimento: [DATA]'],
+  ['pagamento-confirmado', 'Pagamento confirmado ✅ Muito obrigado pela confiança, {{primeiro_nome}}! Qualquer dúvida sobre o uso, estou por aqui.'],
+  ['cobrar-atrasado', 'Oi, {{primeiro_nome}}, tudo bem? Seu pedido foi entregue e o pagamento ainda está em aberto. Consegue resolver hoje? Segue o link: [LINK]'],
+  ['aviso-pendencia', 'Aviso de pendência: o pagamento do pedido entregue em [DATA] segue em aberto. Regularize pelo link [LINK] para evitar novas cobranças. Se já pagou, me envie o comprovante.'],
+  ['devolucao', 'Para devolver, é só levar a encomenda a uma agência dos Correios e pedir a devolução ao remetente. Me avise quando enviar 🙏'],
+];
+api.post('/qr-profiles/examples', wrap(async (req, res) => {
+  let name = 'Pós-pago (exemplos)';
+  for (let i = 2; db.prepare('SELECT 1 FROM qr_profiles WHERE user_id = ? AND name = ?').get(req.user.id, name); i++) name = `Pós-pago (exemplos ${i})`;
+  const { lastInsertRowid: pid } = db.prepare('INSERT INTO qr_profiles (user_id, name) VALUES (?, ?)').run(req.user.id, name);
+  const ins = db.prepare('INSERT INTO quick_replies (user_id, shortcut, body, profile_id, sort_order) VALUES (?, ?, ?, ?, ?)');
+  const taken = (x) => db.prepare('SELECT 1 FROM quick_replies WHERE user_id = ? AND shortcut = ?').get(req.user.id, x);
+  POSTPAID_EXAMPLES.forEach(([short, body], i) => {
+    let sc = short;
+    for (let n = 2; taken(sc); n++) sc = `${short.slice(0, 26)}-${n}`;
+    ins.run(req.user.id, sc, body, pid, i);
+  });
+  res.status(201).json({ id: Number(pid), name, imported: POSTPAID_EXAMPLES.length });
 }));
 
 export const shortcutOf = (v) => String(v).trim().replace(/^\/+/, '').toLowerCase()

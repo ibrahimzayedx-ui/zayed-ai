@@ -372,6 +372,8 @@ export function recordTagSales(userId, contactId, names) {
   if (!contactId || !names?.length) return;
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ? AND user_id = ?').get(contactId, userId);
   if (!contact || contact.is_test) return;
+  const log = db.prepare('INSERT INTO contact_tag_log (contact_id, tag) VALUES (?, ?)');
+  for (const name of names) log.run(contactId, String(name));
   for (const name of names) {
     const tag = db.prepare('SELECT * FROM tags WHERE user_id = ? AND name = ?').get(userId, name);
     if (!tag?.value_cents) continue;

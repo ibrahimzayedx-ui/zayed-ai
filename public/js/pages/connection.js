@@ -1,8 +1,8 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { openExtensionModal } from '../extension.js?v=202612181954';
-import { api, url, apiUrl } from '../api.js?v=202612181954';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612181954';
-import { locale } from '../i18n.js?v=202612181954';
+import { openExtensionModal } from '../extension.js?v=202612182021';
+import { api, url, apiUrl } from '../api.js?v=202612182021';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate, numLabel } from '../ui.js?v=202612182021';
+import { locale } from '../i18n.js?v=202612182021';
 
 export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
@@ -14,6 +14,7 @@ const STATUS = {
   disconnected: ['off', 'Desconectado'],
 };
 const dateBR = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '');
+const since = (s) => parseDate(s).toLocaleString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const when = (s) => parseDate(s).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 export default {
@@ -21,7 +22,7 @@ export default {
     setTimeout(() => { const b = root.querySelector('[data-ext]'); if (b) b.onclick = () => openExtensionModal(); }); // extensão do Chrome
     root.innerHTML = `
       <div class="page">
-        <div class="page-head"><div><h1>Conexões</h1><p>Os números de WhatsApp ligados a esta conta.</p></div></div>
+        <div class="page-head"><div><h1>Conexões de WhatsApp</h1><p>Conecte um número para automações que funcionam 24h, sem depender do navegador aberto.</p></div></div>
         <div class="conn-head">
           <div>
             <h2>Números registrados <span class="conn-count" id="usage"></span></h2>
@@ -53,7 +54,7 @@ export default {
         body = `${c.error ? `<div class="alert">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
           ${c.kind === 'cloud'
             ? `<button class="btn btn-primary btn-block" data-cloud>${icon('key')} ${c.cloud?.phone_id ? 'Revisar dados da API' : 'Informar dados da API'}</button>${c.cloud?.phone_id ? `<button class="btn btn-sm btn-block" data-connect style="margin-top:8px">${icon('refresh')} Tentar conectar de novo</button>` : ''}`
-            : `<button class="btn btn-primary btn-block" data-connect>${icon('qr')} Ler QR code</button>`}`;
+            : ''}`;
       } else if (c.kind === 'cloud') {
         const Q = { GREEN: ['ok', 'Alta'], YELLOW: ['warn', 'Média'], RED: ['bad', 'Baixa'] }[c.cloud?.quality] || ['', 'sem dados'];
         body = `<div class="cloud-mini"><span>Qualidade do número: <b class="q-${Q[0]}">${Q[1]}</b></span>${c.cloud?.verified_name ? `<span>Nome na Meta: <b>${esc(c.cloud.verified_name)}</b></span>` : ''}</div>
@@ -62,18 +63,22 @@ export default {
       return `<div class="conn-card2" data-id="${c.id}" style="--cc:${color}">
         <div class="cc-top">
           <span class="cc-status ${cls}"><span class="dot"></span>${label}</span>
-          <span class="pop-wrap"><button class="btn btn-sm btn-ghost btn-icon" data-menu title="Opções">${icon('more')}</button></span>
+          <a class="cc-wa" href="https://web.whatsapp.com" target="_blank" rel="noopener">whatsapp.com ${icon('external')}</a>
         </div>
         <div class="cc-id">
           <div class="cc-logo">${icon('whatsapp')}</div>
           <div><b>WhatsApp</b>${c.kind === 'cloud' ? ' <span class="badge badge-blue">API oficial</span>' : ''}<div class="muted small">${c.status === 'connected' ? (c.kind === 'cloud' ? 'Conectado pela API oficial da Meta' : 'Conectado pelo WhatsApp Web') : 'Sem conexão no momento'}</div></div>
         </div>
-        <h3 class="cc-name"><span class="cc-color"></span>${esc(c.name)}</h3>
-        <div class="muted small cc-meta">${c.phone ? `Número ${esc(formatPhone(c.phone))}` : 'Nenhum número ligado ainda'}${c.status === 'connected' && c.connected_at ? `<br>desde ${dateBR(c.connected_at)}` : ''}</div>
+        <h3 class="cc-name"><span class="cc-color"></span>${esc(numLabel(c))}</h3>
+        <div class="muted small cc-meta">${c.status === 'connected'
+          ? `${c.phone ? `Número ${esc(formatPhone(c.phone))}` : 'Número conectado'}${c.connected_at ? `, conectado desde ${since(c.connected_at)}.` : '.'}`
+          : c.kind === 'cloud' ? 'Informe os dados da API oficial para deixar este número respondendo sozinho.' : 'Leia o QR code no celular para deixar este número respondendo sozinho.'}</div>
         ${body ? `<div class="cc-body">${body}</div>` : ''}
         <div class="cc-foot">
-          <span>${icon('bot')} Respostas automáticas</span>
-          <label class="switch" title="${c.paused ? 'Robô desligado neste número' : 'Robô ligado neste número'}"><input type="checkbox" data-bot ${c.paused ? '' : 'checked'} /><span></span></label>
+          <span class="pop-wrap"><button type="button" class="cc-manage" data-menu>${icon('gear')} Gerenciar</button></span>
+          ${c.status === 'connected'
+            ? `<label class="switch" title="${c.paused ? 'Robô desligado neste número: só a equipe responde' : 'Respostas automáticas ligadas neste número'}"><input type="checkbox" data-bot ${c.paused ? '' : 'checked'} /><span></span></label>`
+            : c.kind === 'cloud' || ['qr', 'starting', 'syncing'].includes(c.status) ? '' : '<button class="btn btn-sm cc-connect" data-connect>Conectar</button>'}
         </div>
       </div>`;
     }
@@ -118,6 +123,7 @@ export default {
     async function load() {
       [data, stab] = await Promise.all([api('/connections'), api('/connections/stability')]);
       draw();
+      qrOpen?.paint();
       drawStab();
     }
 
@@ -162,8 +168,8 @@ export default {
         });
       }
       return modal({
-        title: 'Conectar número',
-        body: `<div class="field"><label>Nome do número</label><input class="input" name="name" maxlength="40" placeholder="ex.: Vendas, Suporte, Loja centro" /></div>
+        title: 'Nova conexão',
+        body: `<div class="field"><label>Nome da conexão</label><input class="input" name="name" maxlength="40" placeholder="ex.: o nome do atendente ou do número" /></div>
           <label class="field" style="margin-bottom:6px">Como conectar</label>
           <div class="conn-ways">
             <label class="conn-way"><input type="radio" name="way" value="qr" checked /><span><b>${icon('qr')} QR Code</b><em>Rápido e sem custo por mensagem. Usa o WhatsApp Web, que não é oficial: há risco de o número ser bloqueado, principalmente com disparos.</em></span></label>
@@ -175,10 +181,54 @@ export default {
           const c = await api('/connections', { method: 'POST', body: { name: f.name.value, kind: way } });
           await load();
           if (way === 'cloud') setTimeout(() => cloudModal(c), 50);
-          else await api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
+          else {
+            api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
+            setTimeout(() => qrModal(c.id), 50);
+          }
         },
       });
     };
+
+    // "Conectar seu WhatsApp": janela com o QR Code que se atualiza sozinha e fecha quando o número conecta.
+    let qrOpen = null;
+    function qrModal(id) {
+      qrOpen?.close();
+      const back = document.createElement('div');
+      back.className = 'modal-back';
+      back.innerHTML = `<div class="modal card qr-modal">
+          <button type="button" class="btn btn-sm btn-ghost btn-icon qr-x" title="Fechar">${icon('x')}</button>
+          <h2>Conectar seu WhatsApp</h2>
+          <p class="muted">No celular, abra o WhatsApp e vá em <b>Aparelhos conectados</b> → <b>Conectar um aparelho</b>, e aponte para o código abaixo.</p>
+          <div class="qr-modal-box"></div>
+          <p class="muted small qr-modal-note"></p>
+        </div>`;
+      document.body.append(back);
+      const close = () => { back.remove(); qrOpen = null; };
+      back.querySelector('.qr-x').onclick = close;
+      back.addEventListener('mousedown', (e) => e.target === back && close());
+      const paint = () => {
+        const c = (data.connections || []).find((x) => x.id === id);
+        if (!c) return;
+        const box = back.querySelector('.qr-modal-box');
+        const note = back.querySelector('.qr-modal-note');
+        if (c.status === 'connected') {
+          box.innerHTML = `<div class="qr-modal-ok">${icon('check')}<b>Conectado!</b><span>${esc(numLabel(c))}</span></div>`;
+          note.textContent = 'Pronto: o número já está ativo. Escolha a automação dele em Automações.';
+          setTimeout(close, 1800);
+        } else if (c.status === 'qr' && c.qr) {
+          box.innerHTML = `<img src="${esc(c.qr)}" alt="QR Code do WhatsApp" />`;
+          note.textContent = 'O código muda a cada 20 segundos. Se expirar, ele se renova aqui sozinho.';
+        } else if (c.status === 'syncing') {
+          box.innerHTML = '<div class="qr-modal-wait"><div class="spinner"></div>Sincronizando as conversas…</div>';
+          note.textContent = '';
+        } else {
+          box.innerHTML = '<div class="qr-modal-wait"><div class="spinner"></div>Preparando o código…</div>';
+          note.textContent = c.error || 'Criando a conexão no servidor. Isso leva até um minuto na primeira vez.';
+        }
+      };
+      qrOpen = { id, close, paint };
+      paint();
+    }
 
     // Endereço que a Meta chama com as mensagens recebidas (passa pela ponte, se houver).
     const hookUrl = () => location.origin + apiUrl('/api/public/wacloud/webhook');
@@ -247,7 +297,7 @@ export default {
         const m = mi.dataset.m;
         if (m === 'rename') rename(c);
         else if (m === 'color') pickColor(c);
-        else if (m === 'qr') act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));
+        else if (m === 'qr') { act(() => api(`/connections/${c.id}/connect`, { method: 'POST' })); qrModal(c.id); }
         else if (m === 'cloud') cloudModal(c);
         else if (m === 'hook') hookInfo(c);
         else if (m === 'disconnect') {
@@ -278,6 +328,7 @@ export default {
       } else if (e.target.closest('[data-connect]')) {
         e.target.closest('button').disabled = true;
         act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));
+        if (c.kind !== 'cloud') qrModal(c.id);
       } else if (e.target.closest('[data-disconnect]')) {
         act(() => api(`/connections/${c.id}/disconnect`, { method: 'POST' }));
       }
@@ -306,11 +357,12 @@ export default {
     // Aplica um estado novo dos números e avisa quando um acabou de conectar.
     function apply(d) {
       for (const c of d.connections || []) {
-        if (c.status === 'connected' && last[c.id] && last[c.id] !== 'connected') toast(`${c.name} conectado!`, 'ok');
+        if (c.status === 'connected' && last[c.id] && last[c.id] !== 'connected') toast(`${numLabel(c)} conectado!`, 'ok');
         last[c.id] = c.status;
       }
       data = { ...data, ...d };
       if (!openMenu) draw();
+      qrOpen?.paint();
     }
 
     // Enquanto algum número está abrindo, mostrando QR ou sincronizando, confere a cada 2,5 s.
@@ -319,7 +371,7 @@ export default {
     const WAITING = ['starting', 'qr', 'syncing'];
     let busy = false;
     async function poll() {
-      if (busy || document.hidden || !(data.connections || []).some((c) => WAITING.includes(c.status))) return;
+      if (busy || document.hidden || (!qrOpen && !(data.connections || []).some((c) => WAITING.includes(c.status)))) return;
       busy = true;
       try { apply(await api('/connections')); } catch { /* tenta de novo no próximo ciclo */ } finally { busy = false; }
     }
@@ -337,6 +389,7 @@ export default {
       destroy() {
         clearInterval(timer);
         document.removeEventListener('visibilitychange', poll);
+        qrOpen?.close();
       },
     };
   },

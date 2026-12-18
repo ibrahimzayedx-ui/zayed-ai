@@ -203,6 +203,14 @@ for (const k of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm
 {
   const had = db.prepare('PRAGMA table_info(contacts)').all().some((c) => c.name === 'funnel_done_at');
   addColumn('contacts', 'funnel_done_at TEXT');
+// Quando cada etiqueta entrou no contato (filtro "Só as marcadas hoje" do chat).
+db.exec(`CREATE TABLE IF NOT EXISTS contact_tag_log (
+  id INTEGER PRIMARY KEY,
+  contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_tag_log_contact ON contact_tag_log (contact_id, created_at)');
   addColumn('contacts', 'last_in_at TEXT');
   if (!had) {
     db.exec(`UPDATE contacts SET

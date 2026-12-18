@@ -1,5 +1,5 @@
 // Utilidades de interface: ícones, escape, avisos, modais e formatação.
-import { locale } from './i18n.js?v=202612181954';
+import { locale } from './i18n.js?v=202612182021';
 
 const PATHS = {
   home: '<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-6h4v6"/>',
@@ -132,6 +132,13 @@ export function formatPhone(phone) {
     return `+55 (${ddd}) ${rest.slice(0, rest.length - 4)}-${rest.slice(-4)}`;
   }
   return d ? `+${d}` : '';
+}
+
+// Número no formato "(6519) Vendas": os 4 últimos dígitos e o nome (como aparece no chat, nos fluxos e nos avisos).
+export function numLabel(c) {
+  if (!c) return '';
+  const d = String(c.phone || '').replace(/\D/g, '');
+  return d.length >= 4 ? `(${d.slice(-4)}) ${c.name || ''}`.trim() : c.name || '';
 }
 
 export function contactName(c) {
