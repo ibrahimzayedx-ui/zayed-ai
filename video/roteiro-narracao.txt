@@ -7,7 +7,7 @@ Monte o fluxo de atendimento arrastando blocos, e o robô atende cada cliente na
 E ele fala como gente: manda áudios com vozes de inteligência artificial, ou com a sua voz clonada.
 
 E tem um agente inteligente que mapeia todo o seu negócio: ele lê o histórico das suas conversas, monta o fluxo de atendimento, quebra as objeções do cliente e leva ele até a venda. E mesmo sem você criar nenhum fluxo, o próprio agente conversa com o seu cliente sozinho, de um jeito bem humano.
-(gravado à parte no Kairogen: video/trecho-agente-v2.mp3; narração final: narracao-v5.mp3)
+(gravado à parte no Kairogen: video/trecho-agente-v2.mp3; narração até a v5: narracao-v5.mp3)
 
 Quando o cliente pede uma pessoa, sua equipe assume no chat ao vivo, sabendo quem está atendendo, com transferência, histórico e recado.
 
@@ -15,7 +15,8 @@ No funil, cada cliente na etapa certa.
 
 E cada venda é rastreada: você sabe de qual anúncio veio a conversa, o pagamento chega da Hotmart, Kiuífai, Bráipi e outras plataformas, e o carrinho abandonado dispara um fluxo de recuperação.
 
-Produto físico? O rastreio dos Correios atualiza sozinho e te avisa.
+No plano Escala, o funil de vendas já vem pronto: quatro etapas até a oferta. Quando o cliente responde, o chat te avisa na hora, e ainda transcreve o áudio. Cada pedido anda sozinho no quadro, com o rastreio: em trânsito, saiu para entrega, entregue. O cliente recebe a mensagem de cada etapa no automático, com o link de pagamento. E você é avisado no seu WhatsApp a cada movimentação.
+(gravado à parte no Kairogen: video/trecho-pedidos.mp3, sem a frase "Vende com pagamento na entrega?"; entra no lugar da frase dos Correios. Narração final: narracao-v6.mp3)
 
 No tráfego pago, custo por conversa, CPA e róas reais, e qual anúncio vale escalar.
 
