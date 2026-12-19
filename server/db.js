@@ -373,6 +373,7 @@ addColumn('connections', 'paused INTEGER NOT NULL DEFAULT 0'); // robô desligad
 addColumn('connections', 'connected_at TEXT');
 addColumn('connections', 'default_flow_id INTEGER');
 addColumn('connections', 'flow_seeded INTEGER NOT NULL DEFAULT 0');
+addColumn('connections', 'own_flow_id INTEGER'); // a automação própria do número (pasta Automação)
 // Produtos: cada produto é um espaço completo (números, automações, conversas...) ligado à conta principal (parent_id),
 // que paga o plano. A sessão guarda qual produto está aberto naquele aparelho.
 addColumn('users', 'parent_id INTEGER');
