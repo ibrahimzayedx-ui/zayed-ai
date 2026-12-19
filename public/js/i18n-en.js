@@ -2328,4 +2328,11 @@ export const EN = {
   "Excluir produto": "Delete product",
   "Digite o nome do produto para confirmar": "Type the product name to confirm",
   "Cada produto tem o sistema inteiro só para ele: números de WhatsApp, automações, conversas, contatos, pedidos, atalhos e Atendente IA. O plano e os tokens são os da sua conta.": "Each product gets the whole system to itself: WhatsApp numbers, automations, chats, contacts, orders, shortcuts and AI Agent. The plan and tokens are your account's.",
+  "Até (opcional)": "Up to (optional)",
+  "sorteado a cada envio": "picked at random each time",
+  "Com um valor aqui, a pausa é sorteada entre os dois tempos a cada envio, como uma pessoa digitando.": "With a value here, the pause is picked at random between the two times on each send, like a person typing.",
+  "Você já tem todas as automações do funil.": "You already have all the funnel automations.",
+  "Funil de vendas com recuperação": "Sales funnel with follow-ups",
+  "Pausado": "Paused",
+  "Padrão em": "Default on",
 };

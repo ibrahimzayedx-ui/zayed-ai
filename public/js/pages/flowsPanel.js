@@ -1,9 +1,9 @@
 // Painel de automações (coluna ao lado do menu): busca, adicionar, importar, fluxos padrão e pastas.
 // Usado na lista de automações e no editor, como nos dois prints.
-import { api } from '../api.js?v=202612182113';
-import { icon, esc, toast, modal } from '../ui.js?v=202612182113';
-import { locale } from '../i18n.js?v=202612182113';
-import { canUse } from '../plan.js?v=202612182113';
+import { api } from '../api.js?v=202612182137';
+import { icon, esc, toast, modal } from '../ui.js?v=202612182137';
+import { locale } from '../i18n.js?v=202612182137';
+import { canUse } from '../plan.js?v=202612182137';
 
 const KEY = 'zayed_flow_panel';
 const prefs = () => {
@@ -95,8 +95,8 @@ export async function salesFunnel(ctx, reload) {
     wide: true,
     body: `<p>Vamos criar 3 automações na pasta <b>Funil de vendas</b>, como rascunho:</p>
       <ol class="sf-steps">
-        <li><b>Funil de vendas (4 etapas)</b>: começa quando alguém chama pela primeira vez (anúncio).
-          <span class="muted">1. Avaliação · 2. Como funciona · 3. Depoimentos · 4. Oferta. Cada etapa termina numa pergunta e só segue quando o cliente responde.</span></li>
+        <li><b>Funil de vendas com recuperação</b>: começa quando alguém chama pela primeira vez (anúncio). Quem já tem etiqueta de pedido não entra.
+          <span class="muted">1. Avaliação · 2. Como funciona · 3. Depoimentos · 4. Oferta. Cada etapa espera a resposta; quem não responde recebe uma mensagem de recuperação e, se não responder à oferta, a promoção de 2 meses.</span></li>
         <li><b>Me envie seu endereço</b>: dispare pelo chat quando o cliente escolher o tratamento.</li>
         <li><b>Declaração de compra pós-paga</b>: dispare pelo chat para o cliente confirmar o pedido.</li>
       </ol>
@@ -105,10 +105,10 @@ export async function salesFunnel(ctx, reload) {
     onConfirm: () => api('/flows/sales-funnel', { method: 'POST' }),
   });
   if (!ok) return;
-  toast('Funil de vendas criado. Suba os áudios e imagens e ative.');
+  toast(ok.created?.length ? 'Funil de vendas criado. Suba os áudios e imagens e ative.' : 'Você já tem todas as automações do funil.');
   await reload?.();
   const flows = await api('/flows');
-  const main = flows.filter((f) => f.name === 'Funil de vendas (4 etapas)').sort((a, b) => b.id - a.id)[0];
+  const main = flows.filter((f) => f.name === 'Funil de vendas com recuperação').sort((a, b) => b.id - a.id)[0];
   if (main) ctx.navigate(`/app/automacoes/${main.id}`);
 }
 

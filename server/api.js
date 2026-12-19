@@ -886,7 +886,9 @@ api.post('/flows/:id/duplicate', wrap(async (req, res) => {
 api.post('/flows/sales-funnel', wrap(async (req, res) => {
   requireFeature(req.user.id, 'flows');
   requireFeature(req.user.id, 'sales_funnel');
-  const created = salesFunnelFlows().map((f) => insertFlow(req.user.id, f.name, f.graph, f.folder));
+  // Cria só o que falta: quem já tem as automações do funil (pelo nome) não ganha cópias.
+  const have = new Set(db.prepare('SELECT name FROM flows WHERE user_id = ? AND archived = 0').all(req.user.id).map((f) => f.name));
+  const created = salesFunnelFlows().filter((f) => !have.has(f.name)).map((f) => insertFlow(req.user.id, f.name, f.graph, f.folder));
   res.status(201).json({ created: created.map((f) => ({ id: f.id, name: f.name })) });
 }));
 

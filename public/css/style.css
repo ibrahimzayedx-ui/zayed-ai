@@ -2241,3 +2241,24 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 button.dd-item { width: 100%; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .dd-item.dd-add { color: var(--primary, #3b82f6); }
 .dd-item.dd-danger { color: #ef4444; }
+
+/* Lista de automações como no Syndra */
+.fr-ico.on { background: rgba(34,197,94,.16); color: #22c55e; }
+.fr-ico.off { background: rgba(245,158,11,.16); color: #f59e0b; }
+.fr-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fr-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; font-weight: 700; background: var(--surface-3); color: var(--muted); }
+.fr-pill.on { background: rgba(34,197,94,.16); color: #22c55e; }
+.fr-pill.off { background: rgba(245,158,11,.16); color: #f59e0b; }
+.fr-default { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(245,158,11,.45); background: rgba(245,158,11,.12); color: #f59e0b; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.fr-default .icon, .fr-star .icon { width: 14px; height: 14px; }
+.fr-default .icon { fill: #f59e0b; }
+.fr-title .fr-star { background: none; border: 0; padding: 2px; color: var(--muted); cursor: pointer; opacity: .55; display: inline-flex; }
+.fr-title .fr-star:hover { opacity: 1; color: #f59e0b; }
+/* Com o aviso "instância não conectada" o editor ganha uma linha a mais: o aviso fica do tamanho dele e o desenho ocupa o resto. */
+.editor:has(> .inst-warn:not([hidden])) { grid-template-rows: auto auto 1fr; }
+.editor > .inst-warn { align-self: start; }
+.fr-title { flex-wrap: nowrap; min-width: 0; }
+.fr-title .fr-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fr-title .fr-default, .fr-title .fr-star { flex: none; white-space: nowrap; }
+.flow-row .fr-meta { row-gap: 2px; }
+.flow-row .fr-meta > span { white-space: nowrap; }

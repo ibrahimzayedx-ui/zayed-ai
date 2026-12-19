@@ -7,7 +7,7 @@
 //   start     { trigger: keyword|new_contact|manual, keywords, match: contains|exact }   out
 //   message   { text }                                                                    out
 //   media     { media_id, caption, as_voice }                                             out
-//   delay     { mode: time|reply, amount, unit: s|m|h|d }   (fluxos antigos: { seconds })  out (reply: out, timeout)
+//   delay     { mode: time|reply, amount, amount_max, unit: s|m|h|d }  (amount_max: pausa sorteada entre amount e amount_max)   (fluxos antigos: { seconds })  out (reply: out, timeout)
 //             mode reply = espera até o cliente responder.
 //   Blocos que esperam resposta (question, options, ai, delay reply) aceitam um lembrete:
 //             { remind_on, remind_amount, remind_unit, remind_text } — se o cliente não responder no tempo, manda o texto.
@@ -364,7 +364,10 @@ async function runBlocks(ctx, node) {
           waitReply(ctx, node);
           return;
         }
-        const secs = d.seconds !== undefined && d.amount === undefined ? Number(d.seconds) || 0 : toSeconds(d.amount, d.unit);
+        let secs = d.seconds !== undefined && d.amount === undefined ? Number(d.seconds) || 0 : toSeconds(d.amount, d.unit);
+        // "Atraso entre mensagens" de 0 a 22 segundos: sorteia, para parecer gente digitando.
+        const max = Number(d.amount_max) > Number(d.amount || 0) ? toSeconds(d.amount_max, d.unit) : 0;
+        if (max > secs) secs = Math.round(secs + Math.random() * (max - secs));
         if (secs > INLINE_WAIT_SECONDS) {
           saveRun(ctx, node.id, { kind: 'timer', dueSeconds: secs });
           return;

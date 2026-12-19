@@ -1,9 +1,9 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612182113';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612182113';
-import { mountPanel } from './flowsPanel.js?v=202612182113';
-import { openAiReport } from '../aiReport.js?v=202612182113';
-import { canUse } from '../plan.js?v=202612182113';
+import { api, auth, apiUrl } from '../api.js?v=202612182137';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612182137';
+import { mountPanel } from './flowsPanel.js?v=202612182137';
+import { openAiReport } from '../aiReport.js?v=202612182137';
+import { canUse } from '../plan.js?v=202612182137';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -128,6 +128,7 @@ function preview(node) {
       return d.text ? esc(d.text) : ph('Texto do menu');
     case 'delay':
       if (d.mode === 'reply') return `Esperar até o cliente responder${hasTimeout(d) ? note(`no máximo ${unitLabel(d.timeout_amount, d.timeout_unit)}`) : ''}${d.remind_on ? note(remindNote(d)) : ''}`;
+      if (Number(d.amount_max) > Number(d.amount || 0)) return `Esperar de ${Number(d.amount) || 0} a ${unitLabel(d.amount_max, d.unit)}${note('sorteado a cada envio')}`;
       return d.amount === undefined && d.seconds !== undefined ? `Esperar ${Number(d.seconds) || 0} segundos` : `Esperar ${unitLabel(d.amount, d.unit)}`;
     case 'condition': {
       const r = d.rule || 'equals';
@@ -512,7 +513,8 @@ export default {
               ${field('Tempo máximo esperando', `<div class="row-2"><input class="input" type="number" min="0" data-f="timeout_amount" data-rerender value="${Number(d.timeout_amount) || 0}" />${unitSelect('timeout_unit', d.timeout_unit || 'm')}</div>`, '0 = espera para sempre. Com tempo, aparece a saída "Não respondeu no tempo".')}
               ${remindFields(d)}`;
           }
-          return field('Esperar', `<select class="select" data-f="mode" data-rerender>${opt('time', 'Um tempo fixo', d.mode || 'time')}${opt('reply', 'Até o cliente responder', d.mode)}</select>`) + field('Quanto tempo esperar', `<div class="row-2"><input class="input" type="number" min="0" data-f="amount" value="${Number(d.amount ?? d.seconds) || 0}" />${unitSelect('unit', d.unit || 's')}</div>`, 'Até 20 segundos a pausa é na hora. Mais que isso fica agendada, e o fluxo continua sozinho (até 30 dias).');
+          return field('Esperar', `<select class="select" data-f="mode" data-rerender>${opt('time', 'Um tempo fixo', d.mode || 'time')}${opt('reply', 'Até o cliente responder', d.mode)}</select>`) + field('Quanto tempo esperar', `<div class="row-2"><input class="input" type="number" min="0" data-f="amount" value="${Number(d.amount ?? d.seconds) || 0}" />${unitSelect('unit', d.unit || 's')}</div>`, 'Até 20 segundos a pausa é na hora. Mais que isso fica agendada, e o fluxo continua sozinho (até 30 dias).')
+            + field('Até (opcional)', `<input class="input" type="number" min="0" data-f="amount_max" value="${Number(d.amount_max) || ''}" placeholder="ex.: 22" />`, 'Com um valor aqui, a pausa é sorteada entre os dois tempos a cada envio, como uma pessoa digitando.');
         case 'condition': {
           const r = d.rule || 'equals';
           const needsField = ['equals', 'contains', 'exists', 'between'].includes(r);

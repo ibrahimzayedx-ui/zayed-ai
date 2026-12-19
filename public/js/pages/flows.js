@@ -1,8 +1,8 @@
 // Automações: painel de fluxos ao lado e a lista em linhas (arrastar para ordenar, estrela = padrão do número).
-import { api, query } from '../api.js?v=202612182113';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612182113';
-import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612182113';
-import { locale } from '../i18n.js?v=202612182113';
+import { api, query } from '../api.js?v=202612182137';
+import { icon, esc, toast, modal, confirmDialog, parseDate, numLabel } from '../ui.js?v=202612182137';
+import { mountPanel, panelState, createFlow, folderNames } from './flowsPanel.js?v=202612182137';
+import { locale } from '../i18n.js?v=202612182137';
 
 export default {
   mount(root, params, ctx) {
@@ -46,19 +46,24 @@ export default {
     }
 
     function row(f) {
-      const status = f.archived ? '<span class="badge">Arquivada</span>' : f.active ? '<span class="badge badge-green"><span class="dot"></span> Ativa</span>' : '<span class="badge">Rascunho</span>';
+      // Igual ao Syndra: ícone verde (ativo) ou laranja (pausado), selo "Padrão em (1234) NOME" e a linha com
+      // situação, blocos, número e data da última edição.
+      const num = f.connection_id ? numbers.find((n) => n.id === f.connection_id) : null;
+      const numText = !f.connection_id ? 'Todos os números' : num ? numLabel(num) : 'Número removido';
+      const status = f.archived ? '<span class="fr-pill">Arquivada</span>' : f.active ? '<span class="fr-pill on">Ativo</span>' : '<span class="fr-pill off">Pausado</span>';
       return `<div class="flow-row" data-id="${f.id}" ${showArchived ? '' : 'draggable="true"'}>
         ${showArchived ? '' : `<span class="grip" title="Arraste para ordenar">${icon('grip')}</span>`}
-        <div class="fr-ico">${icon('flow')}</div>
+        <div class="fr-ico ${f.archived ? '' : f.active ? 'on' : 'off'}">${icon('flow')}</div>
         <div class="fr-info">
-          <a class="fr-name" href="/app/automacoes/${f.id}" data-link>${esc(f.name)}</a>
-          <div class="fr-meta">${status}<span>${f.nodes} ${f.nodes === 1 ? 'bloco' : 'blocos'}</span><span>${esc(numName(f.connection_id))}</span>
-            ${f.trigger === 'keyword' && f.keywords ? `<span title="Palavras-chave">${icon('target', 'mini')} ${esc(f.keywords)}</span>` : f.trigger === 'new_contact' ? '<span>Contato novo</span>' : f.trigger === 'manual' ? '<span>Disparo manual</span>' : ''}
+          <div class="fr-title"><a class="fr-name" href="/app/automacoes/${f.id}" data-link>${esc(f.name)}</a>
+            ${f.archived ? '' : f.is_default
+              ? `<button class="fr-default" data-act="default" title="Padrão do número (clique para tirar)">${icon('star')} Padrão em ${esc(numText)}</button>`
+              : `<button class="fr-star" data-act="default" title="Marcar como padrão do número">${icon('star')}</button>`}</div>
+          <div class="fr-meta">${status}<span>${f.nodes} ${f.nodes === 1 ? 'bloco' : 'blocos'}</span><span>${esc(numText)}</span>
             <span>Editado em ${parseDate(f.updated_at).toLocaleDateString(locale())}</span></div>
         </div>
         <div class="fr-actions">
           ${f.archived ? `<button class="btn btn-sm" data-act="restore">${icon('refresh')} Restaurar</button>` : `
-          <button class="btn btn-sm btn-icon fr-star ${f.is_default ? 'on' : ''}" data-act="default" title="${f.is_default ? 'Padrão do número (clique para tirar)' : 'Marcar como padrão do número'}">${icon('star')}</button>
           <a class="btn btn-sm" href="/app/automacoes/${f.id}" data-link>${icon('edit')} Editar</a>
           <button class="btn btn-sm ${f.active ? '' : 'btn-activate'}" data-act="toggle">${f.active ? 'Pausar' : 'Ativar'}</button>`}
           <button class="btn btn-sm btn-icon" data-act="delete" title="Excluir">${icon('trash')}</button>
