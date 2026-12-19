@@ -1,8 +1,8 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612190106';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612190106';
-import { locale } from '../i18n.js?v=202612190106';
-import { canUse } from '../plan.js?v=202612190106';
+import { api, auth, apiUrl } from '../api.js?v=202612190123';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612190123';
+import { locale } from '../i18n.js?v=202612190123';
+import { canUse } from '../plan.js?v=202612190123';
 
 const LABEL = { female: 'Feminina', male: 'Masculina', neutral: 'Neutra', young: 'jovem', 'middle aged': 'adulta', middle_aged: 'adulta', old: 'madura', brazilian: 'brasileiro', portuguese: 'português', american: 'americano', british: 'britânico' };
 const tr = (x) => LABEL[String(x || '').toLowerCase()] || x;
@@ -38,7 +38,20 @@ export default {
           <h2>Vozes da conta</h2>
           <div id="list" class="muted">Carregando…</div>
         </div>
-      </div></div>`;
+      </div>
+      <form class="card card-pad" id="speak" novalidate style="margin-top:16px">
+        <h2>${icon('play')} Gerar áudio com a voz</h2>
+        <p class="card-sub">Escolha a voz, digite o texto e ouça como ela fala. Cada caractere gerado gasta 1 token.</p>
+        <div class="field"><label>Voz</label><select class="input" name="voice"></select></div>
+        <div class="field"><label>Texto</label><textarea class="input" name="text" rows="4" maxlength="1000" placeholder="Digite o que a voz vai falar"></textarea>
+          <div class="muted small" id="speakCount">0 / 1.000 caracteres</div></div>
+        <div class="alert" hidden></div>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+          <button class="btn btn-primary" type="submit">${icon('sparkle')} Gerar áudio</button>
+          <audio id="speakAudio" controls hidden style="max-width:100%"></audio>
+          <a class="btn btn-sm" id="speakDown" download="voz.mp3" hidden>Baixar MP3</a>
+        </div>
+      </form></div>`;
     const $ = (s) => root.querySelector(s);
     let state = { configured: false, voices: [] };
     let files = [];
@@ -95,6 +108,13 @@ export default {
           <button class="btn btn-sm btn-ghost btn-icon" data-ren title="Renomear">${icon('edit')}</button>
           <button class="btn btn-sm btn-ghost btn-icon btn-danger" data-del title="Apagar">${icon('trash')}</button>
         </div>`).join('') : 'Nenhuma voz ainda. Escolha uma voz com IA acima ou clone uma ao lado.';
+      // Caixa "Gerar áudio com a voz": mesma lista de vozes, mantendo a escolhida.
+      const sel = $('#speak').voice;
+      const keep = state.pickVoice ?? sel.value;
+      sel.innerHTML = state.voices.length ? state.voices.map((v) => `<option value="${v.id}">${esc(v.name)}</option>`).join('') : '<option value="">Clone ou escolha uma voz primeiro</option>';
+      if (state.voices.some((v) => String(v.id) === String(keep))) sel.value = String(keep);
+      state.pickVoice = null;
+      $('#speak').querySelector('button[type=submit]').disabled = !state.voices.length;
     }
     // Galeria de vozes prontas (ElevenLabs).
     let lib = null;
@@ -180,8 +200,9 @@ export default {
           ids.push(j.id);
         }
         $('#go').innerHTML = `<span class="spinner sm"></span> Clonando ${state.clone_provider === 'zayedvoz' ? 'no' : 'na'} ${esc(state.clone_provider_name || 'ElevenLabs')}…`;
-        await api('/voices', { method: 'POST', body: { name: f.name.value, media_ids: ids } });
-        toast('Voz clonada! Use no bloco "Áudio com voz" das automações.');
+        const nv = await api('/voices', { method: 'POST', body: { name: f.name.value, media_ids: ids } });
+        state.pickVoice = nv?.id; // já deixa a voz nova escolhida em "Gerar áudio com a voz"
+        toast('Voz clonada! Digite um texto em "Gerar áudio com a voz" para ouvir.');
         files = [];
         f.reset();
         await load();
@@ -284,6 +305,39 @@ export default {
         }
       } catch (err) {
         toast(err.message, 'error');
+      }
+    });
+
+    // Gerar áudio com a voz escolhida a partir do texto digitado.
+    const sp = $('#speak');
+    sp.text.addEventListener('input', () => ($('#speakCount').textContent = `${sp.text.value.length.toLocaleString(locale())} / 1.000 caracteres`));
+    sp.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const al = sp.querySelector('.alert');
+      const btn = sp.querySelector('button[type=submit]');
+      al.hidden = true;
+      const text = sp.text.value.trim();
+      if (!sp.voice.value) { al.textContent = 'Clone ou escolha uma voz primeiro.'; al.hidden = false; return; }
+      if (!text) { al.textContent = 'Digite o texto que a voz vai falar.'; al.hidden = false; return; }
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner sm"></span> Gerando… (o primeiro áudio pode levar alguns minutos)';
+      try {
+        const r = await fetch(apiUrl(`/api/voices/${sp.voice.value}/preview`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar o áudio.');
+        const url = URL.createObjectURL(await r.blob());
+        audio?.pause();
+        const el = $('#speakAudio');
+        el.src = url;
+        el.hidden = false;
+        el.play().catch(() => {});
+        const name = state.voices.find((v) => String(v.id) === sp.voice.value)?.name || 'voz';
+        Object.assign($('#speakDown'), { href: url, download: `${name}.mp3`.replace(/[\\/:*?"<>|]+/g, '_'), hidden: false });
+      } catch (err) {
+        al.textContent = err.message;
+        al.hidden = false;
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = `${icon('sparkle')} Gerar áudio`;
       }
     });
 
