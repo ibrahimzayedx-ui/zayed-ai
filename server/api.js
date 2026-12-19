@@ -761,26 +761,37 @@ const connFlowName = (c) => {
  *  ao ativar, vira o fluxo padrão daquele número. Se o cliente apagar, não volta (flow_seeded = 2). */
 function ensureConnFlows(userId) {
   try { requireFeature(userId, 'flows'); } catch { return; }
-  for (const c of wa.listConnections(userId)) {
-    const row = db.prepare('SELECT flow_seeded, own_flow_id FROM connections WHERE id = ?').get(c.id);
+  const connOf = (graph) => Number(JSON.parse(graph).nodes.find((n) => n.type === 'start')?.data?.connection_id) || 0;
+  const conns = wa.listConnections(userId);
+  const taken = new Set(conns.map((c) => db.prepare('SELECT own_flow_id FROM connections WHERE id = ?').get(c.id)?.own_flow_id).filter(Boolean));
+  for (const c of conns) {
+    const row = db.prepare('SELECT flow_seeded, own_flow_id, own_flow_auto FROM connections WHERE id = ?').get(c.id);
     if (!row || row.flow_seeded === 2) continue;
-    let own = row.own_flow_id ? db.prepare('SELECT id, name FROM flows WHERE id = ? AND user_id = ?').get(row.own_flow_id, userId) : null;
-    if (!own && row.own_flow_id) { // apagaram a automação do número
+    let own = row.own_flow_id ? db.prepare('SELECT id, name, graph FROM flows WHERE id = ? AND user_id = ?').get(row.own_flow_id, userId) : null;
+    if (!own && row.own_flow_id) { // apagaram a automação do número: não recria
       db.prepare('UPDATE connections SET flow_seeded = 2, own_flow_id = NULL WHERE id = ?').run(c.id);
       continue;
     }
-    if (!own) { // versão anterior: aproveita a que já foi criada na pasta Automação para este número
-      own = db.prepare("SELECT id, name, graph FROM flows WHERE user_id = ? AND folder = 'Automação' AND archived = 0").all(userId)
-        .find((f) => Number(JSON.parse(f.graph).nodes.find((n) => n.type === 'start')?.data?.connection_id) === c.id) || null;
+    if (own && connOf(own.graph) !== c.id) { // a automação foi passada para outro número: este ganha uma nova
+      taken.delete(own.id);
+      own = null;
+    }
+    if (!own) { // aproveita uma da pasta Automação que responde neste número e não é de outro
+      own = db.prepare("SELECT id, name, graph FROM flows WHERE user_id = ? AND folder = 'Automação' AND archived = 0 ORDER BY id DESC").all(userId)
+        .find((f) => connOf(f.graph) === c.id && !taken.has(f.id)) || null;
     }
     if (!own) {
       const g = starterGraph();
       g.nodes[0].data.connection_id = c.id;
       own = insertFlow(userId, connFlowName(c), g, 'Automação');
     }
-    // O telefone só aparece depois de conectar: completa o "(1234)" no nome que ainda está sem.
-    if (own.name === String(c.name || '').trim() && connFlowName(c) !== own.name) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(connFlowName(c), own.id);
-    db.prepare('UPDATE connections SET flow_seeded = 1, own_flow_id = ? WHERE id = ?').run(own.id, c.id);
+    taken.add(own.id);
+    // O nome acompanha o número ("Nome (1234)"), a não ser que o cliente tenha dado outro nome à automação.
+    const want = connFlowName(c);
+    const last4 = String(c.phone || '').replace(/\D/g, '').slice(-4);
+    const auto = row.own_flow_auto ? own.name === row.own_flow_auto : (own.name === String(c.name || '').trim() || (last4.length === 4 && own.name.endsWith(` (${last4})`)));
+    if (auto && own.name !== want) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(want, own.id);
+    db.prepare('UPDATE connections SET flow_seeded = 1, own_flow_id = ?, own_flow_auto = ? WHERE id = ?').run(own.id, auto ? want : row.own_flow_auto, c.id);
   }
 }
 
