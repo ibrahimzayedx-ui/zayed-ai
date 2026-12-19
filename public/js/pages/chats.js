@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612190042';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612190042';
-import { dispatchFlow } from '../dispatch.js?v=202612190042';
-import { openSendPicker, sendReplyFlow, flowSteps } from '../sendPicker.js?v=202612190042';
-import { openAiReport } from '../aiReport.js?v=202612190042';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612190042';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612190049';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612190049';
+import { dispatchFlow } from '../dispatch.js?v=202612190049';
+import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612190049';
+import { openAiReport } from '../aiReport.js?v=202612190049';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612190049';
 
 const TABS = [
   ['all', 'Todas'],
@@ -1084,7 +1084,7 @@ export default {
           ? qr.list.map((q, i) => `
             <button type="button" class="qr-item ${i === qr.index ? 'active' : ''}" data-qr="${q.id}">
               <b>/${esc(q.shortcut)}</b>
-              <span>${q.steps ? `${icon('flow', 'mini')} Fluxo: ${esc(flowSteps(q, quickReplies).map((x) => `/${x.shortcut}`).join(' + '))}` : `${q.media_name ? `${icon('paperclip', 'mini')} ${esc(q.media_name)} · ` : ''}${esc(fillVars(q.body, contact).slice(0, 90))}`}</span>
+              <span>${q.steps ? `${icon('flow', 'mini')} Fluxo: ${esc(flowSteps(q, quickReplies).map(stepLabel).join(' + '))}` : `${q.media_name ? `${icon('paperclip', 'mini')} ${esc(q.media_name)} · ` : ''}${esc(fillVars(q.body, contact).slice(0, 90))}`}</span>
             </button>`).join('')
           : `<div class="qr-empty">${quickReplies.length ? 'Nenhuma resposta com esse atalho.' : 'Você ainda não tem respostas prontas.'}</div>`
       }<a class="qr-manage" href="/app/configuracoes/respostas" data-link>${icon('edit', 'mini')} Gerenciar respostas prontas</a>`;

@@ -1,7 +1,8 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612190042';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612190042';
+import { api, auth, apiUrl } from '../api.js?v=202612190049';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612190049';
+import { parseSteps, flowSteps, stepLabel } from '../sendPicker.js?v=202612190049';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
@@ -19,9 +20,8 @@ const EXT_MIME = { mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip' };
 const mimeOf = (file) => EXT_MIME[file.name.split('.').pop().toLowerCase()] || file.type || 'application/octet-stream';
 const slug = (v) => String(v).trim().replace(/^\/+/, '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9à-ú_-]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
-const stepIds = (r) => String(r.steps || '').split(',').map(Number).filter(Boolean);
 const typeOf = (r) => {
-  if (stepIds(r).length) return 'flow';
+  if (r.steps) return 'flow';
   if (!r.media_id) return 'text';
   const m = r.media_mime || '';
   if (m.startsWith('audio/')) return 'audio';
@@ -95,7 +95,7 @@ export default {
         return;
       }
       const sub = (r) => {
-        if (typeOf(r) === 'flow') return `${stepIds(r).length} mensagens de uma vez: ${esc(stepIds(r).map((id) => `/${rows.find((x) => x.id === id)?.shortcut || '?'}`).join(' + '))}`;
+        if (typeOf(r) === 'flow') return `${flowSteps(r, rows).length} mensagens de uma vez: ${esc(flowSteps(r, rows).map(stepLabel).join(' + '))}`;
         const m = r.media_mime || '';
         if (!r.media_id) return esc(r.body.replace(/\s+/g, ' ').slice(0, 110)) + (r.body.length > 110 ? '…' : '');
         const kind = m.startsWith('audio/') ? 'Áudio' : m.startsWith('image/') ? 'Foto' : m.startsWith('video/') ? 'Vídeo' : 'Documento';
@@ -197,6 +197,11 @@ export default {
 
     // Fluxo: escolhe os atalhos (texto, foto, áudio...) que vão juntos, na ordem.
     const kindName = (x) => ({ text: 'Texto', audio: 'Áudio', visual: 'Foto/vídeo', doc: 'Documento' })[typeOf(x)] || '';
+    const FILE_KINDS = [
+      { id: 'audio', label: 'Áudio', ico: 'mic' },
+      { id: 'visual', label: 'Foto ou vídeo', ico: 'image' },
+      { id: 'doc', label: 'Documento', ico: 'file' },
+    ];
     const flowForm = (r = {}) => {
       const pool = rows.filter((x) => typeOf(x) !== 'flow');
       return `
@@ -204,38 +209,99 @@ export default {
         <input class="input" name="shortcut" value="${esc(r.shortcut || '')}" maxlength="40" placeholder="Ex.: boas-vindas com áudio" autocomplete="off" />
         <span class="hint" data-slug>No chat você digita <b>/${esc(r.shortcut || 'nome')}</b>.</span></div>
       <div class="field"><label>Mensagens do fluxo (vão uma atrás da outra)</label>
-        <input type="hidden" name="steps" value="${esc(stepIds(r).join(','))}" />
         <ol class="qf-steps" data-steps></ol>
+        <div class="qf-new">
+          <button type="button" class="btn btn-sm" data-newtext>${icon('message')} Texto</button>
+          ${FILE_KINDS.map((k) => `<button type="button" class="btn btn-sm" data-newfile="${k.id}">${icon(k.ico)} ${k.label}</button>`).join('')}
+          <input type="file" hidden data-flowfile />
+        </div>
+        <div class="qf-text" data-textbox hidden>
+          <textarea class="textarea" rows="3" data-newbody placeholder="Digite a mensagem... ({{primeiro_nome}} vira o nome do cliente)"></textarea>
+          <div class="qf-text-acts"><button type="button" class="btn btn-sm btn-ghost" data-canceltext>Cancelar</button><button type="button" class="btn btn-sm btn-primary" data-savetext>Adicionar texto</button></div>
+        </div>
         ${pool.length ? `<div class="qf-add"><select class="select" data-pick>${pool.map((x) => `<option value="${x.id}">${esc(kindName(x))} · /${esc(x.shortcut)}</option>`).join('')}</select>
-          <button type="button" class="btn" data-addstep>${icon('plus')} Adicionar</button></div>
-        <span class="hint">Ex.: um texto e depois um áudio, ou uma foto com texto. Crie antes os atalhos nas outras abas.</span>`
-        : '<span class="hint">Crie primeiro os atalhos de texto, áudio ou foto nas outras abas; depois junte aqui.</span>'}</div>
+          <button type="button" class="btn" data-addstep>${icon('plus')} Usar atalho</button></div>` : ''}
+        <span class="hint">Escreva um texto ou envie um áudio, foto, vídeo ou documento aqui mesmo, ou use um atalho que você já criou.</span></div>
       <div class="field"><label>Perfil</label>
         <select class="select" name="profile_id">${profiles.map((p) => `<option value="${p.id}" ${p.id === (r.profile_id || current()?.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
     };
-    function bindFlowForm() {
+    // Itens do fluxo aberto: { q: id } ou { body, media_id, media_name, media_mime }.
+    let flowItems = [];
+    function bindFlowForm(r) {
       const f = document.querySelector('.modal');
+      flowItems = r ? parseSteps(r.steps) : [];
       f.shortcut.oninput = () => (f.querySelector('[data-slug] b').textContent = `/${slug(f.shortcut.value) || 'nome'}`);
-      const ids = () => f.steps.value.split(',').map(Number).filter(Boolean);
+      const show = (x) => (x.q ? rows.find((y) => y.id === x.q) : x);
       const draw = () => {
-        f.querySelector('[data-steps]').innerHTML = ids().map((id, i) => {
-          const x = rows.find((y) => y.id === id);
-          return `<li><span class="qf-n">${i + 1}</span><span class="qf-t"><b>/${esc(x?.shortcut || '?')}</b><small>${esc(x ? kindName(x) : 'removido')}</small></span>
+        f.querySelector('[data-steps]').innerHTML = flowItems.map((x, i) => {
+          const it = show(x);
+          const kind = !it ? 'removido' : x.q ? `Atalho · ${kindName(it)}` : it.media_id ? 'Arquivo enviado aqui' : 'Texto escrito aqui';
+          return `<li><span class="qf-n">${i + 1}</span><span class="qf-t"><b>${esc(it ? stepLabel(it) : '?')}</b><small>${esc(kind)}</small></span>
             <button type="button" class="btn btn-sm btn-ghost" data-up="${i}" title="Subir" ${i ? '' : 'disabled'}>${icon('chevUp')}</button>
             <button type="button" class="btn btn-sm btn-ghost btn-danger" data-rm="${i}" title="Tirar">${icon('x')}</button></li>`;
         }).join('') || '<li class="qf-empty">Nenhuma mensagem ainda.</li>';
       };
+      const full = () => flowItems.length >= 10 && (toast('Até 10 mensagens por fluxo.', 'error'), true);
+      const fileIn = f.querySelector('[data-flowfile]');
+      let fileKind = 'audio';
+      fileIn.onchange = async () => {
+        const file = fileIn.files[0];
+        fileIn.value = '';
+        if (!file) return;
+        const tp = TYPES.find((x) => x.id === fileKind);
+        const ext = `.${file.name.split('.').pop().toLowerCase()}`;
+        if (!tp.exts.includes(ext)) return toast(`Formato não aceito aqui. Use: ${tp.exts.join(', ')}`, 'error');
+        if (file.size > 16 * 1024 * 1024) return toast('Arquivo grande demais (máximo 16 MB).', 'error');
+        const btn = f.querySelector(`[data-newfile="${fileKind}"]`);
+        btn.disabled = true;
+        try {
+          const res = await fetch(apiUrl(`/api/media?name=${encodeURIComponent(file.name)}`), {
+            method: 'POST',
+            headers: { 'Content-Type': mimeOf(file), Authorization: `Bearer ${auth.token}` },
+            body: file,
+          });
+          const m = await res.json();
+          if (!res.ok) throw new Error(m.error || 'Não foi possível enviar.');
+          flowItems.push({ body: '', media_id: m.id, media_name: m.original_name, media_mime: m.mime || mimeOf(file) });
+          draw();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      };
       f.addEventListener('click', (e) => {
-        const list = ids();
-        if (e.target.closest('[data-addstep]')) {
-          if (list.length >= 10) return toast('Até 10 mensagens por fluxo.', 'error');
-          list.push(Number(f.querySelector('[data-pick]').value));
-        } else if (e.target.closest('[data-rm]')) list.splice(Number(e.target.closest('[data-rm]').dataset.rm), 1);
-        else if (e.target.closest('[data-up]')) {
-          const i = Number(e.target.closest('[data-up]').dataset.up);
-          [list[i - 1], list[i]] = [list[i], list[i - 1]];
+        const t = e.target;
+        if (t.closest('[data-newtext]')) {
+          if (full()) return;
+          f.querySelector('[data-textbox]').hidden = false;
+          f.querySelector('[data-newbody]').focus();
+          return;
+        }
+        if (t.closest('[data-canceltext]')) {
+          f.querySelector('[data-textbox]').hidden = true;
+          return;
+        }
+        if (t.closest('[data-savetext]')) {
+          const v = f.querySelector('[data-newbody]').value;
+          if (!v.trim()) return f.querySelector('[data-newbody]').focus();
+          flowItems.push({ body: v, media_id: null });
+          f.querySelector('[data-newbody]').value = '';
+          f.querySelector('[data-textbox]').hidden = true;
+        } else if (t.closest('[data-newfile]')) {
+          if (full()) return;
+          fileKind = t.closest('[data-newfile]').dataset.newfile;
+          fileIn.accept = TYPES.find((x) => x.id === fileKind).exts.join(',');
+          fileIn.click();
+          return;
+        } else if (t.closest('[data-addstep]')) {
+          if (full()) return;
+          flowItems.push({ q: Number(f.querySelector('[data-pick]').value) });
+        } else if (t.closest('[data-rm]')) flowItems.splice(Number(t.closest('[data-rm]').dataset.rm), 1);
+        else if (t.closest('[data-up]')) {
+          const i = Number(t.closest('[data-up]').dataset.up);
+          [flowItems[i - 1], flowItems[i]] = [flowItems[i], flowItems[i - 1]];
         } else return;
-        f.steps.value = list.join(',');
         draw();
       });
       draw();
@@ -324,7 +390,7 @@ export default {
           confirm: r ? 'Salvar' : 'Adicionar',
           onConfirm: async (f) => {
             if (!slug(f.shortcut.value)) { f.shortcut.focus(); throw new Error('Dê um título ao fluxo.'); }
-            const steps = f.steps.value.split(',').map(Number).filter(Boolean);
+            const steps = flowItems.map((x) => (x.q ? { q: x.q } : { body: x.body || '', media_id: x.media_id || null }));
             if (steps.length < 2) throw new Error('Junte pelo menos duas mensagens (ex.: um texto e um áudio).');
             const body = { shortcut: f.shortcut.value, steps, profile_id: Number(f.profile_id.value) };
             await api(r ? `/quick-replies/${r.id}` : '/quick-replies', { method: r ? 'PATCH' : 'POST', body });
@@ -333,7 +399,7 @@ export default {
             await load();
           },
         });
-        bindFlowForm();
+        bindFlowForm(r);
         return pf;
       }
       const pending = modal({

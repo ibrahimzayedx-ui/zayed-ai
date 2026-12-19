@@ -1,6 +1,6 @@
 // Janela "Enviar" do chat: escolhe um fluxo, texto, áudio, imagem, vídeo ou documento e manda para o contato.
-import { api, url } from './api.js?v=202612190042';
-import { icon, esc, toast, modal, contactName } from './ui.js?v=202612190042';
+import { api, url } from './api.js?v=202612190049';
+import { icon, esc, toast, modal, contactName } from './ui.js?v=202612190049';
 
 const CATS = [
   ['flow', 'Fluxos', 'flow'],
@@ -13,9 +13,8 @@ const CATS = [
   ['doc', 'Documentos', 'file'],
 ];
 
-const stepIds = (q) => String(q.steps || '').split(',').map(Number).filter(Boolean);
 const kindOf = (q) => {
-  if (stepIds(q).length) return 'flow';
+  if (q.steps) return 'flow';
   if (!q.media_id) return 'text';
   const m = q.media_mime || '';
   if (m.startsWith('audio/')) return 'audio';
@@ -36,7 +35,24 @@ export async function sendReplyFlow(contact, steps, fill = (t) => t) {
     }
   }
 }
-export const flowSteps = (q, replies) => String(q?.steps || '').split(',').map(Number).filter(Boolean).map((id) => replies.find((x) => x.id === id)).filter(Boolean);
+/** Itens de um fluxo de atalhos: { q: id } (atalho já criado) ou { body, media_id } (mensagem própria). Aceita o formato antigo "12,15". */
+export function parseSteps(steps) {
+  const s = String(steps || '');
+  if (!s) return [];
+  if (s.startsWith('[')) {
+    try { return JSON.parse(s); } catch { return []; }
+  }
+  return s.split(',').map(Number).filter(Boolean).map((q) => ({ q }));
+}
+/** Mensagens prontas para mandar (atalho trocado pelo conteúdo dele). */
+export const flowSteps = (q, replies) => parseSteps(q?.steps).map((x) => (x.q ? replies.find((r) => r.id === x.q) : x)).filter(Boolean);
+/** Nome curto de um item: "/atalho" ou o tipo (Texto, Áudio, Foto...). */
+export function stepLabel(x) {
+  if (x.shortcut) return `/${x.shortcut}`;
+  const m = x.media_mime || '';
+  if (!x.media_id) return `Texto: ${String(x.body || '').replace(/\s+/g, ' ').slice(0, 30)}`;
+  return `${m.startsWith('audio/') ? 'Áudio' : m.startsWith('image/') ? 'Foto' : m.startsWith('video/') ? 'Vídeo' : 'Arquivo'}: ${x.media_name || ''}`;
+}
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -104,10 +120,10 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
         kind: kindOf(q),
         id: q.id,
         title: `/${q.shortcut}`,
-        sub: stepIds(q).length
-          ? `${stepIds(q).length} mensagens de uma vez: ${stepIds(q).map((id) => `/${replies.find((x) => x.id === id)?.shortcut || '?'}`).join(' + ')}`
+        sub: q.steps
+          ? `${flowSteps(q, replies).length} mensagens de uma vez: ${flowSteps(q, replies).map(stepLabel).join(' + ')}`
           : q.media_id ? [q.media_name, q.body].filter(Boolean).join(' · ') : q.body,
-        steps: stepIds(q).map((id) => replies.find((x) => x.id === id)).filter(Boolean),
+        steps: q.steps ? flowSteps(q, replies) : [],
         profile: q.profile_id,
         reply: q,
       })),

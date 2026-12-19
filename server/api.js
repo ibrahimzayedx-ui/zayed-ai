@@ -462,8 +462,16 @@ function quickReplyInput(b, current = {}) {
   let mediaId = b?.media_id !== undefined ? Number(b.media_id) || null : current.media_id ?? null;
   const profileId = b?.profile_id !== undefined ? Number(b.profile_id) || null : current.profile_id ?? null;
   // Fluxo: lista dos atalhos (texto, imagem, áudio...) mandados de uma vez, na ordem.
+  // Cada item é um atalho já criado ({ q: id }) ou uma mensagem própria do fluxo ({ body, media_id }).
   let steps = current.steps ? String(current.steps) : '';
-  if (b?.steps !== undefined) steps = (Array.isArray(b.steps) ? b.steps : []).map(Number).filter((n) => n > 0).slice(0, 10).join(',');
+  if (b?.steps !== undefined) {
+    const list = (Array.isArray(b.steps) ? b.steps : []).slice(0, 10).map((x) => {
+      if (typeof x === 'number' || /^\d+$/.test(String(x))) return { q: Number(x) };
+      if (x?.q) return { q: Number(x.q) };
+      return { body: String(x?.body || '').slice(0, 4000), media_id: Number(x?.media_id) || null };
+    }).filter((x) => x.q || x.body.trim() || x.media_id);
+    steps = list.length ? JSON.stringify(list) : '';
+  }
   if (steps) mediaId = null;
   return { shortcut, body: steps ? '' : body, mediaId, profileId, steps };
 }
@@ -474,16 +482,42 @@ api.get('/quick-replies', (req, res) => {
       `SELECT q.*, m.original_name AS media_name, m.mime AS media_mime
          FROM quick_replies q LEFT JOIN media m ON m.id = q.media_id
         WHERE q.user_id = ? ORDER BY q.sort_order, q.shortcut`
-    ).all((defaultProfile(req.user.id), req.user.id))
+    ).all((defaultProfile(req.user.id), req.user.id)).map((q) => {
+      if (!q.steps) return q;
+      // Mensagens próprias do fluxo levam o nome e o tipo do arquivo (para mandar áudio como voz).
+      const items = parseSteps(q.steps).map((x) => {
+        if (!x.media_id) return x;
+        const m = db.prepare('SELECT original_name, mime FROM media WHERE id = ?').get(x.media_id);
+        return { ...x, media_name: m?.original_name || '', media_mime: m?.mime || '' };
+      });
+      return { ...q, steps: JSON.stringify(items) };
+    })
   );
 });
 
+/** Itens do fluxo: aceita o formato antigo ("12,15") e o novo (JSON). */
+function parseSteps(steps) {
+  const s = String(steps || '');
+  if (!s) return [];
+  if (s.startsWith('[')) {
+    try { return JSON.parse(s); } catch { return []; }
+  }
+  return s.split(',').map(Number).filter(Boolean).map((q) => ({ q }));
+}
+
 function checkQuickReply(req, { shortcut, body, mediaId, profileId, steps }, id = 0) {
   if (steps) {
-    const ids = steps.split(',').map(Number);
+    const list = parseSteps(steps);
+    if (list.length < 2) throw fail(400, 'Junte pelo menos duas mensagens (ex.: um texto e um áudio).');
+    const ids = list.filter((x) => x.q).map((x) => x.q);
     if (ids.includes(Number(id))) throw fail(400, 'O fluxo não pode conter ele mesmo.');
-    const ok = db.prepare(`SELECT COUNT(*) n FROM quick_replies WHERE user_id = ? AND steps = '' AND id IN (${ids.map(() => '?').join(',')})`).get(req.user.id, ...ids).n;
-    if (ok !== new Set(ids).size) throw fail(400, 'Algum item do fluxo não existe mais. Escolha os atalhos de novo.');
+    if (ids.length) {
+      const ok = db.prepare(`SELECT COUNT(*) n FROM quick_replies WHERE user_id = ? AND steps = '' AND id IN (${ids.map(() => '?').join(',')})`).get(req.user.id, ...ids).n;
+      if (ok !== new Set(ids).size) throw fail(400, 'Algum item do fluxo não existe mais. Escolha os atalhos de novo.');
+    }
+    for (const x of list) {
+      if (x.media_id && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(x.media_id, req.user.id)) throw fail(400, 'Arquivo do fluxo não encontrado. Envie de novo.');
+    }
   } else if (!body.trim() && !mediaId) throw fail(400, 'Escreva a mensagem do atalho no campo Conteúdo.');
   if (mediaId && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(mediaId, req.user.id)) throw fail(400, 'Arquivo não encontrado.');
   if (profileId) ownProfile(req.user.id, profileId);
@@ -522,11 +556,13 @@ api.delete('/quick-replies/:id', wrap(async (req, res) => {
   const r = db.prepare('DELETE FROM quick_replies WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
   if (!r.changes) throw fail(404, 'Resposta pronta não encontrada.');
   // Tira o atalho apagado dos fluxos que o usavam.
-  const gone = String(Number(req.params.id));
+  const gone = Number(req.params.id);
   for (const f of db.prepare("SELECT id, steps FROM quick_replies WHERE user_id = ? AND steps != ''").all(req.user.id)) {
-    const left = f.steps.split(',').filter((x) => x !== gone).join(',');
-    if (!left) db.prepare('DELETE FROM quick_replies WHERE id = ?').run(f.id); // ficou vazio
-    else if (left !== f.steps) db.prepare('UPDATE quick_replies SET steps = ? WHERE id = ?').run(left, f.id);
+    const before = parseSteps(f.steps);
+    const left = before.filter((x) => x.q !== gone);
+    if (left.length === before.length) continue;
+    if (!left.length) db.prepare('DELETE FROM quick_replies WHERE id = ?').run(f.id); // ficou vazio
+    else db.prepare('UPDATE quick_replies SET steps = ? WHERE id = ?').run(JSON.stringify(left), f.id);
   }
   res.json({ ok: true });
 }));
