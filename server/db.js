@@ -372,7 +372,11 @@ addColumn('connections', 'color TEXT');
 addColumn('connections', 'paused INTEGER NOT NULL DEFAULT 0'); // robô desligado neste número
 addColumn('connections', 'connected_at TEXT');
 addColumn('connections', 'default_flow_id INTEGER');
-addColumn('connections', 'flow_seeded INTEGER NOT NULL DEFAULT 0'); // já ganhou a automação própria (não recria se apagarem) // fluxo padrão deste número (Automações › Fluxos padrão)
+addColumn('connections', 'flow_seeded INTEGER NOT NULL DEFAULT 0');
+// Produtos: cada produto é um espaço completo (números, automações, conversas...) ligado à conta principal (parent_id),
+// que paga o plano. A sessão guarda qual produto está aberto naquele aparelho.
+addColumn('users', 'parent_id INTEGER');
+addColumn('sessions', 'product_id INTEGER'); // já ganhou a automação própria (não recria se apagarem) // fluxo padrão deste número (Automações › Fluxos padrão)
 addColumn('users', 'ref_code TEXT');
 addColumn('users', 'referred_by INTEGER');
 // Programa de parceiros: a pessoa pede para participar e o administrador aprova (só então o link vale).

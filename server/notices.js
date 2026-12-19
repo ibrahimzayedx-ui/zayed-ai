@@ -176,12 +176,12 @@ export async function checkExpiredLicenses() {
   if (!c.notices_on) return { skipped: 'desligado' };
   const now = new Date();
   const rows = db.prepare(`SELECT id, name, email, plan_until, on_trial FROM users
-    WHERE account_id IS NULL AND plan_until IS NOT NULL AND plan_until < datetime('now') AND plan_until > datetime('now', '-120 days')`).all();
+    WHERE account_id IS NULL AND parent_id IS NULL AND plan_until IS NOT NULL AND plan_until < datetime('now') AND plan_until > datetime('now', '-120 days')`).all();
   const out = { avisos: 0, desconectados: 0, erros: 0 };
   for (const a of rows) {
     const st = billingState(a.id);
     if (!st || st.active) continue; // admin, ilimitado ou já renovou
-    const conns = db.prepare("SELECT id, status, phone FROM connections WHERE user_id = ? AND COALESCE(kind, 'qr') = 'qr'").all(a.id);
+    const conns = db.prepare("SELECT id, status, phone FROM connections WHERE user_id IN (SELECT id FROM users WHERE id = ? OR parent_id = ?) AND COALESCE(kind, 'qr') = 'qr'").all(a.id, a.id); // números dos produtos também
     const live = conns.filter((x) => x.status === 'connected' || x.status === 'connecting' || x.phone);
     if (!live.length) continue; // sem WhatsApp conectado: nada a avisar
     // Prazo: N dias depois do vencimento. Se o sistema só percebeu depois (estava fora do ar), conta N dias a partir de agora.

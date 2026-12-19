@@ -3,7 +3,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { db } from './db.js';
-import { requireAuth, roleGuard, adminOnly, publicUser, getSettings } from './auth.js';
+import { requireAuth, roleGuard, adminOnly, publicUser, getSettings, productsOf } from './auth.js';
 import { publish } from './events.js';
 import { signTitle } from './chat.js';
 import express from 'express';
@@ -27,6 +27,68 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const teamRouter = Router();
 teamRouter.use(requireAuth, roleGuard, planGate); // planGate: sem plano, só planos/pagamento ficam abertos
+
+// ---------- produtos: um espaço completo do sistema para cada produto ----------
+// Só o dono e os administradores da conta principal mexem aqui (atendente fica no principal).
+const mainOnly = (req, res, next) => (req.role === 'agent' ? res.status(403).json({ error: 'Só administradores podem trocar de produto.' }) : next());
+const productName = (v) => {
+  const n = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+  if (!n) throw fail(400, 'Dê um nome ao produto.');
+  return n;
+};
+const productOut = (req) => ({ products: productsOf(req.main), product_id: req.product ? req.product.id : req.main.id });
+const setSessionProduct = (req, id) => {
+  if (!req.sid) throw fail(400, 'Entre de novo para trocar de produto.');
+  db.prepare('UPDATE sessions SET product_id = ? WHERE sid = ?').run(id, req.sid);
+};
+
+teamRouter.get('/products', mainOnly, (req, res) => res.json(productOut(req)));
+
+teamRouter.post('/products', mainOnly, wrap(async (req, res) => {
+  const name = productName(req.body?.name);
+  if (db.prepare('SELECT COUNT(*) AS n FROM users WHERE parent_id = ?').get(req.main.id).n >= 30) throw fail(400, 'O limite é de 30 produtos.');
+  // O produto é uma conta sem login próprio: ninguém entra com este e-mail nem com esta senha.
+  const email = `produto-${req.main.id}-${crypto.randomBytes(6).toString('hex')}@produtos.zayed.local`;
+  const hash = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
+  const { lastInsertRowid: id } = db.prepare('INSERT INTO users (name, email, password_hash, parent_id) VALUES (?, ?, ?, ?)').run(name, email, hash, req.main.id);
+  db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify({ business_name: name }), id);
+  if (req.body?.open !== false) setSessionProduct(req, Number(id));
+  res.status(201).json({ id: Number(id), name });
+}));
+
+teamRouter.post('/products/switch', mainOnly, wrap(async (req, res) => {
+  const id = Number(req.body?.id);
+  if (id === req.main.id) setSessionProduct(req, null);
+  else if (db.prepare('SELECT 1 FROM users WHERE id = ? AND parent_id = ? AND active = 1').get(id, req.main.id)) setSessionProduct(req, id);
+  else throw fail(404, 'Produto não encontrado.');
+  res.json({ ok: true });
+}));
+
+teamRouter.patch('/products/:id', mainOnly, wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  const row = id === req.main.id ? req.main : db.prepare('SELECT * FROM users WHERE id = ? AND parent_id = ?').get(id, req.main.id);
+  if (!row) throw fail(404, 'Produto não encontrado.');
+  const name = productName(req.body?.name);
+  let s = {};
+  try { s = JSON.parse(row.settings || '{}'); } catch {}
+  db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify({ ...s, business_name: name }), id);
+  if (id !== req.main.id) db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, id);
+  res.json({ ok: true, name });
+}));
+
+// Excluir um produto apaga tudo dele (números, conversas, automações, arquivos). Pede o nome para confirmar.
+teamRouter.delete('/products/:id', mainOnly, wrap(async (req, res) => {
+  const p = db.prepare('SELECT * FROM users WHERE id = ? AND parent_id = ?').get(Number(req.params.id), req.main.id);
+  if (!p) throw fail(404, 'Produto não encontrado.');
+  const name = getSettings(p.id).business_name || p.name;
+  if (String(req.body?.confirm || '').trim().toLowerCase() !== name.toLowerCase()) throw fail(400, 'Digite o nome do produto para confirmar.');
+  for (const c of db.prepare('SELECT id FROM connections WHERE user_id = ?').all(p.id)) await wa.removeConnection(c.id).catch((e) => console.warn('[produto] número', c.id, e.message));
+  const files = db.prepare('SELECT file FROM media WHERE user_id = ?').all(p.id).map((m) => m.file);
+  db.prepare('UPDATE sessions SET product_id = NULL WHERE product_id = ?').run(p.id);
+  db.prepare('DELETE FROM users WHERE id = ?').run(p.id); // o resto sai junto (ON DELETE CASCADE)
+  for (const f of files) fs.rm(path.join(MEDIA_DIR, f), () => {});
+  res.json({ ok: true });
+}));
 
 // ---------- equipe ----------
 const memberOut = (u) => ({
@@ -136,9 +198,9 @@ function readPhoto(req) {
 const memberOf = (req, id) => (Number(id) === req.user.id ? db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id) : ownMember(req));
 teamRouter.post('/me/photo', photoBody, wrap(async (req, res) => {
   const u = setPhoto(req.user.id, req.member, ...readPhoto(req));
-  res.json({ user: publicUser(u) });
+  res.json({ user: publicUser(u, req) });
 }));
-teamRouter.delete('/me/photo', wrap(async (req, res) => res.json({ user: publicUser(setPhoto(req.user.id, req.member, null)) })));
+teamRouter.delete('/me/photo', wrap(async (req, res) => res.json({ user: publicUser(setPhoto(req.user.id, req.member, null), req) })));
 teamRouter.post('/team/:id/photo', adminOnly, photoBody, wrap(async (req, res) => {
   res.json(memberOut(setPhoto(req.user.id, memberOf(req, req.params.id), ...readPhoto(req))));
 }));
@@ -152,7 +214,7 @@ teamRouter.get('/team/:id/photo', wrap(async (req, res) => {
 }));
 
 // ---------- perfil ----------
-teamRouter.get('/me', (req, res) => res.json({ user: publicUser(req.member) }));
+teamRouter.get('/me', (req, res) => res.json({ user: publicUser(req.member, req) }));
 
 teamRouter.patch('/me', wrap(async (req, res) => {
   const me = req.member;
@@ -173,7 +235,7 @@ teamRouter.patch('/me', wrap(async (req, res) => {
   }
   const title = b.sign_title !== undefined ? signTitle(b.sign_title) : me.sign_title;
   db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ?, sign_title = ? WHERE id = ?').run(name, email, hash, title, me.id);
-  res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id)) });
+  res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id), req) });
 }));
 
 // ---------- configurações da conta ----------

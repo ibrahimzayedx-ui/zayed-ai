@@ -1,23 +1,23 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612182108';
-import { icon, initials, esc, toast, confirmDialog } from './ui.js?v=202612182108';
-import { canUse, lockedFeature } from './plan.js?v=202612182108';
-import overview from './pages/overview.js?v=202612182108';
-import chats from './pages/chats.js?v=202612182108';
-import contacts from './pages/contacts.js?v=202612182108';
-import flows from './pages/flows.js?v=202612182108';
-import editor from './pages/editor.js?v=202612182108';
-import flowDefaults from './pages/flowDefaults.js?v=202612182108';
-import metrics from './pages/metrics.js?v=202612182108';
-import orders from './pages/orders.js?v=202612182108';
-import config from './pages/config.js?v=202612182108';
-import referral from './pages/referral.js?v=202612182108';
-import news from './pages/news.js?v=202612182108';
-import help from './pages/help.js?v=202612182108';
-import admin from './pages/admin.js?v=202612182108';
-import aiPage from './pages/ai.js?v=202612182108';
-import { checkout, lockedPage } from './pages/billing.js?v=202612182108';
-import { deliveryPopup } from './deliveryPopup.js?v=202612182108';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612182113';
+import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612182113';
+import { canUse, lockedFeature } from './plan.js?v=202612182113';
+import overview from './pages/overview.js?v=202612182113';
+import chats from './pages/chats.js?v=202612182113';
+import contacts from './pages/contacts.js?v=202612182113';
+import flows from './pages/flows.js?v=202612182113';
+import editor from './pages/editor.js?v=202612182113';
+import flowDefaults from './pages/flowDefaults.js?v=202612182113';
+import metrics from './pages/metrics.js?v=202612182113';
+import orders from './pages/orders.js?v=202612182113';
+import config from './pages/config.js?v=202612182113';
+import referral from './pages/referral.js?v=202612182113';
+import news from './pages/news.js?v=202612182113';
+import help from './pages/help.js?v=202612182113';
+import admin from './pages/admin.js?v=202612182113';
+import aiPage from './pages/ai.js?v=202612182113';
+import { checkout, lockedPage } from './pages/billing.js?v=202612182113';
+import { deliveryPopup } from './deliveryPopup.js?v=202612182113';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -236,11 +236,71 @@ function boot() {
   const company = document.getElementById('company');
   company.onclick = (e) => {
     e.stopPropagation();
-    toggleMenu(company, document.getElementById('companyMenu'), () => `
-      <div class="dd-item current">${icon('building')}<span>${esc(auth.user?.account_name || '')}</span>${icon('check', 'ok')}</div>
-      ${isAgent() ? '' : `<div class="dd-sep"></div><a class="dd-item" href="/app/configuracoes/perfil" data-link>${icon('edit')}<span>Dados da empresa</span></a>
-      <a class="dd-item" href="/app/configuracoes/equipe" data-link>${icon('headset')}<span>Equipe</span></a>`}`);
+    const u = auth.user || {};
+    const prods = u.products || [];
+    const cur = prods.find((p) => p.id === u.product_id);
+    toggleMenu(company, document.getElementById('companyMenu'), () => isAgent() || !prods.length ? `
+      <div class="dd-item current">${icon('building')}<span>${esc(u.account_name || '')}</span>${icon('check', 'ok')}</div>` : `
+      <div class="dd-label">Produtos</div>
+      ${prods.map((p) => `<button class="dd-item ${p.id === u.product_id ? 'current' : ''}" data-product="${p.id}">${icon(p.main ? 'building' : 'bag')}<span>${esc(p.name)}</span>${p.id === u.product_id ? icon('check', 'ok') : ''}</button>`).join('')}
+      <button class="dd-item dd-add" data-new-product>${icon('plus')}<span>Novo produto</span></button>
+      <div class="dd-sep"></div><a class="dd-item" href="/app/configuracoes/perfil" data-link>${icon('edit')}<span>${cur && !cur.main ? 'Dados do produto' : 'Dados da empresa'}</span></a>
+      <a class="dd-item" href="/app/configuracoes/equipe" data-link>${icon('headset')}<span>Equipe</span></a>
+      ${cur && !cur.main ? `<button class="dd-item dd-danger" data-del-product="${cur.id}">${icon('trash')}<span>Excluir este produto</span></button>` : ''}`);
   };
+  // Trocar de produto recarrega o painel inteiro: números, automações, conversas e pedidos passam a ser os dele.
+  const openProduct = async (id) => {
+    await api('/products/switch', { method: 'POST', body: { id } });
+    const { user, token } = await api('/auth/me');
+    auth.save({ token: token || auth.token, user });
+    location.assign(url('/app'));
+  };
+  document.getElementById('companyMenu').addEventListener('click', async (e) => {
+    const sw = e.target.closest('[data-product]');
+    if (sw) {
+      e.stopPropagation();
+      closeMenus();
+      if (Number(sw.dataset.product) === auth.user?.product_id) return;
+      try { await openProduct(Number(sw.dataset.product)); } catch (err) { toast(err.message, 'error'); }
+      return;
+    }
+    if (e.target.closest('[data-new-product]')) {
+      e.stopPropagation();
+      closeMenus();
+      modal({
+        title: 'Novo produto',
+        body: `<p class="muted" style="margin-top:0">Cada produto tem o sistema inteiro só para ele: números de WhatsApp, automações, conversas, contatos, pedidos, atalhos e Atendente IA. O plano e os tokens são os da sua conta.</p>
+          <div class="field"><label>Nome do produto</label><input class="input" name="name" maxlength="40" placeholder="Ex.: Varizes, Memória" autocomplete="off" /></div>`,
+        confirm: 'Criar e abrir',
+        onConfirm: async (f) => {
+          await api('/products', { method: 'POST', body: { name: f.name.value } });
+          const { user, token } = await api('/auth/me');
+          auth.save({ token: token || auth.token, user });
+          location.assign(url('/app'));
+        },
+      });
+      return;
+    }
+    const del = e.target.closest('[data-del-product]');
+    if (del) {
+      e.stopPropagation();
+      closeMenus();
+      const p = (auth.user?.products || []).find((x) => x.id === Number(del.dataset.delProduct));
+      if (!p) return;
+      modal({
+        title: 'Excluir produto',
+        body: `<p style="margin-top:0">Isso apaga <b>tudo</b> do produto <b>${esc(p.name)}</b>: números conectados, automações, conversas, contatos, pedidos e arquivos. Não dá para desfazer.</p>
+          <div class="field"><label>Digite o nome do produto para confirmar</label><input class="input" name="confirm" autocomplete="off" placeholder="${esc(p.name)}" data-noi18n /></div>`,
+        confirm: 'Excluir para sempre',
+        danger: true,
+        onConfirm: async (f) => {
+          await api(`/products/${p.id}`, { method: 'DELETE', body: { confirm: f.confirm.value } });
+          const main = (auth.user?.products || []).find((x) => x.main);
+          await openProduct(main.id);
+        },
+      });
+    }
+  });
   const userCard = document.getElementById('userCard');
   userCard.onclick = (e) => {
     e.stopPropagation();

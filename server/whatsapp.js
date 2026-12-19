@@ -130,7 +130,9 @@ export function maxConnections(userId) {
 }
 
 export function createConnection(userId, name, kind = 'qr') {
-  const n = db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id = ?').get(userId).n;
+  // O limite do plano vale para a conta toda: soma os números da conta principal e de todos os produtos dela.
+  const main = db.prepare('SELECT parent_id FROM users WHERE id = ?').get(userId)?.parent_id || userId;
+  const n = db.prepare('SELECT COUNT(*) AS n FROM connections WHERE user_id IN (SELECT id FROM users WHERE id = ? OR parent_id = ?)').get(main, main).n;
   const max = maxConnections(userId);
   if (n >= max) {
     throw Object.assign(new Error(max < MAX_CONNECTIONS ? `Seu plano permite ${max} ${max === 1 ? 'número' : 'números'}. Mude de plano em Configurações › Assinatura para conectar mais.` : `O limite é de ${max} números por conta.`), { status: 402 });

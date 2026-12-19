@@ -58,8 +58,21 @@ export function getSettings(accountId) {
   };
 }
 
-export function publicUser(u) {
+/** Produtos da conta: a principal primeiro, depois os criados. */
+export function productsOf(main) {
+  const name = (a) => getSettings(a.id).business_name || a.name;
+  return [{ id: main.id, name: name(main), main: true },
+    ...db.prepare('SELECT * FROM users WHERE parent_id = ? AND active = 1 ORDER BY id').all(main.id).map((p) => ({ id: p.id, name: name(p), main: false }))];
+}
+
+export function publicUser(u, req = null) {
   const account = accountOf(u);
+  const prod = req?.product || null;
+  const extra = u.account_id && u.role === 'agent' ? {} : {
+    products: productsOf(account),
+    product_id: prod ? prod.id : account.id,
+    ...(prod ? { account_name: getSettings(prod.id).business_name || prod.name, is_super: false, is_principal: false, platform_label: '' } : {}),
+  };
   return {
     id: u.id,
     name: u.name,
@@ -77,6 +90,7 @@ export function publicUser(u) {
     trial_ended: !!billingState(account.id)?.trial_ended,
     features: billingState(account.id)?.limits?.features || {},
     platform_label: u.account_id ? '' : isPrincipal(account) ? 'Administrador principal' : isSuper(account) ? 'Administrador' : '',
+    ...extra,
   };
 }
 
@@ -89,8 +103,9 @@ export function requireAuth(req, res, next) {
     const { sub, sid } = jwt.verify(String(token), SECRET);
     const user = db.prepare('SELECT * FROM users WHERE id = ?').get(sub);
     if (!user || !user.active) throw new Error('usuário removido');
+    let sess = null;
     if (sid) {
-      const sess = db.prepare('SELECT * FROM sessions WHERE sid = ?').get(sid);
+      sess = db.prepare('SELECT * FROM sessions WHERE sid = ?').get(sid);
       if (!sess || sess.revoked || sess.user_id !== user.id) throw new Error('aparelho removido');
       if (Date.now() - (seen.get(sid) || 0) > 5 * 60 * 1000) {
         seen.set(sid, Date.now());
@@ -104,6 +119,15 @@ export function requireAuth(req, res, next) {
     req.role = user.account_id ? user.role : 'owner';
     req.user = user.account_id ? db.prepare('SELECT * FROM users WHERE id = ?').get(user.account_id) : user;
     if (!req.user) throw new Error('conta removida');
+    // Produto aberto neste aparelho: os dados passam a ser os dele (a conta principal segue em req.main).
+    req.main = req.user;
+    if (sess?.product_id && req.role !== 'agent') {
+      const prod = db.prepare('SELECT * FROM users WHERE id = ? AND parent_id = ? AND active = 1').get(sess.product_id, req.user.id);
+      if (prod) {
+        req.user = prod;
+        req.product = prod;
+      }
+    }
     next();
   } catch {
     res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
@@ -176,7 +200,7 @@ authRouter.post('/login', async (req, res) => {
 
 // Tokens antigos (sem aparelho) ganham um novo, já com aparelho, para poderem ser removidos.
 authRouter.get('/me', requireAuth, (req, res) =>
-  res.json({ user: publicUser(req.member), ...(req.sid ? {} : { token: sign(req.member, req) }) }));
+  res.json({ user: publicUser(req.member, req), ...(req.sid ? {} : { token: sign(req.member, req) }) }));
 
 // ---------- convites da equipe ----------
 function findInvite(token) {

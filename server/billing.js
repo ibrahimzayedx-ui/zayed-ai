@@ -239,14 +239,16 @@ const PRINCIPAL_EMAIL = String(process.env.PRINCIPAL_ADMIN_EMAIL || process.env.
 export function isPrincipal(account) {
   if (!account || account.account_id) return false;
   if (PRINCIPAL_EMAIL) return String(account.email).toLowerCase() === PRINCIPAL_EMAIL;
-  return account.id === db.prepare('SELECT MIN(id) AS id FROM users WHERE account_id IS NULL').get().id;
+  return account.id === db.prepare('SELECT MIN(id) AS id FROM users WHERE account_id IS NULL AND parent_id IS NULL').get().id;
 }
 export function isSuper(account) {
   if (!account || account.account_id) return false;
   return isPrincipal(account) || !!account.platform_admin;
 }
 
-const accountRow = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+/** Quem paga: um produto usa o plano, os tokens e os créditos da conta principal. */
+export const payer = (id) => db.prepare('SELECT parent_id FROM users WHERE id = ?').get(id)?.parent_id || Number(id);
+const accountRow = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(payer(id));
 // Funções que cada plano pode liberar ou não (Administração › Planos).
 export const PLAN_FEATURES = {
   flows: 'Fluxos de automação',
@@ -376,6 +378,7 @@ export function canSpend(accountId, n, what = 'isso', { needVoice = true } = {})
 
 /** Desconta tokens (primeiro os do plano, depois os extras). O dono da plataforma não gasta. */
 export function spendTokens(accountId, n, kind, note, { needVoice = true } = {}) {
+  accountId = payer(accountId);
   n = Math.max(0, Math.ceil(n));
   const st = canSpend(accountId, n, note || 'a voz', { needVoice });
   if (st.unlimited || !n) return;
@@ -386,6 +389,7 @@ export function spendTokens(accountId, n, kind, note, { needVoice = true } = {})
 
 /** Devolve tokens (ex.: a ElevenLabs falhou depois de descontar). */
 export function refundTokens(accountId, n, note) {
+  accountId = payer(accountId);
   const st = billingState(accountId);
   if (st.unlimited || !n) return;
   db.prepare('UPDATE users SET extra_tokens = extra_tokens + ? WHERE id = ?').run(n, accountId);
@@ -398,6 +402,7 @@ function aiLedger(userId, delta, kind, note = '', usd = 0) {
 }
 /** Saldo de créditos da IA (o dono da plataforma e contas liberadas não gastam). */
 export function aiState(accountId) {
+  accountId = payer(accountId);
   const a = accountRow(accountId);
   const free = !!a && (isSuper(a) || !!a.unlimited);
   const trial = !free && !!a?.ai_trial_at && !db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId);
@@ -414,6 +419,7 @@ const trialPhones = (accountId) =>
   db.prepare("SELECT phone FROM connections WHERE user_id = ? AND COALESCE(phone, '') <> ''").all(accountId).map((r) => String(r.phone).replace(/\D/g, '')).filter(Boolean);
 /** Por que a conta ainda não pode ganhar o teste grátis da IA (null = pode, ou já ganhou). */
 function aiTrialBlock(accountId) {
+  accountId = payer(accountId);
   const a = accountRow(accountId);
   if (!a || a.ai_trial_at || !platform().ai_trial_credits) return null;
   if (db.prepare("SELECT 1 FROM ai_ledger WHERE user_id = ? AND kind = 'pack' LIMIT 1").get(accountId)) return null;
@@ -426,6 +432,7 @@ function aiTrialBlock(accountId) {
 }
 /** Dá os créditos de teste do Atendente IA, uma vez por conta (só com a IA ligada na plataforma e o plano ativo). */
 export function aiTrialGrant(accountId) {
+  accountId = payer(accountId);
   const a = accountRow(accountId);
   const n = platform().ai_trial_credits;
   if (!a || a.ai_trial_at || !n || isSuper(a) || a.unlimited || !aiReady()) return false;
@@ -439,6 +446,7 @@ export function aiTrialGrant(accountId) {
 }
 /** Conta as conversas lidas no teste. */
 export function aiTrialRead(accountId, n) {
+  accountId = payer(accountId);
   if (n) db.prepare('UPDATE users SET ai_trial_convs = ai_trial_convs + ? WHERE id = ?').run(n, accountId);
 }
 /** Confere se dá para gastar créditos da IA (sem gastar). */
@@ -451,6 +459,7 @@ export function aiCanSpend(accountId, n) {
 }
 /** Desconta créditos da IA e guarda quanto custou de verdade (usd). */
 export function aiSpend(accountId, n, kind, note, usd = 0) {
+  accountId = payer(accountId);
   n = Math.max(0, Math.ceil(n));
   const st = aiCanSpend(accountId, n);
   if (!st.unlimited && n) db.prepare('UPDATE users SET ai_credits = ai_credits - ? WHERE id = ?').run(n, accountId);
@@ -458,9 +467,11 @@ export function aiSpend(accountId, n, kind, note, usd = 0) {
 }
 /** Só registra o custo (ex.: chamada que falhou depois de gastar no Claude). */
 export function aiCost(accountId, kind, note, usd) {
+  accountId = payer(accountId);
   if (usd) aiLedger(accountId, 0, kind, note, usd);
 }
 function grantAi(accountId, n, kind, note) {
+  accountId = payer(accountId);
   db.prepare('UPDATE users SET ai_credits = ai_credits + ? WHERE id = ?').run(n, accountId);
   aiLedger(accountId, n, kind, note);
 }
@@ -496,6 +507,7 @@ export function planGate(req, res, next) {
 
 /** Plano pago (ou dado pelo administrador): soma os dias à validade atual e renova os tokens do plano. */
 function grantPlan(accountId, plan, days, note, tokensMult = 1, extraNumbers = null) {
+  accountId = payer(accountId);
   const tokens = plan.monthly_tokens * tokensMult;
   const a = accountRow(accountId);
   const until = parseUtc(a.plan_until);
@@ -507,6 +519,7 @@ function grantPlan(accountId, plan, days, note, tokensMult = 1, extraNumbers = n
 }
 
 function grantTokens(accountId, tokens, kind, note) {
+  accountId = payer(accountId);
   db.prepare('UPDATE users SET extra_tokens = extra_tokens + ? WHERE id = ?').run(tokens, accountId);
   ledger(accountId, tokens, kind, note);
 }
@@ -944,7 +957,7 @@ const int = (v, min = 0, max = 1e9) => Math.min(max, Math.max(min, Math.round(Nu
 billingRouter.get('/admin/overview', superOnly, (req, res) => {
   const p = platform();
   const accounts = db.prepare(`SELECT id, name, email, created_at, plan_id, plan_until, plan_tokens, extra_tokens, unlimited, on_trial, platform_admin
-    FROM users WHERE account_id IS NULL ORDER BY id DESC LIMIT 500`).all();
+    FROM users WHERE account_id IS NULL AND parent_id IS NULL ORDER BY id DESC LIMIT 500`).all();
   const members = db.prepare('SELECT id, account_id, name, email, role, active FROM users WHERE account_id IS NOT NULL ORDER BY id').all();
   const plans = db.prepare('SELECT * FROM plans ORDER BY position, price_cents').all();
   const name = Object.fromEntries(plans.map((x) => [x.id, x.name]));

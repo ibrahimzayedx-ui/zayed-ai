@@ -2235,3 +2235,9 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .fp-item .fp-ic { display: inline-flex; flex-shrink: 0; }
 .fp-item .fp-ic.conn-on { color: #22c55e; }
 .fp-item .fp-ic.conn-off { color: var(--muted, #8a94a6); opacity: .7; }
+
+/* Menu da empresa: troca de produto */
+.dd-label { padding: 6px 12px 2px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #8a94a6); }
+button.dd-item { width: 100%; background: none; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.dd-item.dd-add { color: var(--primary, #3b82f6); }
+.dd-item.dd-danger { color: #ef4444; }
