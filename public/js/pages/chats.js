@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612182212';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612182212';
-import { dispatchFlow } from '../dispatch.js?v=202612182212';
-import { openSendPicker } from '../sendPicker.js?v=202612182212';
-import { openAiReport } from '../aiReport.js?v=202612182212';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612182212';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612182223';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612182223';
+import { dispatchFlow } from '../dispatch.js?v=202612182223';
+import { openSendPicker } from '../sendPicker.js?v=202612182223';
+import { openAiReport } from '../aiReport.js?v=202612182223';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612182223';
 
 const TABS = [
   ['all', 'Todas'],
@@ -454,7 +454,7 @@ export default {
       const pop = $('#filterPop');
       const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
       pop.innerHTML = `
-        <div class="fp-head"><b>Filtrar</b><button type="button" class="btn btn-sm btn-ghost btn-icon" data-fp-close title="Fechar">${icon('x')}</button></div>
+        <div class="fpop-head"><b>Filtrar</b><span class="fpop-acts"><button type="button" class="fpop-btn" data-fp-close title="Minimizar">${icon('minus')}</button><button type="button" class="fpop-btn" data-fp-close title="Fechar">${icon('x')}</button></span></div>
         <label class="fp-lbl">Etapa</label>
         <select class="select select-sm" data-fp="stage">${STAGES.map(([v, l]) => opt(v, l, view.stage)).join('')}</select>
         <label class="fp-lbl">Número</label>
@@ -465,7 +465,7 @@ export default {
         <div class="fp-dates"><input type="date" class="input input-sm" data-fp="from" value="${esc(view.from)}" /><span class="muted small">até</span><input type="date" class="input input-sm" data-fp="to" value="${esc(view.to)}" /></div>
         <label class="fp-lbl">Etiquetas</label>
         <div class="fp-tags">${tags.length ? tags.map((t) => `<button type="button" class="fp-tag ${view.tags.some((x) => x.toLowerCase() === t.name.toLowerCase()) ? 'on' : ''}" data-fp-tag="${esc(t.name)}" style="--tc:${esc(t.color || '#64748b')}"><span class="dot"></span>${esc(t.name)}</button>`).join('') : '<span class="muted small">Nenhuma etiqueta criada.</span>'}</div>
-        <label class="fp-check"><input type="checkbox" data-fp="today" ${view.today ? 'checked' : ''} /> <b>Só as marcadas hoje</b></label>
+        <label class="fp-check fp-check-cap"><input type="checkbox" data-fp="today" ${view.today ? 'checked' : ''} /> Só as marcadas hoje</label>
         <p class="hint fp-hint">Vale pela data em que a etiqueta entrou, não pela data da conversa. Sem etiqueta escolhida, mostra quem recebeu qualquer uma hoje.</p>
         <label class="fp-check"><input type="checkbox" data-fp="unread" ${view.unread ? 'checked' : ''} /> Só conversas com mensagem não lida</label>`;
     }
