@@ -799,6 +799,8 @@ function ensureConnFlows(userId) {
     const want = connFlowName(c);
     const auto = !!row.own_flow_auto && own.name === row.own_flow_auto;
     if (auto && own.name !== want) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(want, own.id);
+    // Virou a automação do número, mas ficou com o nome "(antiga)" de quando havia repetida: volta ao nome do número.
+    else if (/ \(antiga\)$/.test(own.name)) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(want, own.id);
     db.prepare('UPDATE connections SET flow_seeded = 1, own_flow_id = ?, own_flow_auto = ? WHERE id = ?').run(own.id, auto ? want : null, c.id);
   }
   // A pasta "Automação" é uma automação por número. As que sobraram saem da pasta; as em branco que o
@@ -852,11 +854,18 @@ function assignToNumber(userId, flowId, oldConn, newConn) {
 
 api.get('/flows', (req, res) => {
   ensureConnFlows(req.user.id);
-  const status = Object.fromEntries(wa.listConnections(req.user.id).map((c) => [c.id, c.status]));
+  const conns = wa.listConnections(req.user.id);
+  const status = Object.fromEntries(conns.map((c) => [c.id, c.status]));
+  // De qual número cada automação é "a automação do número" (para a pasta Automação mostrar um por número).
+  const ownOf = {};
+  for (const c of conns) {
+    const id = db.prepare('SELECT own_flow_id FROM connections WHERE id = ?').get(c.id)?.own_flow_id;
+    if (id) ownOf[id] = { id: c.id, label: connFlowName(c) };
+  }
   const rows = db.prepare('SELECT * FROM flows WHERE user_id = ? ORDER BY position, updated_at DESC, id DESC').all(req.user.id);
   res.json(rows.map((f) => {
     const s = flowSummary(f);
-    return { ...s, conn_status: s.connection_id ? status[s.connection_id] || 'removed' : null };
+    return { ...s, conn_status: s.connection_id ? status[s.connection_id] || 'removed' : null, own_of: ownOf[f.id] || null };
   }));
 });
 
