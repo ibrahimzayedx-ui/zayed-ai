@@ -1,9 +1,9 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612182149';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612182149';
-import { mountPanel } from './flowsPanel.js?v=202612182149';
-import { openAiReport } from '../aiReport.js?v=202612182149';
-import { canUse } from '../plan.js?v=202612182149';
+import { api, auth, apiUrl } from '../api.js?v=202612182212';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612182212';
+import { mountPanel } from './flowsPanel.js?v=202612182212';
+import { openAiReport } from '../aiReport.js?v=202612182212';
+import { canUse } from '../plan.js?v=202612182212';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
@@ -786,6 +786,7 @@ export default {
           else d[k] = el.value;
           refreshNode(n);
           changed();
+          if (n.type === 'start' && k === 'connection_id') numberChanged();
         };
         el.addEventListener(el.tagName === 'SELECT' || el.type === 'checkbox' ? 'change' : 'input', apply);
         if (el.dataset.rerender !== undefined) el.addEventListener('change', () => renderInspector());
@@ -954,6 +955,13 @@ export default {
     function setSaveState(text) {
       const el = $('#saveState');
       if (el) el.textContent = text;
+    }
+
+    // Trocou o número do fluxo (no topo ou no bloco Início): mostra na hora, salva já e atualiza a lista.
+    function numberChanged() {
+      $('#numLabel').textContent = numLabel();
+      instWarn();
+      save().then(() => panel?.reload());
     }
 
     function changed() {
@@ -1240,12 +1248,11 @@ export default {
           if (!b) return;
           const st = startOf();
           st.data = { ...(st.data || {}), connection_id: Number(b.dataset.num) || 0 };
-          $('#numLabel').textContent = numLabel();
-          instWarn();
           closePops();
           refreshNode(st);
           if (selected?.kind === 'node' && selected.id === st.id) renderInspector();
           changed();
+          numberChanged();
         };
       };
       $('#moreBtn').onclick = () => {
