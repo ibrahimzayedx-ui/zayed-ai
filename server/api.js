@@ -761,48 +761,93 @@ const connFlowName = (c) => {
  *  ao ativar, vira o fluxo padrão daquele número. Se o cliente apagar, não volta (flow_seeded = 2). */
 function ensureConnFlows(userId) {
   try { requireFeature(userId, 'flows'); } catch { return; }
-  const connOf = (graph) => Number(JSON.parse(graph).nodes.find((n) => n.type === 'start')?.data?.connection_id) || 0;
   const conns = wa.listConnections(userId);
+  const flowsOn = (cid) => db.prepare('SELECT id, name, graph, active, updated_at FROM flows WHERE user_id = ? AND archived = 0 ORDER BY updated_at DESC, id DESC').all(userId)
+    .filter((f) => flowConn(f.graph) === cid);
   const taken = new Set(conns.map((c) => db.prepare('SELECT own_flow_id FROM connections WHERE id = ?').get(c.id)?.own_flow_id).filter(Boolean));
   for (const c of conns) {
-    const row = db.prepare('SELECT flow_seeded, own_flow_id, own_flow_auto FROM connections WHERE id = ?').get(c.id);
+    const row = db.prepare('SELECT flow_seeded, own_flow_id, own_flow_auto, default_flow_id FROM connections WHERE id = ?').get(c.id);
     if (!row || row.flow_seeded === 2) continue;
-    let own = row.own_flow_id ? db.prepare('SELECT id, name, graph FROM flows WHERE id = ? AND user_id = ?').get(row.own_flow_id, userId) : null;
-    if (!own && row.own_flow_id) { // apagaram a automação do número: não recria
+    let own = row.own_flow_id ? db.prepare('SELECT id, name, graph, active FROM flows WHERE id = ? AND user_id = ? AND archived = 0').get(row.own_flow_id, userId) : null;
+    if (!own && row.own_flow_id && row.flow_seeded === 1 && !flowsOn(c.id).length) { // apagaram a automação do número: não recria
       db.prepare('UPDATE connections SET flow_seeded = 2, own_flow_id = NULL WHERE id = ?').run(c.id);
       continue;
     }
-    if (own && connOf(own.graph) !== c.id) { // a automação foi passada para outro número: este ganha uma nova
+    if (own && flowConn(own.graph) !== c.id) { // foi passada para outro número
       taken.delete(own.id);
       own = null;
     }
-    if (!own) { // aproveita uma da pasta Automação que responde neste número e não é de outro
-      own = db.prepare("SELECT id, name, graph FROM flows WHERE user_id = ? AND folder = 'Automação' AND archived = 0 ORDER BY id DESC").all(userId)
-        .find((f) => connOf(f.graph) === c.id && !taken.has(f.id)) || null;
+    // A automação do número é a que a pessoa colocou nele: se a atual é a em branco que o sistema criou
+    // (ou não há nenhuma), adota a automação de verdade mais recente que responde neste número.
+    if (!own || isBlankStarter(own)) {
+      const pick = flowsOn(c.id).find((f) => !taken.has(f.id) && !isBlankStarter(f)) || (!own ? flowsOn(c.id).find((f) => !taken.has(f.id)) : null);
+      if (pick) {
+        if (own && own.id !== pick.id) removeBlank(userId, own.id);
+        own = pick;
+        db.prepare('UPDATE connections SET own_flow_auto = NULL, default_flow_id = ? WHERE id = ?').run(pick.id, c.id);
+        row.own_flow_auto = null;
+      }
     }
     if (!own) {
       const g = starterGraph();
       g.nodes[0].data.connection_id = c.id;
       own = insertFlow(userId, connFlowName(c), g, 'Automação');
+      row.own_flow_auto = own.name;
     }
     taken.add(own.id);
-    // O nome acompanha o número ("Nome (1234)"), a não ser que o cliente tenha dado outro nome à automação.
+    // O nome acompanha o número ("Nome (1234)") só na automação que o sistema criou e ninguém renomeou.
     const want = connFlowName(c);
-    const last4 = String(c.phone || '').replace(/\D/g, '').slice(-4);
-    const auto = row.own_flow_auto ? own.name === row.own_flow_auto : (own.name === String(c.name || '').trim() || (last4.length === 4 && own.name.endsWith(` (${last4})`)));
+    const auto = !!row.own_flow_auto && own.name === row.own_flow_auto;
     if (auto && own.name !== want) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(want, own.id);
-    db.prepare('UPDATE connections SET flow_seeded = 1, own_flow_id = ?, own_flow_auto = ? WHERE id = ?').run(own.id, auto ? want : row.own_flow_auto, c.id);
+    db.prepare('UPDATE connections SET flow_seeded = 1, own_flow_id = ?, own_flow_auto = ? WHERE id = ?').run(own.id, auto ? want : null, c.id);
   }
-  // A pasta "Automação" é uma automação por número. As que sobraram (passadas para outro número, de número
-  // removido, antigas) vão para "Sem pasta"; se repetem o nome da automação de um número, ganham "(antiga)".
+  // A pasta "Automação" é uma automação por número. As que sobraram saem da pasta; as em branco que o
+  // sistema criou e ficaram sem número somem; as outras repetidas ganham "(antiga)". Nada editado é apagado.
   const owns = db.prepare('SELECT own_flow_id FROM connections WHERE user_id = ? AND own_flow_id IS NOT NULL').all(userId).map((r) => r.own_flow_id);
-  if (!owns.length) return;
   const ownNames = new Set(owns.map((id) => db.prepare('SELECT name FROM flows WHERE id = ?').get(id)?.name).filter(Boolean));
-  for (const f of db.prepare("SELECT id, name FROM flows WHERE user_id = ? AND folder = 'Automação' AND archived = 0").all(userId)) {
+  for (const f of db.prepare("SELECT id, name, graph, active, folder FROM flows WHERE user_id = ? AND archived = 0 AND folder IN ('Automação', '')").all(userId)) {
     if (owns.includes(f.id)) continue;
+    if (isBlankStarter(f) && (f.folder === 'Automação' || / \(antiga\)$/.test(f.name))) { removeBlank(userId, f.id); continue; }
+    if (f.folder !== 'Automação') continue;
     const name = ownNames.has(f.name) ? `${f.name} (antiga)`.slice(0, 80) : f.name;
     db.prepare("UPDATE flows SET folder = '', name = ? WHERE id = ?").run(name, f.id);
   }
+}
+
+const flowConn = (graph) => Number((typeof graph === 'string' ? JSON.parse(graph) : graph).nodes.find((n) => n.type === 'start')?.data?.connection_id) || 0;
+/** Automação em branco criada pelo sistema e nunca editada (igual ao modelo inicial, desligada). */
+function isBlankStarter(f) {
+  if (f.active) return false;
+  const norm = (g) => JSON.stringify({
+    nodes: g.nodes.map((n) => ({ id: n.id, type: n.type, data: { ...n.data, connection_id: undefined } })),
+    edges: (g.edges || []).map((e) => [e.source, e.sourceHandle, e.target]),
+  });
+  try {
+    return norm(typeof f.graph === 'string' ? JSON.parse(f.graph) : f.graph) === norm(starterGraph());
+  } catch {
+    return false;
+  }
+}
+function removeBlank(userId, id) {
+  db.prepare('DELETE FROM flows WHERE id = ? AND user_id = ?').run(id, userId);
+  db.prepare('UPDATE connections SET default_flow_id = NULL WHERE user_id = ? AND default_flow_id = ?').run(userId, id);
+}
+
+/** Escolheram um número para a automação: ela passa a ser A automação daquele número (e a padrão dele).
+ *  A automação em branco que o número tinha sai; o número de onde ela veio ganha outra. */
+function assignToNumber(userId, flowId, oldConn, newConn) {
+  const own = (cid) => db.prepare('SELECT own_flow_id FROM connections WHERE id = ? AND user_id = ?').get(cid, userId)?.own_flow_id;
+  if (oldConn && own(oldConn) === flowId) {
+    db.prepare('UPDATE connections SET own_flow_id = NULL, own_flow_auto = NULL, flow_seeded = 0 WHERE id = ?').run(oldConn);
+  }
+  if (oldConn) db.prepare('UPDATE connections SET default_flow_id = NULL WHERE id = ? AND default_flow_id = ?').run(oldConn, flowId);
+  if (!newConn || !db.prepare('SELECT 1 FROM connections WHERE id = ? AND user_id = ?').get(newConn, userId)) return;
+  const prev = own(newConn);
+  if (prev && prev !== flowId) {
+    const p = db.prepare('SELECT id, graph, active FROM flows WHERE id = ?').get(prev);
+    if (p && isBlankStarter(p)) removeBlank(userId, p.id);
+  }
+  db.prepare('UPDATE connections SET own_flow_id = ?, own_flow_auto = NULL, flow_seeded = 1, default_flow_id = ? WHERE id = ?').run(flowId, flowId, newConn);
 }
 
 api.get('/flows', (req, res) => {
@@ -876,6 +921,9 @@ api.put('/flows/:id', wrap(async (req, res) => {
     db.exec('ROLLBACK');
     throw e;
   }
+  const was = flowConn(f.graph);
+  const now = flowConn(graph);
+  if (was !== now && !archived) assignToNumber(req.user.id, f.id, was, now);
   res.json(getFlow(req.user.id, f.id));
 }));
 

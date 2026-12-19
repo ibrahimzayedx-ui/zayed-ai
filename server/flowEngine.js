@@ -140,7 +140,10 @@ function pickFlow(userId, text, { exactOnly = false, isNew = false, connectionId
   const byKeyword = flows.filter((x) => trigger(x.start) === 'keyword');
   if (exactOnly) return byKeyword.find((x) => keywordsOf(x.start).includes(normalize(text)))?.flow || null;
   if (isNew) {
-    const welcome = flows.find((x) => trigger(x.start) === 'new_contact');
+    // Contato novo: primeiro a automação do número, depois as que respondem só neste número, por último as de todos.
+    const mine = connectionId ? db.prepare('SELECT own_flow_id, default_flow_id FROM connections WHERE id = ? AND user_id = ?').get(connectionId, userId) : null;
+    const rank = (x) => (mine && [mine.own_flow_id, mine.default_flow_id].includes(x.flow.id) ? 0 : Number(x.start.data?.connection_id) ? 1 : 2);
+    const welcome = flows.filter((x) => trigger(x.start) === 'new_contact').sort((p, q) => rank(p) - rank(q))[0];
     if (welcome) return welcome.flow;
   }
   const hit = byKeyword.find((x) => matchesStart(x.start, text));
