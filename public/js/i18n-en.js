@@ -1636,6 +1636,7 @@ export const EN = {
   "Enviar agora?": "Send now?",
   "Enviar {0} para {1}?": "Send {0} to {1}?",
   "Fluxo disparado.": "Flow started.",
+  "Copiado!": "Copied!",
   "Upload de arquivos": "Upload files",
   "Usar atalho": "Use shortcut",
   "Adicionar texto": "Add text",

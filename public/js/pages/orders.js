@@ -1,9 +1,9 @@
 // Pedidos: quadro (pipeline) no modelo pagamento na entrega / After Pay. Cada pedido que chega pelo webhook entra no
 // quadro e se move sozinho quando o status muda (aviso do checkout ou rastreio dos Correios). Em cada etapa da entrega
 // há uma mensagem pronta para o cliente (rastreio, saiu para entrega, retirada, cobrança) — com um clique ou automática.
-import { api, query, auth } from '../api.js?v=202612190101';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612190101';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612190101';
+import { api, query, auth } from '../api.js?v=202612190106';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612190106';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612190106';
 
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
@@ -482,7 +482,11 @@ export default {
           const close = (v) => (back.remove(), resolve(v));
           back.querySelector('[data-delorder]')?.addEventListener('click', () => close('delete'));
           back.querySelector('[data-go]')?.addEventListener('click', () => back.remove());
-          back.querySelector('[data-copyck]')?.addEventListener('click', () => copy(o.checkout_url, 'Link de pagamento copiado. Cada cliente tem o seu: mande só para este.'));
+          back.querySelectorAll('[data-copyck]').forEach((b) => b.addEventListener('click', async () => {
+            await copy(o.checkout_url, 'Link de pagamento copiado. Cada cliente tem o seu: mande só para este.');
+            b.innerHTML = `${icon('check')} Copiado!`;
+            setTimeout(() => (b.innerHTML = `${icon('copy')} Copiar`), 2000);
+          }));
           back.querySelector('[data-mreceived]')?.addEventListener('click', () => (close(null), received(o.id)));
           back.querySelector('[data-mundo]')?.addEventListener('click', () => (close(null), received(o.id, true)));
           back.querySelector('[data-mstatus]')?.addEventListener('click', (ev) => (close(null), move(o.id, ev.currentTarget.dataset.mstatus)));
