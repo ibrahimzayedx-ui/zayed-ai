@@ -89,12 +89,28 @@ const cloneProvider = () => (zvOn() ? 'zayedvoz' : 'minimax');
 const providerReady = (p) => (p === 'zayedvoz' ? zvOn() : p === 'minimax' ? !!mmKeyOf() || MM_FAKE() : !!keyOf() || FAKE());
 
 // ---------- Zayed Voz ----------
+/** Endereço de um pedido: direto (https://site/zayed-voz + /api/...) ou pela ponte PHP (…/index.php?p= + caminho codificado). */
+function zvTarget(url, p) {
+  const i = url.indexOf('?p=');
+  return i < 0 ? url + p : url.slice(0, i + 3) + encodeURIComponent(url.slice(i + 3) + p);
+}
+/** Se colaram o endereço da página do Zayed Voz e ele usa uma ponte PHP, descobre a ponte (window.__ZV_API__ da página). */
+async function zvFindBridge(url) {
+  try {
+    const html = await (await fetch(`${url}/`, { signal: AbortSignal.timeout(20000) })).text();
+    const m = html.match(/__ZV_API__\s*=\s*['"]([^'"]+)['"]/);
+    if (!m || !m[1].includes('?p=')) return null;
+    return new URL(m[1], `${url}/`).href.replace(/\/api$/, '').replace(/%2Fapi$/i, '');
+  } catch {
+    return null;
+  }
+}
 /** Chama a API do Zayed Voz com a chave da plataforma e traduz os erros. */
 async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf()) {
   if (!url || !key) throw fail(409, 'O Zayed Voz ainda não foi ligado nesta plataforma. Fale com o suporte.');
   let r;
   try {
-    r = await fetch(url + p, { ...init, headers: { Authorization: `Bearer ${key}`, ...(init.headers || {}) }, signal: AbortSignal.timeout(600000) });
+    r = await fetch(zvTarget(url, p), { ...init, headers: { Authorization: `Bearer ${key}`, ...(init.headers || {}) }, signal: AbortSignal.timeout(600000) });
   } catch {
     throw fail(422, 'Não consegui falar com o Zayed Voz agora. Tente de novo em instantes.');
   }
@@ -405,10 +421,20 @@ voiceRouter.get('/voices', (req, res) => {
 voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
   const key = String(req.body?.api_key || '').trim();
   if (req.body?.provider === 'zayedvoz') {
-    const url = String(req.body?.url || '').trim().replace(/\/+$/, '');
+    let url = String(req.body?.url || '').trim().replace(/#.*$/, '').replace(/\/+$/, '');
     if (!/^https?:\/\/\S+$/.test(url)) throw fail(400, 'Cole o endereço do Zayed Voz (começa com https://).');
     if (!key.startsWith('zv_')) throw fail(400, 'Cole a chave de API do Zayed Voz (começa com zv_). Ela é criada em Zayed Voz › Minha conta.');
-    const me = await (await zayedvoz('/api/auth/me', {}, url, key)).json(); // confere se a chave funciona
+    // Confere se a chave funciona. Se o endereço for o da página e ela usar uma ponte PHP, usa a ponte.
+    const ask = async (u) => {
+      const r = await zayedvoz('/api/auth/me', {}, u, key);
+      try { return await r.json(); } catch { return null; }
+    };
+    let me = await ask(url);
+    if (!me?.id) {
+      const bridge = !url.includes('?p=') && (await zvFindBridge(url));
+      if (bridge) { url = bridge; me = await ask(url); }
+    }
+    if (!me?.id) throw fail(400, 'Esse endereço não respondeu como o Zayed Voz. Cole o endereço onde o Zayed Voz abre (ex.: https://seusite.com/zayed-voz).');
     db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('zayedvoz_url', ?)").run(url);
     db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('zayedvoz_key', ?)").run(key);
     return res.json({ ok: true, unlimited: !!me.unlimited, account: me.name || '' });
