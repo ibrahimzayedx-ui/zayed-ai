@@ -793,6 +793,16 @@ function ensureConnFlows(userId) {
     if (auto && own.name !== want) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(want, own.id);
     db.prepare('UPDATE connections SET flow_seeded = 1, own_flow_id = ?, own_flow_auto = ? WHERE id = ?').run(own.id, auto ? want : row.own_flow_auto, c.id);
   }
+  // A pasta "Automação" é uma automação por número. As que sobraram (passadas para outro número, de número
+  // removido, antigas) vão para "Sem pasta"; se repetem o nome da automação de um número, ganham "(antiga)".
+  const owns = db.prepare('SELECT own_flow_id FROM connections WHERE user_id = ? AND own_flow_id IS NOT NULL').all(userId).map((r) => r.own_flow_id);
+  if (!owns.length) return;
+  const ownNames = new Set(owns.map((id) => db.prepare('SELECT name FROM flows WHERE id = ?').get(id)?.name).filter(Boolean));
+  for (const f of db.prepare("SELECT id, name FROM flows WHERE user_id = ? AND folder = 'Automação' AND archived = 0").all(userId)) {
+    if (owns.includes(f.id)) continue;
+    const name = ownNames.has(f.name) ? `${f.name} (antiga)`.slice(0, 80) : f.name;
+    db.prepare("UPDATE flows SET folder = '', name = ? WHERE id = ?").run(name, f.id);
+  }
 }
 
 api.get('/flows', (req, res) => {
