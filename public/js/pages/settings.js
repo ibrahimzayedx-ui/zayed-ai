@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth, photoUrl, uploadPhoto } from '../api.js?v=202612182137';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612182137';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612182137';
+import { api, auth, photoUrl, uploadPhoto } from '../api.js?v=202612182149';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612182149';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612182149';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -13,6 +13,13 @@ const TZS = [
   [-60, 'Portugal no verão (UTC+1)'],
 ];
 const isAdmin = () => auth.user?.role !== 'agent';
+// Tema do painel: a cor vale para todos que usam a empresa (ou o produto).
+const COLORS = [['padrao', 'Padrão', '#3b82f6'], ['oceano', 'Oceano', '#0891b2'], ['floresta', 'Floresta', '#059669'], ['rubi', 'Rubi', '#e11d48'], ['grafite', 'Grafite', '#64748b'],
+  ['preto', 'Preto', '#000000'], ['roxo', 'Roxo', '#7c3aed'], ['ambar', 'Âmbar', '#d97706'], ['rosa', 'Rosa', '#db2777'], ['sol', 'Pôr do sol', '#ea580c']];
+const setColor = (k) => {
+  if (k && k !== 'padrao') document.documentElement.setAttribute('data-color', k); else document.documentElement.removeAttribute('data-color');
+  localStorage.setItem('zayed_color', k && k !== 'padrao' ? k : '');
+};
 const head = (title, sub, right = '') => `
   <div class="page-head"><div><h1>${title}</h1><p>${sub}</p></div>${right}</div>`;
 const showErr = (form, e) => {
@@ -58,6 +65,11 @@ export const profile = {
           <div class="theme-pick">${[['dark', 'Escuro'], ['light', 'Claro'], ['auto', 'Automático']].map(([k, l]) => `<button type="button" class="theme-opt ${(localStorage.getItem('zayed_theme') || 'dark') === k ? 'on' : ''}" data-theme-opt="${k}" aria-pressed="${(localStorage.getItem('zayed_theme') || 'dark') === k}"><span class="theme-prev ${k}"><i></i><i></i></span>${l}</button>`).join('')}</div>
           <p class="hint" style="margin-top:10px">Automático segue o tema do seu computador ou celular. Vale para este navegador.</p>
         </div>
+        <div class="card card-pad">
+          <h2>Tema do painel</h2>
+          <p class="card-sub">Vale para todos que usam esta empresa.${isAdmin() ? '' : ' Só o dono ou um administrador pode trocar.'}</p>
+          <div class="ptheme-pick">${COLORS.map(([k, l, c]) => `<button type="button" class="ptheme-opt ${(auth.user?.panel_color || 'padrao') === k ? 'on' : ''}" data-color-opt="${k}" ${isAdmin() ? '' : 'disabled'}><span class="sw" style="background:${c}${k === 'preto' ? ';box-shadow:0 0 0 1px #444' : ''}"><i></i></span>${l}</button>`).join('')}</div>
+        </div>
         <div class="card card-pad" data-noi18n>
           <h2>Idioma / Language</h2>
           <p class="card-sub">Escolha o idioma do painel. · Choose the panel language.</p>
@@ -71,6 +83,21 @@ export const profile = {
       const t = k === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : k;
       document.documentElement.setAttribute('data-theme', t);
       root.querySelectorAll('[data-theme-opt]').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+    }));
+    root.querySelectorAll('[data-color-opt]').forEach((b) => (b.onclick = async () => {
+      const k = b.dataset.colorOpt;
+      const was = auth.user?.panel_color || 'padrao';
+      if (k === was) return;
+      setColor(k);
+      root.querySelectorAll('[data-color-opt]').forEach((x) => x.classList.toggle('on', x === b));
+      try {
+        await api('/settings', { method: 'PATCH', body: { panel_color: k } });
+        auth.save({ token: auth.token, user: { ...auth.user, panel_color: k } });
+      } catch (e) {
+        setColor(was);
+        root.querySelectorAll('[data-color-opt]').forEach((x) => x.classList.toggle('on', x.dataset.colorOpt === was));
+        toast(e.message, 'error');
+      }
     }));
     root.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang)));
     const $ = (s) => root.querySelector(s);

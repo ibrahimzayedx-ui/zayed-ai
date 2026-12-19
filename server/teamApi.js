@@ -3,7 +3,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { db } from './db.js';
-import { requireAuth, roleGuard, adminOnly, publicUser, getSettings, productsOf } from './auth.js';
+import { requireAuth, roleGuard, adminOnly, publicUser, getSettings, productsOf, PANEL_COLORS } from './auth.js';
 import { publish } from './events.js';
 import { signTitle } from './chat.js';
 import express from 'express';
@@ -12,6 +12,7 @@ import path from 'node:path';
 import { MEDIA_DIR } from './db.js';
 import * as wa from './whatsapp.js';
 import { saveCloud, listTemplates } from './waCloud.js';
+import { saveUazapi, uazAuto } from './waUazapi.js';
 import { limitsOf, billingState, planGate } from './billing.js';
 
 const wrap = (fn) => async (req, res) => {
@@ -247,6 +248,7 @@ teamRouter.patch('/settings', adminOnly, wrap(async (req, res) => {
   const b = req.body || {};
   const next = {
     business_name: b.business_name !== undefined ? String(b.business_name).trim().slice(0, 80) : cur.business_name,
+    panel_color: PANEL_COLORS.includes(b.panel_color) ? b.panel_color : cur.panel_color,
     signature: b.signature !== undefined ? !!b.signature : cur.signature,
     sign2: b.signature !== undefined ? !!b.signature : cur.signature,
     auto_assign: b.auto_assign !== undefined ? !!b.auto_assign : cur.auto_assign,
@@ -281,6 +283,7 @@ teamRouter.get('/connections', (req, res) => {
   const max = wa.maxConnections(req.user.id);
   res.json({
     max,
+    uazapi_auto: uazAuto(), // o servidor cria as instâncias do uazapi sozinho
     plan: st.active && st.plan ? st.plan.name : null,
     trial: st.trial,
     unlimited: st.unlimited,
@@ -331,7 +334,20 @@ teamRouter.get('/connections/:id/templates', wrap(async (req, res) => {
   res.json({ templates: await listTemplates(c) });
 }));
 
-teamRouter.post('/connections/:id/connect', adminOnly, wrap(async (req, res) => res.json(await wa.connect(ownConnection(req).id))));
+// uazapi: o painel manda o endereço público do webhook (passa pela ponte, se houver) e, se quiser, o telefone para o código de pareamento.
+teamRouter.post('/connections/:id/connect', adminOnly, wrap(async (req, res) => {
+  const b = req.body || {};
+  const hookBase = /^https:\/\/[^\s]+$/i.test(String(b.hook_base || '')) ? String(b.hook_base) : null;
+  res.json(await wa.connect(ownConnection(req).id, { hookBase, phone: /^\d{10,15}$/.test(String(b.phone || '').replace(/\D/g, '')) ? String(b.phone).replace(/\D/g, '') : null }));
+}));
+// uazapi com instância própria do cliente: confere o token e guarda.
+teamRouter.put('/connections/:id/uazapi', adminOnly, wrap(async (req, res) => {
+  const c = ownConnection(req);
+  if (c.kind !== 'uazapi' && c.status === 'connected') throw fail(409, 'Este número já está conectado de outro jeito. Crie uma conexão nova para o uazapi.');
+  await saveUazapi(c.id, req.body || {});
+  publish(req.user.id, 'wa', wa.getStatus(req.user.id));
+  res.json(wa.listConnections(req.user.id).find((x) => x.id === c.id));
+}));
 teamRouter.post('/connections/:id/disconnect', adminOnly, wrap(async (req, res) => res.json(await wa.disconnect(ownConnection(req).id))));
 
 teamRouter.delete('/connections/:id', adminOnly, wrap(async (req, res) => {

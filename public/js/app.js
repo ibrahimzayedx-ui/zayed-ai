@@ -1,23 +1,23 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612182137';
-import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612182137';
-import { canUse, lockedFeature } from './plan.js?v=202612182137';
-import overview from './pages/overview.js?v=202612182137';
-import chats from './pages/chats.js?v=202612182137';
-import contacts from './pages/contacts.js?v=202612182137';
-import flows from './pages/flows.js?v=202612182137';
-import editor from './pages/editor.js?v=202612182137';
-import flowDefaults from './pages/flowDefaults.js?v=202612182137';
-import metrics from './pages/metrics.js?v=202612182137';
-import orders from './pages/orders.js?v=202612182137';
-import config from './pages/config.js?v=202612182137';
-import referral from './pages/referral.js?v=202612182137';
-import news from './pages/news.js?v=202612182137';
-import help from './pages/help.js?v=202612182137';
-import admin from './pages/admin.js?v=202612182137';
-import aiPage from './pages/ai.js?v=202612182137';
-import { checkout, lockedPage } from './pages/billing.js?v=202612182137';
-import { deliveryPopup } from './deliveryPopup.js?v=202612182137';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612182149';
+import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612182149';
+import { canUse, lockedFeature } from './plan.js?v=202612182149';
+import overview from './pages/overview.js?v=202612182149';
+import chats from './pages/chats.js?v=202612182149';
+import contacts from './pages/contacts.js?v=202612182149';
+import flows from './pages/flows.js?v=202612182149';
+import editor from './pages/editor.js?v=202612182149';
+import flowDefaults from './pages/flowDefaults.js?v=202612182149';
+import metrics from './pages/metrics.js?v=202612182149';
+import orders from './pages/orders.js?v=202612182149';
+import config from './pages/config.js?v=202612182149';
+import referral from './pages/referral.js?v=202612182149';
+import news from './pages/news.js?v=202612182149';
+import help from './pages/help.js?v=202612182149';
+import admin from './pages/admin.js?v=202612182149';
+import aiPage from './pages/ai.js?v=202612182149';
+import { checkout, lockedPage } from './pages/billing.js?v=202612182149';
+import { deliveryPopup } from './deliveryPopup.js?v=202612182149';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
@@ -210,8 +210,16 @@ function refreshBadges() {
   }, 250);
 }
 
+/** Cor do painel escolhida pela empresa (Configurações › Meu perfil › Tema do painel). */
+export function applyColor(c) {
+  const k = c && c !== 'padrao' ? c : '';
+  if (k) document.documentElement.setAttribute('data-color', k); else document.documentElement.removeAttribute('data-color');
+  localStorage.setItem('zayed_color', k);
+}
+
 function paintUser() {
   const user = auth.user || {};
+  if (user.panel_color !== undefined) applyColor(user.panel_color);
   document.getElementById('userName').textContent = user.name || '';
   document.getElementById('userEmail').textContent = user.platform_label ? user.platform_label : user.role && user.role !== 'owner' ? `${user.role_label} · ${user.email}` : user.email || '';
   document.querySelector('.user-card')?.classList.toggle('is-admin', !!user.platform_label);

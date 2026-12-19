@@ -24,6 +24,7 @@ const { metaRouter, metaPublic } = await import('./metaAds.js');
 const { inHookRouter } = await import('./inHooks.js');
 const { startTracking } = await import('./tracking.js');
 const { cloudPublicRouter } = await import('./waCloud.js');
+const { uazPublicRouter } = await import('./waUazapi.js');
 const { aiRouter, startAiLearning } = await import('./ai.js');
 const { startLicenseNotices } = await import('./notices.js');
 
@@ -52,6 +53,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/public/billing', billingPublic); // aviso de pagamento do Mercado Pago
 app.use('/api/public', metaPublic); // volta do login com Facebook (Meta Ads)
 app.use('/api/public', cloudPublicRouter); // API oficial do WhatsApp (webhook da Meta)
+app.use('/api/public', uazPublicRouter); // uazapi (QR code na nuvem): mensagens, leituras e quedas
 app.use('/api/public', publicRouter);
 app.use('/api/hooks', hookRouter); // avisos dos checkouts (sem login; o endereço tem um código secreto)
 app.use('/api', teamRouter);

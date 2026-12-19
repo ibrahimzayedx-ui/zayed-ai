@@ -8,6 +8,7 @@ import { limitsOf } from './billing.js';
 import { upsertWaContact, receive, saveIncomingMedia, applyAck, applyRemoteChange } from './chat.js';
 import { cloudClient, cloudPublic, checkCloud, windowOf } from './waCloud.js';
 import { recordAdReferral } from './metaAds.js';
+import { uazPublic, ensureInstance, setWebhook, uazState, uazConnect, uazLogout, uazDelete, uazClient, onUazConnection } from './waUazapi.js';
 
 // WA_FAKE=1: modo de desenvolvimento sem WhatsApp de verdade. Os envios só são registrados e as
 // confirmações (entregue, lida) chegam sozinhas. Serve para testar o chat sem mandar nada a ninguém.
@@ -118,10 +119,10 @@ export function listConnections(userId) {
 }
 
 function connStatus(row) {
-  const extra = { kind: row.kind || 'qr', cloud: cloudPublic(row), color: row.color || null, paused: !!row.paused, default_flow_id: row.default_flow_id || null, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
+  const extra = { kind: row.kind || 'qr', cloud: cloudPublic(row), uazapi: uazPublic(row), color: row.color || null, paused: !!row.paused, default_flow_id: row.default_flow_id || null, created_at: row.created_at, connected_at: row.connected_at || row.created_at };
   if (FAKE) return { id: row.id, name: row.name, status: 'connected', qr: null, phone: row.phone || `55000000000${row.id}`, error: null, fake: true, ...extra };
   const s = state(row.id);
-  return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, phone: s.phone || row.phone || null, error: s.error || null, note: s.status === 'starting' ? s.note || null : null, ...extra };
+  return { id: row.id, name: row.name, status: s.status, qr: s.status === 'qr' ? s.qr : null, paircode: s.status === 'qr' ? s.paircode || null : null, phone: s.phone || row.phone || null, error: s.error || null, note: s.status === 'starting' ? s.note || null : null, ...extra };
 }
 
 /** Números que a conta pode ter: o do plano, sem passar do limite do servidor. */
@@ -140,7 +141,7 @@ export function createConnection(userId, name, kind = 'qr') {
   const key = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const { lastInsertRowid } = db
     .prepare('INSERT INTO connections (user_id, name, session_key, kind) VALUES (?, ?, ?, ?)')
-    .run(userId, String(name || '').trim().slice(0, 40) || (n ? `Número ${n + 1}` : 'Principal'), key, kind === 'cloud' ? 'cloud' : 'qr');
+    .run(userId, String(name || '').trim().slice(0, 40) || (n ? `Número ${n + 1}` : 'Principal'), key, ['cloud', 'uazapi'].includes(kind) ? kind : 'qr');
   return Number(lastInsertRowid);
 }
 
@@ -181,11 +182,12 @@ function setStatus(cid, status, extra = {}) {
   if (row) publish(row.user_id, 'wa', getStatus(row.user_id));
 }
 
-export async function connect(cid) {
+export async function connect(cid, opts = {}) {
   const row = connRow(cid);
   if (!row) throw Object.assign(new Error('Número não encontrado.'), { status: 404 });
   if (FAKE) return connStatus(row);
   if (row.kind === 'cloud') return connectCloud(row);
+  if (row.kind === 'uazapi') return connectUazapi(row, opts);
   const s = state(cid);
   if (s.client || ['starting', 'qr', 'syncing'].includes(s.status)) return connStatus(row);
   s.manualStop = false;
@@ -380,6 +382,98 @@ async function connectCloud(row) {
   return connStatus(connRow(cid));
 }
 
+// ---------- uazapi (QR code na nuvem) ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const QR_EXPIRED = 'O QR Code expirou. Clique em Conectar para gerar outro.';
+
+/** Passa para a tela o que o uazapi disse: conectado, QR na tela ou ainda preparando. */
+function applyUaz(cid, st) {
+  const s = state(cid);
+  if (st.status === 'connected') {
+    s.client = uazClient(connRow(cid));
+    if (s.status !== 'connected' || (st.phone && st.phone !== s.phone)) setStatus(cid, 'connected', { qr: null, paircode: null, phone: st.phone || s.phone });
+  } else if (st.status === 'qr') {
+    if (s.status !== 'qr' || s.qr !== st.qr || s.paircode !== st.paircode) setStatus(cid, 'qr', { qr: st.qr, paircode: st.paircode });
+  } else if (s.status !== 'starting') setStatus(cid, 'starting', { qr: null, note: 'Gerando o QR Code…' });
+}
+
+/** Número pelo uazapi: cria a instância (se preciso), liga o webhook e mostra o QR até alguém ler. */
+async function connectUazapi(row, { hookBase, phone } = {}) {
+  const cid = row.id;
+  const s = state(cid);
+  if (['starting', 'qr'].includes(s.status) && s.uazPolling && !phone) return connStatus(row);
+  // Já conectado: só confere o webhook (sem passar por "abrindo", que contaria como queda).
+  if (s.status === 'connected' && s.client) {
+    await setWebhook(row, hookBase).catch((e) => console.warn('[uazapi] webhook:', e.message));
+    return connStatus(connRow(cid));
+  }
+  s.manualStop = false;
+  const attempt = (s.attempt = (s.attempt || 0) + 1);
+  setStatus(cid, 'starting', { qr: null, note: 'Criando a conexão no uazapi…' });
+  try {
+    let r = await ensureInstance(connRow(cid));
+    await setWebhook(r, hookBase).catch((e) => console.warn('[uazapi] webhook:', e.message));
+    r = connRow(cid);
+    let st = await uazState(r);
+    if (st.status !== 'connected') st = await uazConnect(r, phone);
+    if (s.attempt !== attempt) return connStatus(connRow(cid));
+    applyUaz(cid, st);
+    if (st.status !== 'connected') pollUaz(cid, attempt);
+  } catch (e) {
+    s.client = null;
+    setStatus(cid, 'error', { error: e.message, qr: null });
+  }
+  return connStatus(connRow(cid));
+}
+
+/** Enquanto o QR está na tela, pergunta ao uazapi a cada 3 segundos (o QR muda e o celular pode ler a qualquer hora). */
+async function pollUaz(cid, attempt) {
+  const s = state(cid);
+  s.uazPolling = true;
+  const start = Date.now();
+  try {
+    while (Date.now() - start < 4 * 60 * 1000) {
+      await sleep(3000);
+      const row = connRow(cid);
+      if (!row || s.attempt !== attempt || s.manualStop) return;
+      const st = await uazState(row).catch(() => null);
+      if (!st) continue;
+      if (st.status === 'disconnected' && Date.now() - start > 25000) break; // o uazapi desistiu do QR
+      applyUaz(cid, st);
+      if (st.status === 'connected') return;
+    }
+    if (s.attempt === attempt && s.status !== 'connected') setStatus(cid, 'disconnected', { qr: null, paircode: null, error: QR_EXPIRED, manual: true });
+  } finally {
+    if (s.attempt === attempt) s.uazPolling = false;
+  }
+}
+
+// Avisos de conexão do uazapi (webhook): o número conectou pelo celular ou caiu.
+onUazConnection(async (cid, status, type) => {
+  const s = state(cid);
+  const row = connRow(cid);
+  if (!row) return;
+  if (status === 'connected' && s.status !== 'connected') applyUaz(cid, await uazState(row).catch(() => ({ status: 'connected' })));
+  else if (status === 'disconnected' && s.status === 'connected') {
+    s.client = null;
+    setStatus(cid, 'disconnected', { qr: null, error: type === 'TemporaryBan' ? 'O WhatsApp suspendeu este número temporariamente.' : 'O número saiu do ar. Clique em Conectar e leia o QR de novo.' });
+  }
+});
+
+// Conferência a cada 2 minutos dos números do uazapi (caso algum aviso do webhook se perca).
+setInterval(() => {
+  if (FAKE) return;
+  for (const row of db.prepare("SELECT * FROM connections WHERE kind = 'uazapi' AND uaz_token IS NOT NULL AND status = 'connected'").all()) {
+    const s = state(row.id);
+    if (s.status !== 'connected') continue;
+    uazState(row).then((st) => {
+      if (st.status === 'connected') return applyUaz(row.id, st);
+      s.client = null;
+      setStatus(row.id, 'disconnected', { qr: null, error: 'O número saiu do ar. Clique em Conectar e leia o QR de novo.' });
+    }).catch(() => {});
+  }
+}, 120000).unref();
+
 /** Conversa num número da API oficial: se a janela de 24 horas está aberta. null = número comum (QR Code). */
 export function cloudWindow(userId, contact) {
   const chatId = contact.wa_id || `${contact.phone}@c.us`;
@@ -462,6 +556,7 @@ export async function disconnect(cid) {
   s.browser = null;
   s.attempt = (s.attempt || 0) + 1; // cancela uma tentativa em andamento
   if (client && wasConnected) await withTimeout(client.logout().catch(() => {}), 8000);
+  else if (row.kind === 'uazapi' && row.uaz_token) await withTimeout(uazLogout(row), 8000); // cancela o QR em andamento
   if (client) await withTimeout(client.close().catch(() => {}), 8000);
   if (browser) await withTimeout(browser.close().catch(() => {}), 8000);
   s.phone = null;
@@ -474,6 +569,7 @@ export async function disconnect(cid) {
 export async function removeConnection(cid) {
   await disconnect(cid);
   const row = connRow(cid);
+  if (row?.kind === 'uazapi') await withTimeout(uazDelete(row), 10000);
   db.prepare('UPDATE contacts SET connection_id = NULL WHERE connection_id = ?').run(cid);
   db.prepare('DELETE FROM connections WHERE id = ?').run(cid);
   sessions.delete(cid);

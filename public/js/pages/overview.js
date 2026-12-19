@@ -1,10 +1,10 @@
 // Visão geral: vendas, conversas e automações no período escolhido, comparado ao período anterior.
-import { openMetaAds } from '../metaAds.js?v=202612182137';
-import { openExtensionModal } from '../extension.js?v=202612182137';
-import { api, auth, query } from '../api.js?v=202612182137';
-import { icon, esc, timeLabel, toast } from '../ui.js?v=202612182137';
-import { periodPicker, periodLabel } from '../period.js?v=202612182137';
-import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612182137';
+import { openMetaAds } from '../metaAds.js?v=202612182149';
+import { openExtensionModal } from '../extension.js?v=202612182149';
+import { api, auth, query } from '../api.js?v=202612182149';
+import { icon, esc, timeLabel, toast } from '../ui.js?v=202612182149';
+import { periodPicker, periodLabel } from '../period.js?v=202612182149';
+import { dayBars, hBars, bindTips, daysOf, delta, money, num, SERIES, sourceLabel } from '../charts.js?v=202612182149';
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '—');
 

@@ -34,6 +34,7 @@ export function accountOf(u) {
   return u.account_id ? db.prepare('SELECT * FROM users WHERE id = ?').get(u.account_id) : u;
 }
 
+export const PANEL_COLORS = ['padrao', 'oceano', 'floresta', 'rubi', 'grafite', 'preto', 'roxo', 'ambar', 'rosa', 'sol'];
 export function getSettings(accountId) {
   const row = db.prepare('SELECT settings, name FROM users WHERE id = ?').get(accountId);
   let s = {};
@@ -42,6 +43,7 @@ export function getSettings(accountId) {
   } catch {}
   return {
     business_name: s.business_name ?? '',
+    panel_color: PANEL_COLORS.includes(s.panel_color) ? s.panel_color : 'padrao', // tema do painel: vale para todos da empresa
     drop_minutes: [2, 5, 10, 15, 30, 60].includes(s.drop_minutes) ? s.drop_minutes : 10, // acima disso é queda
     // Assinatura "Consultor Nome" embaixo da mensagem: ligada por padrão. Guardada em sign2 porque contas antigas
     // têm "signature: false" salvo de quando ela vinha desligada; só vale desligar de novo pela tela.
@@ -84,6 +86,7 @@ export function publicUser(u, req = null) {
     role_label: ROLE_LABEL[u.account_id ? u.role : 'owner'],
     account_id: account.id,
     account_name: getSettings(account.id).business_name || account.name,
+    panel_color: getSettings((prod || account).id).panel_color,
     is_super: !u.account_id && isSuper(account),
     is_principal: !u.account_id && isPrincipal(account),
     locked: !!billingState(account.id)?.locked,

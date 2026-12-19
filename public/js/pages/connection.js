@@ -1,8 +1,8 @@
 // Conexões: os números de WhatsApp da conta, cada um com seu QR Code, cor e robô ligado ou desligado.
-import { openExtensionModal } from '../extension.js?v=202612182137';
-import { api, url, apiUrl } from '../api.js?v=202612182137';
-import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate, numLabel } from '../ui.js?v=202612182137';
-import { locale } from '../i18n.js?v=202612182137';
+import { openExtensionModal } from '../extension.js?v=202612182149';
+import { api, url, apiUrl } from '../api.js?v=202612182149';
+import { icon, esc, formatPhone, toast, modal, confirmDialog, parseDate, numLabel } from '../ui.js?v=202612182149';
+import { locale } from '../i18n.js?v=202612182149';
 
 export const CONN_COLORS = ['#3b82f6', '#10b981', '#8b5cf6', '#ec4899', '#f59e0b', '#ef4444', '#14b8a6', '#64748b'];
 const STATUS = {
@@ -15,6 +15,12 @@ const STATUS = {
 };
 const dateBR = (s) => (s ? parseDate(s).toLocaleDateString(locale()) : '');
 const since = (s) => parseDate(s).toLocaleString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+// Endereço público para o uazapi avisar das mensagens (passa pela ponte, se houver).
+const uazHook = () => location.origin + apiUrl('/api/public/uazapi/webhook');
+const connectBody = (c, extra = {}) => (c.kind === 'uazapi' ? { hook_base: uazHook(), ...extra } : undefined);
+const UAZ_LOGO = '<svg viewBox="0 0 32 32" class="uaz-logo" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#2f6fde"/><path d="M16 6.5v3" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="16" cy="6" r="1.6" fill="#fff"/><rect x="7.5" y="10" width="17" height="13" rx="4.5" fill="#fff"/><circle cx="12.5" cy="16.5" r="2" fill="#2f6fde"/><circle cx="19.5" cy="16.5" r="2" fill="#2f6fde"/><path d="M12 23.5l-2 3 4.5-3" fill="#fff"/></svg>';
+const META_LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0866ff"/><path d="M9.5 20.5c0-4.5 2-8.5 4.2-8.5 1.8 0 3 2.4 4.6 5.2 1.4 2.4 2.4 3.6 3.6 3.6 1.4 0 2.1-1.4 2.1-3.4 0-3.1-1.5-5.4-3.2-5.4-1.4 0-2.6 1.6-3.8 3.6M9.5 20.5c0 1.6.7 2.4 1.7 2.4 1.4 0 2.6-1.8 4.6-5.4" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/></svg>';
+const WA_LOGO = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#22c55e"/><path d="M16 7.5a8.5 8.5 0 0 0-7.4 12.7L7.5 24.5l4.4-1.1A8.5 8.5 0 1 0 16 7.5z" fill="none" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"/><path d="M13 12.6c.2-.5.5-.5.8-.5h.5c.2 0 .4 0 .5.4l.7 1.6c.1.2 0 .4-.1.6l-.5.6c.6 1.2 1.6 2.1 2.8 2.7l.6-.6c.2-.2.4-.2.6-.1l1.6.8c.3.1.3.3.3.5 0 .9-.7 1.8-1.7 1.8-2.9 0-6.4-3.4-6.4-6.3 0-.6.1-1.1.3-1.5z" fill="#fff"/></svg>';
 const when = (s) => parseDate(s).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 export default {
@@ -52,7 +58,9 @@ export default {
         body = `<div class="qr-placeholder"><div><div class="spinner"></div>${c.status === 'syncing' ? 'Sincronizando as conversas…' : esc(c.note || 'Abrindo o WhatsApp Web…')}</div></div>`;
       } else if (c.status !== 'connected') {
         body = `${c.error ? `<div class="alert">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
-          ${c.kind === 'cloud'
+          ${c.kind === 'uazapi' && !c.uazapi?.ready
+            ? `<button class="btn btn-primary btn-block" data-uaz>${icon('key')} Informar dados do uazapi</button>`
+            : c.kind === 'cloud'
             ? `<button class="btn btn-primary btn-block" data-cloud>${icon('key')} ${c.cloud?.phone_id ? 'Revisar dados da API' : 'Informar dados da API'}</button>${c.cloud?.phone_id ? `<button class="btn btn-sm btn-block" data-connect style="margin-top:8px">${icon('refresh')} Tentar conectar de novo</button>` : ''}`
             : ''}`;
       } else if (c.kind === 'cloud') {
@@ -66,19 +74,21 @@ export default {
           <a class="cc-wa" href="https://web.whatsapp.com" target="_blank" rel="noopener">whatsapp.com ${icon('external')}</a>
         </div>
         <div class="cc-id">
-          <div class="cc-logo">${icon('whatsapp')}</div>
-          <div><b>WhatsApp</b>${c.kind === 'cloud' ? ' <span class="badge badge-blue">API oficial</span>' : ''}<div class="muted small">${c.status === 'connected' ? (c.kind === 'cloud' ? 'Conectado pela API oficial da Meta' : 'Conectado pelo WhatsApp Web') : 'Sem conexão no momento'}</div></div>
+          ${c.kind === 'uazapi'
+            ? `<div class="cc-logo uaz">${UAZ_LOGO}</div><div><b>uazapi</b><div class="muted small">QR code na nuvem</div></div>`
+            : `<div class="cc-logo">${icon('whatsapp')}</div>
+          <div><b>WhatsApp</b>${c.kind === 'cloud' ? ' <span class="badge badge-blue">API oficial</span>' : ''}<div class="muted small">${c.status === 'connected' ? (c.kind === 'cloud' ? 'Conectado pela API oficial da Meta' : 'Conectado pelo WhatsApp Web') : 'Sem conexão no momento'}</div></div>`}
         </div>
         <h3 class="cc-name"><span class="cc-color"></span>${esc(numLabel(c))}</h3>
         <div class="muted small cc-meta">${c.status === 'connected'
           ? `${c.phone ? `Número ${esc(formatPhone(c.phone))}` : 'Número conectado'}${c.connected_at ? `, conectado desde ${since(c.connected_at)}.` : '.'}`
-          : c.kind === 'cloud' ? 'Informe os dados da API oficial para deixar este número respondendo sozinho.' : 'Leia o QR code no celular para deixar este número respondendo sozinho.'}</div>
+          : c.kind === 'cloud' ? 'Informe os dados da API oficial para deixar este número respondendo sozinho.' : c.kind === 'uazapi' && !c.uazapi?.ready ? 'Informe o servidor e o token da sua instância uazapi para conectar este número.' : 'Leia o QR code no celular para deixar este número respondendo sozinho.'}</div>
         ${body ? `<div class="cc-body">${body}</div>` : ''}
         <div class="cc-foot">
           <span class="pop-wrap"><button type="button" class="cc-manage" data-menu>${icon('gear')} Gerenciar</button></span>
           ${c.status === 'connected'
             ? `<label class="switch" title="${c.paused ? 'Robô desligado neste número: só a equipe responde' : 'Respostas automáticas ligadas neste número'}"><input type="checkbox" data-bot ${c.paused ? '' : 'checked'} /><span></span></label>`
-            : c.kind === 'cloud' || ['qr', 'starting', 'syncing'].includes(c.status) ? '' : '<button class="btn btn-sm cc-connect" data-connect>Conectar</button>'}
+            : c.kind === 'cloud' || (c.kind === 'uazapi' && !c.uazapi?.ready) || ['qr', 'starting', 'syncing'].includes(c.status) ? '' : '<button class="btn btn-sm cc-connect" data-connect>Conectar</button>'}
         </div>
       </div>`;
     }
@@ -167,27 +177,56 @@ export default {
           },
         });
       }
-      return modal({
-        title: 'Nova conexão',
-        body: `<div class="field"><label>Nome da conexão</label><input class="input" name="name" maxlength="40" placeholder="ex.: o nome do atendente ou do número" /></div>
-          <label class="field" style="margin-bottom:6px">Como conectar</label>
-          <div class="conn-ways">
-            <label class="conn-way"><input type="radio" name="way" value="qr" checked /><span><b>${icon('qr')} QR Code</b><em>Rápido e sem custo por mensagem. Usa o WhatsApp Web, que não é oficial: há risco de o número ser bloqueado, principalmente com disparos.</em></span></label>
-            <label class="conn-way"><input type="radio" name="way" value="cloud" /><span><b>${icon('check')} API oficial da Meta</b><em>Sem risco de bloqueio por automação. Precisa de conta na Meta; respostas são grátis e mensagens de modelo são cobradas pela Meta.</em></span></label>
-          </div>`,
-        confirm: 'Continuar',
-        onConfirm: async (f) => {
-          const way = f.querySelector('[name=way]:checked').value;
-          const c = await api('/connections', { method: 'POST', body: { name: f.name.value, kind: way } });
-          await load();
-          if (way === 'cloud') setTimeout(() => cloudModal(c), 50);
-          else {
-            api(`/connections/${c.id}/connect`, { method: 'POST' }).catch(() => {});
-            setTimeout(() => qrModal(c.id), 50);
-          }
-        },
-      });
+      return chooseWay();
     };
+
+    // "Como você quer conectar?": as três formas lado a lado; clicar numa já cria a conexão.
+    function chooseWay() {
+      const back = document.createElement('div');
+      back.className = 'modal-back';
+      const ways = [
+        ['cloud', META_LOGO, 'API Oficial da Meta', 'Recomendado', 'Você autoriza pelo Facebook e o número passa a ser oficial, sem risco de bloqueio por automação. A Meta cobra por conversa, direto no cartão cadastrado na sua conta WhatsApp Business.',
+          [['ok', icon('shield'), 'Sem risco de banimento'], ['', icon('clock'), 'Responde em até 24h após o contato'], ['', icon('card'), 'Pago por conversa']]],
+        ['qr', WA_LOGO, 'QR code', 'Como no WhatsApp Web', 'Você lê um QR code no celular, como faz para abrir o WhatsApp Web. Não passa pela Meta e não tem custo por mensagem.',
+          [['warn', icon('alert'), 'Risco de bloqueio do número'], ['', icon('chat'), 'Sem limite de janela'], ['', icon('money'), 'Sem custo por mensagem']]],
+        ['uazapi', UAZ_LOGO, 'uazapi', 'QR code na nuvem', 'Também por QR code, mas quem mantém a conexão é o servidor da uazapi. Não ocupa memória da sua máquina e continua ligado sozinho.',
+          [['warn', icon('alert'), 'Risco de bloqueio do número'], ['', icon('chat'), 'Sem limite de janela'], ['', icon('cloud'), 'Servidor externo']]],
+      ];
+      back.innerHTML = `<div class="modal card way-modal">
+          <button type="button" class="btn btn-sm btn-ghost btn-icon way-x" title="Fechar">${icon('x')}</button>
+          <h2>Como você quer conectar?</h2>
+          <p class="muted small">As duas formas enviam e recebem mensagens pelo seu número. A diferença está em quem responde pelo envio.</p>
+          <div class="way-grid">${ways.map(([k, logo, t, sub, txt, pts]) => `
+            <button type="button" class="way-card" data-way="${k}">
+              <span class="way-top"><span class="way-logo">${logo}</span><span><b>${t}</b><em>${sub}</em></span></span>
+              <span class="way-txt">${txt}</span>
+              <span class="way-pts">${pts.map(([c, ic, l]) => `<span class="${c}">${ic}${l}</span>`).join('')}</span>
+            </button>`).join('')}</div>
+          <div class="way-warn">${icon('alert')}<div><b>Vai conectar por QR code? Use um número dedicado.</b><span>Automação por QR é feita por fora do aplicativo oficial e pode levar o número a ser bloqueado pelo WhatsApp, principalmente em envios para quem nunca falou com você.</span></div></div>
+        </div>`;
+      document.body.append(back);
+      const close = () => back.remove();
+      back.querySelector('.way-x').onclick = close;
+      back.addEventListener('mousedown', (e) => e.target === back && close());
+      back.querySelectorAll('[data-way]').forEach((b) => (b.onclick = async () => {
+        const way = b.dataset.way;
+        back.querySelectorAll('[data-way]').forEach((x) => (x.disabled = true));
+        try {
+          const c = await api('/connections', { method: 'POST', body: { kind: way } });
+          close();
+          await load();
+          if (way === 'cloud') cloudModal(c);
+          else if (way === 'uazapi' && !c.uazapi?.ready) uazModal(c); // sem uazapi no servidor: informa a instância própria
+          else {
+            api(`/connections/${c.id}/connect`, { method: 'POST', body: connectBody(c) }).catch((e) => toast(e.message, 'error'));
+            qrModal(c.id);
+          }
+        } catch (e) {
+          back.querySelectorAll('[data-way]').forEach((x) => (x.disabled = false));
+          toast(e.message, 'error');
+        }
+      }));
+    }
 
     // "Conectar seu WhatsApp": janela com o QR Code que se atualiza sozinha e fecha quando o número conecta.
     let qrOpen = null;
@@ -206,24 +245,37 @@ export default {
       const close = () => { back.remove(); qrOpen = null; };
       back.querySelector('.qr-x').onclick = close;
       back.addEventListener('mousedown', (e) => e.target === back && close());
+      let hold = false; // digitando o telefone do código de pareamento: não redesenha por cima
       const paint = () => {
         const c = (data.connections || []).find((x) => x.id === id);
-        if (!c) return;
+        if (!c || (hold && c.status === 'qr')) return;
         const box = back.querySelector('.qr-modal-box');
         const note = back.querySelector('.qr-modal-note');
         if (c.status === 'connected') {
           box.innerHTML = `<div class="qr-modal-ok">${icon('check')}<b>Conectado!</b><span>${esc(numLabel(c))}</span></div>`;
           note.textContent = 'Pronto: o número já está ativo. Escolha a automação dele em Automações.';
           setTimeout(close, 1800);
+        } else if (c.status === 'qr' && c.paircode) {
+          box.innerHTML = `<div class="qr-pair"><span class="muted small">Código de conexão</span><b>${esc(c.paircode)}</b><span class="muted small">No celular: WhatsApp › Aparelhos conectados › Conectar um aparelho › <b>Conectar com número de telefone</b>, e digite o código.</span></div>`;
+          note.textContent = 'O código vale por poucos minutos.';
         } else if (c.status === 'qr' && c.qr) {
-          box.innerHTML = `<img src="${esc(c.qr)}" alt="QR Code do WhatsApp" />`;
+          box.innerHTML = `<img src="${esc(c.qr)}" alt="QR Code do WhatsApp" />${c.kind === 'uazapi' ? '<button type="button" class="btn btn-sm btn-ghost qr-pair-btn">Não consegue ler? Conectar com o número de telefone</button>' : ''}`;
           note.textContent = 'O código muda a cada 20 segundos. Se expirar, ele se renova aqui sozinho.';
+          box.querySelector('.qr-pair-btn')?.addEventListener('click', () => {
+            box.innerHTML = `<form class="qr-pair-form"><label class="muted small">Número do WhatsApp com DDI e DDD</label><input class="input" name="phone" inputmode="numeric" placeholder="5511999999999" required /><button class="btn btn-primary btn-sm">Gerar código</button></form>`;
+            hold = true;
+            box.querySelector('form').onsubmit = async (ev) => {
+              ev.preventDefault();
+              hold = false;
+              try { await api(`/connections/${c.id}/connect`, { method: 'POST', body: connectBody(c, { phone: ev.target.phone.value }) }); await load(); } catch (e2) { toast(e2.message, 'error'); }
+            };
+          });
         } else if (c.status === 'syncing') {
           box.innerHTML = '<div class="qr-modal-wait"><div class="spinner"></div>Sincronizando as conversas…</div>';
           note.textContent = '';
         } else {
-          box.innerHTML = '<div class="qr-modal-wait"><div class="spinner"></div>Preparando o código…</div>';
-          note.textContent = c.error || 'Criando a conexão no servidor. Isso leva até um minuto na primeira vez.';
+          box.innerHTML = c.error && !['starting'].includes(c.status) ? `<div class="alert">${icon('alert')}<span>${esc(c.error)}</span></div>` : '<div class="qr-modal-wait"><div class="spinner"></div>Preparando o código…</div>';
+          note.textContent = c.error ? '' : c.kind === 'uazapi' ? 'Criando a conexão no uazapi. Leva alguns segundos.' : 'Criando a conexão no servidor. Isso leva até um minuto na primeira vez.';
         }
       };
       qrOpen = { id, close, paint };
@@ -272,6 +324,21 @@ export default {
         },
       });
     }
+    function uazModal(c) {
+      return modal({
+        title: `uazapi · ${c.name}`,
+        body: `<p class="muted small" style="margin-top:0">No painel do uazapi, abra a instância e copie o endereço do servidor e o token dela. ${c.uazapi?.server ? `Hoje: <b>${esc(c.uazapi.server)}</b>.` : ''}</p>
+          <div class="field"><label>Servidor uazapi</label><input class="input mono" name="url" placeholder="https://suaempresa.uazapi.com" /></div>
+          <div class="field"><label>Token da instância</label><input class="input mono" type="password" name="token" autocomplete="off" /></div>`,
+        confirm: 'Salvar e conectar',
+        onConfirm: async (f) => {
+          const r = await api(`/connections/${c.id}/uazapi`, { method: 'PUT', body: { url: f.url.value, token: f.token.value } });
+          await load();
+          api(`/connections/${c.id}/connect`, { method: 'POST', body: connectBody(r) }).catch((e) => toast(e.message, 'error'));
+          setTimeout(() => qrModal(c.id), 50);
+        },
+      });
+    }
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-copy]');
       if (!b) return;
@@ -297,7 +364,8 @@ export default {
         const m = mi.dataset.m;
         if (m === 'rename') rename(c);
         else if (m === 'color') pickColor(c);
-        else if (m === 'qr') { act(() => api(`/connections/${c.id}/connect`, { method: 'POST' })); qrModal(c.id); }
+        else if (m === 'qr') { act(() => api(`/connections/${c.id}/connect`, { method: 'POST', body: connectBody(c) })); qrModal(c.id); }
+        else if (m === 'uaz') uazModal(c);
         else if (m === 'cloud') cloudModal(c);
         else if (m === 'hook') hookInfo(c);
         else if (m === 'disconnect') {
@@ -315,19 +383,22 @@ export default {
         wrap.insertAdjacentHTML('beforeend', `<div class="conn-menu dropdown">
           <button class="dd-item" data-m="rename">${icon('edit')}<span>Renomear</span></button>
           <button class="dd-item" data-m="color">${icon('palette')}<span>Escolher cor</span></button>
+          ${c.kind === 'uazapi' ? `<button class="dd-item" data-m="uaz">${icon('key')}<span>Dados do uazapi</span></button>` : ''}
           ${c.kind === 'cloud' ? `<button class="dd-item" data-m="cloud">${icon('key')}<span>Dados da API oficial</span></button><button class="dd-item" data-m="hook">${icon('link')}<span>Dados do webhook</span></button>` : ''}
           ${c.status === 'connected' ? `<button class="dd-item" data-m="disconnect">${icon('logout')}<span>Desconectar</span></button>` : c.kind === 'cloud' ? '' : `<button class="dd-item" data-m="qr">${icon('qr')}<span>Ler QR code</span></button>`}
           <div class="dd-sep"></div>
           <button class="dd-item danger" data-m="remove">${icon('trash')}<span>Remover conexão</span></button>
         </div>`);
         openMenu = wrap.querySelector('.conn-menu');
+      } else if (e.target.closest('[data-uaz]')) {
+        uazModal(c);
       } else if (e.target.closest('[data-cloud]')) {
         cloudModal(c);
       } else if (e.target.closest('[data-hook]')) {
         hookInfo(c);
       } else if (e.target.closest('[data-connect]')) {
         e.target.closest('button').disabled = true;
-        act(() => api(`/connections/${c.id}/connect`, { method: 'POST' }));
+        act(() => api(`/connections/${c.id}/connect`, { method: 'POST', body: connectBody(c) }));
         if (c.kind !== 'cloud') qrModal(c.id);
       } else if (e.target.closest('[data-disconnect]')) {
         act(() => api(`/connections/${c.id}/disconnect`, { method: 'POST' }));
