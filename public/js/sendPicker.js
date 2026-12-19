@@ -1,6 +1,6 @@
 // Janela "Enviar" do chat: escolhe um fluxo, texto, áudio, imagem, vídeo ou documento e manda para o contato.
-import { api, url } from './api.js?v=202612182225';
-import { icon, esc, toast, modal, contactName } from './ui.js?v=202612182225';
+import { api, url } from './api.js?v=202612182245';
+import { icon, esc, toast, modal, contactName } from './ui.js?v=202612182245';
 
 const CATS = [
   ['flow', 'Fluxos', 'flow'],
@@ -74,7 +74,14 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
     ]);
     st.profiles = profiles;
     st.items = [
-      ...flows.filter((f) => f.active && !f.archived).map((f) => ({ kind: 'flow', id: f.id, title: f.name, sub: '', flow: f })),
+      // Todas as automações (ativas e rascunhos): as da pasta de funil vão em "Funis", o resto em "Fluxos".
+      ...flows.filter((f) => !f.archived).sort((a, b) => b.active - a.active).map((f) => ({
+        kind: /funil|funis|funnel/i.test(f.folder || '') ? 'funnel' : 'flow',
+        id: f.id,
+        title: f.name,
+        sub: [f.active ? 'Ativo' : 'Pausado', `${f.nodes} blocos`, f.own_of ? f.own_of.label : f.connection_id ? '' : 'Todos os números'].filter(Boolean).join(' · '),
+        flow: f,
+      })),
       ...replies.map((q) => ({
         kind: kindOf(q),
         id: q.id,
@@ -94,7 +101,7 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
   const visible = () => {
     const term = norm(st.q);
     return st.items.filter((it) =>
-      (it.kind === 'flow' || !st.profile || String(it.profile) === st.profile) &&
+      (it.kind === 'flow' || it.kind === 'funnel' || !st.profile || String(it.profile) === st.profile) &&
       (!term || norm(it.title).includes(term) || norm(it.sub).includes(term)));
   };
 
@@ -132,11 +139,11 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
     if (!it) return;
     const who = contactName(contact);
     try {
-      if (it.kind === 'flow') {
+      if (it.kind === 'flow' || it.kind === 'funnel') {
         if (contact.bot_paused) throw new Error('O robô está pausado nesta conversa. Reative o robô ou finalize o atendimento antes de disparar.');
-        if (!(await confirmIt(`Disparar o fluxo "${it.title}" para ${who}?`))) return $('#spSearch').focus();
+        if (!(await confirmIt(`Disparar ${it.kind === 'funnel' ? 'o funil' : 'o fluxo'} "${it.title}" para ${who}?`))) return $('#spSearch').focus();
         await api(`/flows/${it.id}/run`, { method: 'POST', body: { contact_id: contact.id } });
-        toast('Fluxo disparado.');
+        toast(it.kind === 'funnel' ? 'Funil disparado.' : 'Fluxo disparado.');
         setTimeout(() => onSent?.(), 1500);
         return close();
       }
