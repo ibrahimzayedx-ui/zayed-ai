@@ -1,23 +1,23 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612190049';
-import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612190049';
-import { canUse, lockedFeature } from './plan.js?v=202612190049';
-import overview from './pages/overview.js?v=202612190049';
-import chats from './pages/chats.js?v=202612190049';
-import contacts from './pages/contacts.js?v=202612190049';
-import flows from './pages/flows.js?v=202612190049';
-import editor from './pages/editor.js?v=202612190049';
-import flowDefaults from './pages/flowDefaults.js?v=202612190049';
-import metrics from './pages/metrics.js?v=202612190049';
-import orders from './pages/orders.js?v=202612190049';
-import config from './pages/config.js?v=202612190049';
-import referral from './pages/referral.js?v=202612190049';
-import news from './pages/news.js?v=202612190049';
-import help from './pages/help.js?v=202612190049';
-import admin from './pages/admin.js?v=202612190049';
-import aiPage from './pages/ai.js?v=202612190049';
-import { checkout, lockedPage } from './pages/billing.js?v=202612190049';
-import { deliveryPopup } from './deliveryPopup.js?v=202612190049';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612190101';
+import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612190101';
+import { canUse, lockedFeature } from './plan.js?v=202612190101';
+import overview from './pages/overview.js?v=202612190101';
+import chats from './pages/chats.js?v=202612190101';
+import contacts from './pages/contacts.js?v=202612190101';
+import flows from './pages/flows.js?v=202612190101';
+import editor from './pages/editor.js?v=202612190101';
+import flowDefaults from './pages/flowDefaults.js?v=202612190101';
+import metrics from './pages/metrics.js?v=202612190101';
+import orders from './pages/orders.js?v=202612190101';
+import config from './pages/config.js?v=202612190101';
+import referral from './pages/referral.js?v=202612190101';
+import news from './pages/news.js?v=202612190101';
+import help from './pages/help.js?v=202612190101';
+import admin from './pages/admin.js?v=202612190101';
+import aiPage from './pages/ai.js?v=202612190101';
+import { checkout, lockedPage } from './pages/billing.js?v=202612190101';
+import { deliveryPopup } from './deliveryPopup.js?v=202612190101';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [

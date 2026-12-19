@@ -1,9 +1,9 @@
 // Painel de automações (coluna ao lado do menu): busca, adicionar, importar, fluxos padrão e pastas.
 // Usado na lista de automações e no editor, como nos dois prints.
-import { api } from '../api.js?v=202612190049';
-import { icon, esc, toast, modal } from '../ui.js?v=202612190049';
-import { locale } from '../i18n.js?v=202612190049';
-import { canUse } from '../plan.js?v=202612190049';
+import { api } from '../api.js?v=202612190101';
+import { icon, esc, toast, modal } from '../ui.js?v=202612190101';
+import { locale } from '../i18n.js?v=202612190101';
+import { canUse } from '../plan.js?v=202612190101';
 
 const KEY = 'zayed_flow_panel';
 const prefs = () => {

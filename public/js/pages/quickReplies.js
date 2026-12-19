@@ -1,8 +1,8 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612190049';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612190049';
-import { parseSteps, flowSteps, stepLabel } from '../sendPicker.js?v=202612190049';
+import { api, auth, apiUrl } from '../api.js?v=202612190101';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612190101';
+import { parseSteps, flowSteps, stepLabel } from '../sendPicker.js?v=202612190101';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
@@ -41,7 +41,7 @@ export default {
           <div class="toolbar">
             <button class="btn" id="examples" title="Cria um perfil com atalhos prontos para venda com pagamento na entrega">${icon('sparkle')} Exemplos prontos (pós-pago)</button>
             <button class="btn" id="import">${icon('link')} Importar por link</button>
-            <button class="btn btn-primary" id="add">${icon('plus')} Novo atalho</button>
+            <button class="btn btn-primary" id="add">${icon('upload')} Upload de arquivos</button>
           </div>
         </div>
         <div class="qr-profiles" id="profiles"></div>
