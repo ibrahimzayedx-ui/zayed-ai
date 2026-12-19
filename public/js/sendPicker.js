@@ -1,10 +1,11 @@
 // Janela "Enviar" do chat: escolhe um fluxo, texto, áudio, imagem, vídeo ou documento e manda para o contato.
-import { api, url } from './api.js?v=202612182319';
-import { icon, esc, toast, modal, contactName } from './ui.js?v=202612182319';
+import { api, url } from './api.js?v=202612190042';
+import { icon, esc, toast, modal, contactName } from './ui.js?v=202612190042';
 
 const CATS = [
   ['flow', 'Fluxos', 'flow'],
   ['funnel', 'Funis', 'filter'],
+  ['auto', 'Automações', 'zap'],
   ['text', 'Textos', 'message'],
   ['audio', 'Áudios', 'mic'],
   ['image', 'Imagens', 'image'],
@@ -12,7 +13,9 @@ const CATS = [
   ['doc', 'Documentos', 'file'],
 ];
 
+const stepIds = (q) => String(q.steps || '').split(',').map(Number).filter(Boolean);
 const kindOf = (q) => {
+  if (stepIds(q).length) return 'flow';
   if (!q.media_id) return 'text';
   const m = q.media_mime || '';
   if (m.startsWith('audio/')) return 'audio';
@@ -20,6 +23,20 @@ const kindOf = (q) => {
   if (m.startsWith('video/')) return 'video';
   return 'doc';
 };
+
+/** Manda as mensagens de um fluxo de atalhos (ex.: texto + áudio), uma atrás da outra, na ordem. */
+export async function sendReplyFlow(contact, steps, fill = (t) => t) {
+  for (const [i, s] of steps.entries()) {
+    if (i) await new Promise((r) => setTimeout(r, 1200));
+    if (s.media_id) {
+      const audio = String(s.media_mime || '').startsWith('audio/');
+      await api(`/chats/${contact.id}/media`, { method: 'POST', body: { media_id: s.media_id, caption: fill(s.body || ''), as_voice: audio } });
+    } else {
+      await api(`/chats/${contact.id}/messages`, { method: 'POST', body: { body: fill(s.body) } });
+    }
+  }
+}
+export const flowSteps = (q, replies) => String(q?.steps || '').split(',').map(Number).filter(Boolean).map((id) => replies.find((x) => x.id === id)).filter(Boolean);
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 
@@ -74,19 +91,23 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
     ]);
     st.profiles = profiles;
     st.items = [
-      // Todas as automações (ativas e rascunhos): as da pasta de funil vão em "Funis", o resto em "Fluxos".
+      // Automações (ativas e rascunhos): as da pasta de funil vão em "Funis", o resto em "Automações".
       ...flows.filter((f) => !f.archived).sort((a, b) => b.active - a.active).map((f) => ({
-        kind: /funil|funis|funnel/i.test(f.folder || '') ? 'funnel' : 'flow',
+        kind: /funil|funis|funnel/i.test(f.folder || '') ? 'funnel' : 'auto',
         id: f.id,
         title: f.name,
         sub: [f.active ? 'Ativo' : 'Pausado', `${f.nodes} blocos`, f.own_of ? f.own_of.label : f.connection_id ? '' : 'Todos os números'].filter(Boolean).join(' · '),
         flow: f,
       })),
+      // "Fluxos" são os atalhos que juntam várias mensagens (ex.: texto + áudio) mandadas de uma vez.
       ...replies.map((q) => ({
         kind: kindOf(q),
         id: q.id,
         title: `/${q.shortcut}`,
-        sub: q.media_id ? [q.media_name, q.body].filter(Boolean).join(' · ') : q.body,
+        sub: stepIds(q).length
+          ? `${stepIds(q).length} mensagens de uma vez: ${stepIds(q).map((id) => `/${replies.find((x) => x.id === id)?.shortcut || '?'}`).join(' + ')}`
+          : q.media_id ? [q.media_name, q.body].filter(Boolean).join(' · ') : q.body,
+        steps: stepIds(q).map((id) => replies.find((x) => x.id === id)).filter(Boolean),
         profile: q.profile_id,
         reply: q,
       })),
@@ -101,7 +122,7 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
   const visible = () => {
     const term = norm(st.q);
     return st.items.filter((it) =>
-      (it.kind === 'flow' || it.kind === 'funnel' || !st.profile || String(it.profile) === st.profile) &&
+      (it.kind === 'auto' || it.kind === 'funnel' || !st.profile || String(it.profile) === st.profile) &&
       (!term || norm(it.title).includes(term) || norm(it.sub).includes(term)));
   };
 
@@ -139,15 +160,24 @@ export async function openSendPicker({ contact, fill = (t) => t, onInsert, onSen
     if (!it) return;
     const who = contactName(contact);
     try {
-      if (it.kind === 'flow' || it.kind === 'funnel') {
+      if (it.kind === 'auto' || it.kind === 'funnel') {
         if (contact.bot_paused) throw new Error('O robô está pausado nesta conversa. Reative o robô ou finalize o atendimento antes de disparar.');
-        if (!(await confirmIt(`Disparar ${it.kind === 'funnel' ? 'o funil' : 'o fluxo'} "${it.title}" para ${who}?`))) return $('#spSearch').focus();
+        if (!(await confirmIt(`Disparar ${it.kind === 'funnel' ? 'o funil' : 'a automação'} "${it.title}" para ${who}?`))) return $('#spSearch').focus();
         await api(`/flows/${it.id}/run`, { method: 'POST', body: { contact_id: contact.id } });
-        toast(it.kind === 'funnel' ? 'Funil disparado.' : 'Fluxo disparado.');
+        toast(it.kind === 'funnel' ? 'Funil disparado.' : 'Automação disparada.');
         setTimeout(() => onSent?.(), 1500);
         return close();
       }
       const q = it.reply;
+      if (it.kind === 'flow') {
+        if (!it.steps.length) throw new Error('Este fluxo está vazio. Edite em Respostas rápidas.');
+        if (!(await confirmIt(`Enviar o fluxo ${it.title} (${it.steps.length} mensagens) para ${who}?`))) return $('#spSearch').focus();
+        close();
+        await sendReplyFlow(contact, it.steps, fill);
+        toast('Fluxo enviado.');
+        onSent?.();
+        return;
+      }
       if (it.kind === 'text' && st.field) {
         onInsert?.(q);
         return close();

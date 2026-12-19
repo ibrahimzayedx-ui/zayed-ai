@@ -698,6 +698,15 @@ table.table { width: 100%; border-collapse: collapse; }
 .od-top { border-bottom: 0; padding-bottom: 4px; }
 .od-ck { display: flex; align-items: flex-start; gap: 10px; }
 .od-ck .btn { flex: none; }
+/* Fluxo de atalhos: mensagens que vão juntas */
+.qf-steps { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.qf-steps li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); }
+.qf-steps .qf-empty { justify-content: center; color: var(--muted); font-size: 13px; }
+.qf-n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; font-weight: 800; flex: none; }
+.qf-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.qf-t small { color: var(--muted); }
+.qf-add { display: flex; gap: 8px; }
+.qf-add .select { flex: 1; min-width: 0; }
 .od-ad a { font-weight: 600; color: var(--accent-strong); margin-left: 6px; }
 .od-box { margin: 0 0 6px; padding: 26px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); text-align: center; font-size: 13.5px; }
 .od-ad { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }

@@ -461,7 +461,11 @@ function quickReplyInput(b, current = {}) {
   const body = String(b?.body ?? current.body ?? '').slice(0, 4000);
   let mediaId = b?.media_id !== undefined ? Number(b.media_id) || null : current.media_id ?? null;
   const profileId = b?.profile_id !== undefined ? Number(b.profile_id) || null : current.profile_id ?? null;
-  return { shortcut, body, mediaId, profileId };
+  // Fluxo: lista dos atalhos (texto, imagem, áudio...) mandados de uma vez, na ordem.
+  let steps = current.steps ? String(current.steps) : '';
+  if (b?.steps !== undefined) steps = (Array.isArray(b.steps) ? b.steps : []).map(Number).filter((n) => n > 0).slice(0, 10).join(',');
+  if (steps) mediaId = null;
+  return { shortcut, body: steps ? '' : body, mediaId, profileId, steps };
 }
 
 api.get('/quick-replies', (req, res) => {
@@ -474,8 +478,13 @@ api.get('/quick-replies', (req, res) => {
   );
 });
 
-function checkQuickReply(req, { shortcut, body, mediaId, profileId }, id = 0) {
-  if (!body.trim() && !mediaId) throw fail(400, 'Escreva a mensagem do atalho no campo Conteúdo.');
+function checkQuickReply(req, { shortcut, body, mediaId, profileId, steps }, id = 0) {
+  if (steps) {
+    const ids = steps.split(',').map(Number);
+    if (ids.includes(Number(id))) throw fail(400, 'O fluxo não pode conter ele mesmo.');
+    const ok = db.prepare(`SELECT COUNT(*) n FROM quick_replies WHERE user_id = ? AND steps = '' AND id IN (${ids.map(() => '?').join(',')})`).get(req.user.id, ...ids).n;
+    if (ok !== new Set(ids).size) throw fail(400, 'Algum item do fluxo não existe mais. Escolha os atalhos de novo.');
+  } else if (!body.trim() && !mediaId) throw fail(400, 'Escreva a mensagem do atalho no campo Conteúdo.');
   if (mediaId && !db.prepare('SELECT 1 FROM media WHERE id = ? AND user_id = ?').get(mediaId, req.user.id)) throw fail(400, 'Arquivo não encontrado.');
   if (profileId) ownProfile(req.user.id, profileId);
   if (db.prepare('SELECT 1 FROM quick_replies WHERE user_id = ? AND shortcut = ? AND id != ?').get(req.user.id, shortcut, id)) {
@@ -487,8 +496,8 @@ api.post('/quick-replies', wrap(async (req, res) => {
   const q = quickReplyInput(req.body);
   checkQuickReply(req, q);
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id, profile_id, sort_order) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM quick_replies WHERE user_id = ?))')
-    .run(req.user.id, q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id, req.user.id);
+    .prepare('INSERT INTO quick_replies (user_id, shortcut, body, media_id, profile_id, steps, sort_order) VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM quick_replies WHERE user_id = ?))')
+    .run(req.user.id, q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id, q.steps, req.user.id);
   res.status(201).json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(lastInsertRowid));
 }));
 
@@ -505,13 +514,20 @@ api.patch('/quick-replies/:id', wrap(async (req, res) => {
   if (!cur) throw fail(404, 'Resposta pronta não encontrada.');
   const q = quickReplyInput(req.body, cur);
   checkQuickReply(req, q, cur.id);
-  db.prepare('UPDATE quick_replies SET shortcut = ?, body = ?, media_id = ?, profile_id = ? WHERE id = ?').run(q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id, cur.id);
+  db.prepare('UPDATE quick_replies SET shortcut = ?, body = ?, media_id = ?, profile_id = ?, steps = ? WHERE id = ?').run(q.shortcut, q.body, q.mediaId, q.profileId || defaultProfile(req.user.id).id, q.steps, cur.id);
   res.json(db.prepare('SELECT * FROM quick_replies WHERE id = ?').get(cur.id));
 }));
 
 api.delete('/quick-replies/:id', wrap(async (req, res) => {
   const r = db.prepare('DELETE FROM quick_replies WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
   if (!r.changes) throw fail(404, 'Resposta pronta não encontrada.');
+  // Tira o atalho apagado dos fluxos que o usavam.
+  const gone = String(Number(req.params.id));
+  for (const f of db.prepare("SELECT id, steps FROM quick_replies WHERE user_id = ? AND steps != ''").all(req.user.id)) {
+    const left = f.steps.split(',').filter((x) => x !== gone).join(',');
+    if (!left) db.prepare('DELETE FROM quick_replies WHERE id = ?').run(f.id); // ficou vazio
+    else if (left !== f.steps) db.prepare('UPDATE quick_replies SET steps = ? WHERE id = ?').run(left, f.id);
+  }
   res.json({ ok: true });
 }));
 

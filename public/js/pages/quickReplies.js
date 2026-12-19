@@ -1,10 +1,11 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612182319';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612182319';
+import { api, auth, apiUrl } from '../api.js?v=202612190042';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612190042';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
+  { id: 'flow', label: 'Fluxos', ico: 'flow', exts: [] },
   { id: 'text', label: 'Textos', ico: 'message', exts: [] },
   { id: 'audio', label: 'Áudios', ico: 'mic', pick: 'um áudio', exts: ['.mp3', '.ogg', '.opus', '.m4a', '.wav', '.aac'] },
   { id: 'visual', label: 'Fotos e vídeos', ico: 'file', pick: 'uma foto ou vídeo', exts: ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.mp4', '.mov', '.3gp'] },
@@ -18,7 +19,9 @@ const EXT_MIME = { mp3: 'audio/mpeg', ogg: 'audio/ogg', opus: 'audio/ogg', m4a: 
   xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain', csv: 'text/csv', zip: 'application/zip' };
 const mimeOf = (file) => EXT_MIME[file.name.split('.').pop().toLowerCase()] || file.type || 'application/octet-stream';
 const slug = (v) => String(v).trim().replace(/^\/+/, '').toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9à-ú_-]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+const stepIds = (r) => String(r.steps || '').split(',').map(Number).filter(Boolean);
 const typeOf = (r) => {
+  if (stepIds(r).length) return 'flow';
   if (!r.media_id) return 'text';
   const m = r.media_mime || '';
   if (m.startsWith('audio/')) return 'audio';
@@ -92,12 +95,13 @@ export default {
         return;
       }
       const sub = (r) => {
+        if (typeOf(r) === 'flow') return `${stepIds(r).length} mensagens de uma vez: ${esc(stepIds(r).map((id) => `/${rows.find((x) => x.id === id)?.shortcut || '?'}`).join(' + '))}`;
         const m = r.media_mime || '';
         if (!r.media_id) return esc(r.body.replace(/\s+/g, ' ').slice(0, 110)) + (r.body.length > 110 ? '…' : '');
         const kind = m.startsWith('audio/') ? 'Áudio' : m.startsWith('image/') ? 'Foto' : m.startsWith('video/') ? 'Vídeo' : 'Documento';
         return `${kind} · <span class="qr-file">${esc(r.media_name || '')}</span>`;
       };
-      const ico = (r) => (typeOf(r) === 'audio' ? 'mic' : typeOf(r) === 'text' ? 'message' : 'file');
+      const ico = (r) => (typeOf(r) === 'flow' ? 'flow' : typeOf(r) === 'audio' ? 'mic' : typeOf(r) === 'text' ? 'message' : 'file');
       $('#list').innerHTML = list.map((r) => `
         <div class="qr-item" data-id="${r.id}" ${q ? '' : 'draggable="true"'}>
           ${q ? '' : `<span class="qr-grip" title="Arraste para mudar a ordem">${icon('grip')}</span>`}
@@ -191,6 +195,52 @@ export default {
       render();
     }
 
+    // Fluxo: escolhe os atalhos (texto, foto, áudio...) que vão juntos, na ordem.
+    const kindName = (x) => ({ text: 'Texto', audio: 'Áudio', visual: 'Foto/vídeo', doc: 'Documento' })[typeOf(x)] || '';
+    const flowForm = (r = {}) => {
+      const pool = rows.filter((x) => typeOf(x) !== 'flow');
+      return `
+      <div class="field"><label>Título</label>
+        <input class="input" name="shortcut" value="${esc(r.shortcut || '')}" maxlength="40" placeholder="Ex.: boas-vindas com áudio" autocomplete="off" />
+        <span class="hint" data-slug>No chat você digita <b>/${esc(r.shortcut || 'nome')}</b>.</span></div>
+      <div class="field"><label>Mensagens do fluxo (vão uma atrás da outra)</label>
+        <input type="hidden" name="steps" value="${esc(stepIds(r).join(','))}" />
+        <ol class="qf-steps" data-steps></ol>
+        ${pool.length ? `<div class="qf-add"><select class="select" data-pick>${pool.map((x) => `<option value="${x.id}">${esc(kindName(x))} · /${esc(x.shortcut)}</option>`).join('')}</select>
+          <button type="button" class="btn" data-addstep>${icon('plus')} Adicionar</button></div>
+        <span class="hint">Ex.: um texto e depois um áudio, ou uma foto com texto. Crie antes os atalhos nas outras abas.</span>`
+        : '<span class="hint">Crie primeiro os atalhos de texto, áudio ou foto nas outras abas; depois junte aqui.</span>'}</div>
+      <div class="field"><label>Perfil</label>
+        <select class="select" name="profile_id">${profiles.map((p) => `<option value="${p.id}" ${p.id === (r.profile_id || current()?.id) ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>`;
+    };
+    function bindFlowForm() {
+      const f = document.querySelector('.modal');
+      f.shortcut.oninput = () => (f.querySelector('[data-slug] b').textContent = `/${slug(f.shortcut.value) || 'nome'}`);
+      const ids = () => f.steps.value.split(',').map(Number).filter(Boolean);
+      const draw = () => {
+        f.querySelector('[data-steps]').innerHTML = ids().map((id, i) => {
+          const x = rows.find((y) => y.id === id);
+          return `<li><span class="qf-n">${i + 1}</span><span class="qf-t"><b>/${esc(x?.shortcut || '?')}</b><small>${esc(x ? kindName(x) : 'removido')}</small></span>
+            <button type="button" class="btn btn-sm btn-ghost" data-up="${i}" title="Subir" ${i ? '' : 'disabled'}>${icon('chevUp')}</button>
+            <button type="button" class="btn btn-sm btn-ghost btn-danger" data-rm="${i}" title="Tirar">${icon('x')}</button></li>`;
+        }).join('') || '<li class="qf-empty">Nenhuma mensagem ainda.</li>';
+      };
+      f.addEventListener('click', (e) => {
+        const list = ids();
+        if (e.target.closest('[data-addstep]')) {
+          if (list.length >= 10) return toast('Até 10 mensagens por fluxo.', 'error');
+          list.push(Number(f.querySelector('[data-pick]').value));
+        } else if (e.target.closest('[data-rm]')) list.splice(Number(e.target.closest('[data-rm]').dataset.rm), 1);
+        else if (e.target.closest('[data-up]')) {
+          const i = Number(e.target.closest('[data-up]').dataset.up);
+          [list[i - 1], list[i]] = [list[i], list[i - 1]];
+        } else return;
+        f.steps.value = list.join(',');
+        draw();
+      });
+      draw();
+    }
+
     const form = (r = {}, t = type) => {
       const needsFile = t !== 'text';
       const tp = TYPES.find((x) => x.id === t);
@@ -267,6 +317,25 @@ export default {
 
     function openForm(r) {
       const t = r ? typeOf(r) : type;
+      if (t === 'flow') {
+        const pf = modal({
+          title: r ? 'Editar fluxo' : 'Criar fluxo',
+          body: flowForm(r || {}),
+          confirm: r ? 'Salvar' : 'Adicionar',
+          onConfirm: async (f) => {
+            if (!slug(f.shortcut.value)) { f.shortcut.focus(); throw new Error('Dê um título ao fluxo.'); }
+            const steps = f.steps.value.split(',').map(Number).filter(Boolean);
+            if (steps.length < 2) throw new Error('Junte pelo menos duas mensagens (ex.: um texto e um áudio).');
+            const body = { shortcut: f.shortcut.value, steps, profile_id: Number(f.profile_id.value) };
+            await api(r ? `/quick-replies/${r.id}` : '/quick-replies', { method: r ? 'PATCH' : 'POST', body });
+            profileId = body.profile_id;
+            toast(r ? 'Fluxo salvo.' : 'Fluxo criado.');
+            await load();
+          },
+        });
+        bindFlowForm();
+        return pf;
+      }
       const pending = modal({
         title: r ? 'Editar atalho' : 'Criar atalho',
         body: form(r, t),
