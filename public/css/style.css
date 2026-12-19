@@ -696,6 +696,9 @@ table.table { width: 100%; border-collapse: collapse; }
 .od-row > b { font-weight: 600; word-break: break-word; }
 .od-row a, .od-link { color: var(--accent-strong); word-break: break-all; }
 .od-top { border-bottom: 0; padding-bottom: 4px; }
+.od-ck { display: flex; align-items: flex-start; gap: 10px; }
+.od-ck .btn { flex: none; }
+.od-ad a { font-weight: 600; color: var(--accent-strong); margin-left: 6px; }
 .od-box { margin: 0 0 6px; padding: 26px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); text-align: center; font-size: 13.5px; }
 .od-ad { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
 .od-ad > b { font-weight: 700; }

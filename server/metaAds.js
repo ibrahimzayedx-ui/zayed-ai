@@ -474,10 +474,11 @@ export async function trafficReport(uid, { from, to, prevFrom, prevTo, mod, scop
 }
 
 /** Guarda o anúncio que trouxe o contato (só o primeiro). */
-export function recordAdReferral(userId, contactId, adId, title) {
+export function recordAdReferral(userId, contactId, adId, title, url = '') {
   if (!adId) return;
-  db.prepare("UPDATE contacts SET ad_id = ?, ad_title = ?, ad_at = datetime('now') WHERE id = ? AND user_id = ? AND ad_id IS NULL")
-    .run(String(adId).slice(0, 40), String(title || '').slice(0, 200), contactId, userId);
+  const link = /^https?:\/\//i.test(String(url || '')) ? String(url).slice(0, 600) : null;
+  db.prepare("UPDATE contacts SET ad_id = ?, ad_title = ?, ad_url = ?, ad_at = datetime('now') WHERE id = ? AND user_id = ? AND ad_id IS NULL")
+    .run(String(adId).slice(0, 40), String(title || '').slice(0, 200), link, contactId, userId);
 }
 
 // ---------- rotas ----------

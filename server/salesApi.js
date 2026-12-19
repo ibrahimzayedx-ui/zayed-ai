@@ -233,7 +233,7 @@ salesRouter.get('/metrics/flows/:id', wrap(async (req, res) => {
 }));
 
 // ---------- pedidos ----------
-const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_phone, c.tags AS contact_tags, c.ad_id AS contact_ad_id, c.ad_title AS contact_ad_title, w.name AS webhook_name
+const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_phone, c.tags AS contact_tags, c.ad_id AS contact_ad_id, c.ad_title AS contact_ad_title, c.ad_url AS contact_ad_url, w.name AS webhook_name
   FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id LEFT JOIN webhooks w ON w.id = o.webhook_id`;
 
 salesRouter.get('/orders', (req, res) => {

@@ -227,7 +227,7 @@ async function handleMessage(row, m, profileName) {
     }
   } else text = '[mensagem que o painel ainda não mostra]';
   const contact = upsertWaContact(row.user_id, `${m.from}@c.us`, profileName, m.from, row.id);
-  if (m.referral?.source_type === 'ad') recordAdReferral(row.user_id, contact.id, m.referral.source_id, m.referral.headline);
+  if (m.referral?.source_type === 'ad') recordAdReferral(row.user_id, contact.id, m.referral.source_id, m.referral.headline, m.referral.source_url);
   await receive(row.user_id, contact, text, { mediaId, waMsgId: m.id, quotedWaId: m.context?.id || null });
 }
 

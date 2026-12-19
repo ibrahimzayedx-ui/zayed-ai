@@ -232,6 +232,7 @@ addColumn('orders', 'status_changed_at TEXT'); // quando a situação mudou pela
 // Anúncio que trouxe o contato (clique para o WhatsApp): primeiro toque, para medir leads e vendas por criativo.
 addColumn('contacts', 'ad_id TEXT');
 addColumn('contacts', 'ad_title TEXT');
+addColumn('contacts', 'ad_url TEXT'); // link do anúncio que trouxe o contato
 addColumn('contacts', 'ad_at TEXT');
 addColumn('webhooks', "platform TEXT NOT NULL DEFAULT ''"); // de qual checkout é (escolhido em Integrações)
 // Webhook de entrada da tela Configurações › Webhook (custom = 1): mapeamento, etiquetas e fluxo.

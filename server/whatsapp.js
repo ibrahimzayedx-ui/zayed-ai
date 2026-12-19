@@ -313,7 +313,7 @@ export async function connect(cid, opts = {}) {
         const contact = upsertWaContact(userId, msg.from, msg.sender?.pushname || msg.notifyName, phone, cid);
         // Veio de um anúncio "clique para o WhatsApp": guarda qual anúncio (para o painel de tráfego).
         const ctwa = msg.ctwaContext || msg.referral || null;
-        if (ctwa) recordAdReferral(userId, contact.id, ctwa.sourceId || ctwa.source_id || ctwa.adId, ctwa.title || ctwa.headline);
+        if (ctwa) recordAdReferral(userId, contact.id, ctwa.sourceId || ctwa.source_id || ctwa.adId, ctwa.title || ctwa.headline, ctwa.sourceUrl || ctwa.source_url);
         await receive(userId, contact, text, {
           mediaId,
           waMsgId: idOf(msg.id),

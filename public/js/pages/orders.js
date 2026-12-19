@@ -1,9 +1,9 @@
 // Pedidos: quadro (pipeline) no modelo pagamento na entrega / After Pay. Cada pedido que chega pelo webhook entra no
 // quadro e se move sozinho quando o status muda (aviso do checkout ou rastreio dos Correios). Em cada etapa da entrega
 // há uma mensagem pronta para o cliente (rastreio, saiu para entrega, retirada, cobrança) — com um clique ou automática.
-import { api, query, auth } from '../api.js?v=202612182258';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612182258';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612182258';
+import { api, query, auth } from '../api.js?v=202612182319';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612182319';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612182319';
 
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
@@ -448,14 +448,15 @@ export default {
             ${row('Meio de pagamento', esc(o.payment_method))}
             ${row('Código de rastreio', o.tracking_code ? `<span class="mono">${esc(o.tracking_code)}</span>` : '')}
             ${row('Link do rastreio', o.tracking_url ? `<a href="${esc(o.tracking_url)}" target="_blank" rel="noopener">${esc(o.tracking_url)}</a>` : '')}
-            <div class="od-row od-top"><span>Checkout</span><b></b></div>
-            <div class="od-box">${o.checkout_url
-              ? `<a href="${esc(o.checkout_url)}" target="_blank" rel="noopener" class="od-link">${esc(o.checkout_url)}</a>`
-              : '<i>A plataforma não enviou link para este pedido.</i>'}</div>
+            ${o.checkout_url
+              ? `<div class="od-row"><span>Checkout</span><b class="od-ck"><a href="${esc(o.checkout_url)}" target="_blank" rel="noopener" class="od-link">${esc(o.checkout_url)}</a><button type="button" class="btn btn-sm btn-ghost" data-copyck>${icon('copy')} Copiar</button></b></div>`
+              : '<div class="od-row od-top"><span>Checkout</span><b></b></div><div class="od-box"><i>A plataforma não enviou link para este pedido.</i></div>'}
             ${row('ID da transação', esc(txId))}
             ${row('Status como o gateway mandou', esc(o.gateway_status))}
             ${row('Contato', o.contact_id ? `<a href="/app/conversas/${o.contact_id}" data-link data-go>${esc(o.contact_name || o.customer_name || formatPhone(o.contact_phone))}</a>` : '')}
-            ${ad ? `<div class="od-ad"><span>Anúncio de origem</span><b>${esc(ad)}</b></div>` : ''}
+            <div class="od-ad"><span>Anúncio de origem</span>${ad || o.contact_ad_id
+              ? `<b>${esc(ad || 'Anúncio da Meta')}${o.contact_ad_url ? ` <a href="${esc(o.contact_ad_url)}" target="_blank" rel="noopener">Ver anúncio</a>` : ''}</b>`
+              : '<i class="muted small">Este contato não chegou por um anúncio da Meta.</i>'}</div>
             ${row('Chegou em', dt(o.created_at))}
             ${row('Status mudou em', dt(o.status_changed_at || o.updated_at))}
             ${row('Pago em', o.paid_at ? dt(o.paid_at) : '')}
