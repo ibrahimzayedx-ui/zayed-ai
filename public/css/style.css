@@ -688,6 +688,21 @@ table.table { width: 100%; border-collapse: collapse; }
 .kv { display: flex; justify-content: space-between; gap: 14px; padding: 7px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
 .kv span { color: var(--muted); }
 .kv b { text-align: right; word-break: break-word; }
+/* Detalhes do pedido (igual ao Syndra): rótulo em caixa alta à esquerda, valor à direita dele. */
+.od-sub { margin: -6px 0 10px; }
+.od-list { display: flex; flex-direction: column; margin: 0 0 14px; }
+.od-row { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.od-row > span, .od-ad > span { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.od-row > b { font-weight: 600; word-break: break-word; }
+.od-row a, .od-link { color: var(--accent-strong); word-break: break-all; }
+.od-top { border-bottom: 0; padding-bottom: 4px; }
+.od-box { margin: 0 0 6px; padding: 26px 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); text-align: center; font-size: 13.5px; }
+.od-ad { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.od-ad > b { font-weight: 700; }
+.od-raw { margin-top: 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+.od-raw summary { cursor: pointer; padding: 10px 14px; font-size: 12.5px; color: var(--muted); }
+.od-raw pre { margin: 0; padding: 0 14px 14px; max-height: 280px; overflow: auto; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; }
+@media (max-width: 640px) { .od-row { grid-template-columns: 1fr; gap: 2px; } }
 .modal-extra { display: flex; gap: 8px; justify-content: space-between; margin-bottom: 4px; }
 
 /* webhooks */

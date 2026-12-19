@@ -233,7 +233,7 @@ salesRouter.get('/metrics/flows/:id', wrap(async (req, res) => {
 }));
 
 // ---------- pedidos ----------
-const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_phone, c.tags AS contact_tags, w.name AS webhook_name
+const ORDER_SELECT = `SELECT o.*, c.name AS contact_name, c.phone AS contact_phone, c.tags AS contact_tags, c.ad_id AS contact_ad_id, c.ad_title AS contact_ad_title, w.name AS webhook_name
   FROM orders o LEFT JOIN contacts c ON c.id = o.contact_id LEFT JOIN webhooks w ON w.id = o.webhook_id`;
 
 salesRouter.get('/orders', (req, res) => {
@@ -252,7 +252,11 @@ salesRouter.get('/orders', (req, res) => {
   // Mensagens já mandadas ao cliente em cada etapa (o cartão mostra o que falta mandar).
   const sent = {};
   for (const n of db.prepare('SELECT order_id, stage, auto, sent_at FROM order_notices WHERE user_id = ?').all(req.user.id)) (sent[n.order_id] ||= []).push(n);
-  for (const r of rows) r.notices = sent[r.id] || [];
+  for (const r of rows) {
+    r.notices = sent[r.id] || [];
+    r.has_raw = !!r.raw_body; // o aviso completo vem só ao abrir o pedido (?id=)
+    delete r.raw_body;
+  }
   res.json({ period: p, orders: rows });
 });
 

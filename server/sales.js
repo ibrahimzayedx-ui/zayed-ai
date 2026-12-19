@@ -71,7 +71,7 @@ export function mapStatus(...values) {
     if (/refus|recusad|declin|fail|negad|denied|reprovad|rejeit|rejected/.test(v)) return 'refused';
     if (/cancel|expir|protest|voided/.test(v)) return 'canceled';
     if (/approv|aprovad|paid|pago|paga\b|complet|succe|confirm|settled|conclu/.test(v)) return 'paid';
-    if (/pend|wait|aguard|billet|boleto|process|created|criad|gerad|open|aberta|delayed|analysis|analise|agend|schedul/.test(v)) return 'pending';
+    if (/pend|wait|aguard|billet|boleto|process|created|criad|gerad|open|aberta|delayed|analysis|analise|agend|schedul|after.?pay|pag\w* na entrega|pague na entrega/.test(v)) return 'pending';
     if (deliveryOf(v)) return 'pending';
   }
   return null;
@@ -153,6 +153,7 @@ export function parseOrder(body) {
     .replace(/[^A-Z0-9]/g, '');
   const link = val(['checkout_url', 'checkout_link', 'link_checkout', 'url_checkout', 'payment_url', 'payment_link', 'link_pagamento', 'billet_url', 'boleto_url', 'pix_url', 'trans_url']);
   const plan = val(['plan_name', 'plan.name', 'offer_name', 'plano']);
+  const trackLink = val(['tracking_url', 'tracking_link', 'link_rastreio', 'url_rastreio', 'rastreio_url', 'shipping_tracking_url', 'trans_tracking_url']);
   const method = val(['payment_method', 'payment.type', 'payment_type', 'trans_paymentmethod', 'trans_payment', 'forma_pagamento', 'method']);
   let externalId = val(['order_id', 'purchase.transaction', 'transaction', 'trans_cod', 'trans_key', 'transaction_id', 'sale_code', 'order_ref', 'order_code', 'code', 'id']);
   if (!externalId) {
@@ -173,6 +174,8 @@ export function parseOrder(body) {
     plan: String(plan && plan !== product ? plan : '').slice(0, 120),
     checkout_url: /^https?:\/\//i.test(String(link || '')) ? String(link).slice(0, 600) : '',
     tracking_code: validCode(code) ? code : '',
+    tracking_url: /^https?:\/\//i.test(String(trackLink || '')) ? String(trackLink).slice(0, 600) : '',
+    gateway_status: String(rawStatus ?? event ?? '').slice(0, 80),
     delivery: deliveryOf(event, rawStatus),
     // Rastreio do anúncio: as plataformas mandam utm_* (às vezes dentro de "tracking"); src/sck viram campanha/conteúdo.
     utm_source: String(val(['utm_source', 'tracking.utm_source']) || '').slice(0, 200),
@@ -232,6 +235,9 @@ export function upsertOrder(userId, data) {
          utm_source = COALESCE(NULLIF(?, ''), utm_source), utm_medium = COALESCE(NULLIF(?, ''), utm_medium),
          utm_campaign = COALESCE(NULLIF(?, ''), utm_campaign), utm_content = COALESCE(NULLIF(?, ''), utm_content),
          utm_term = COALESCE(NULLIF(?, ''), utm_term),
+         gateway_status = COALESCE(NULLIF(?, ''), gateway_status), tracking_url = COALESCE(NULLIF(?, ''), tracking_url),
+         raw_body = COALESCE(NULLIF(?, ''), raw_body),
+         status_changed_at = CASE WHEN status_changed_at IS NULL OR ? != ? THEN datetime('now') ELSE status_changed_at END,
          paid_at = CASE WHEN ? = 'paid' AND paid_at IS NULL THEN datetime('now') ELSE paid_at END
        WHERE id = ?`
     ).run(
@@ -252,6 +258,11 @@ export function upsertOrder(userId, data) {
       data.utm_campaign || '',
       data.utm_content || '',
       data.utm_term || '',
+      data.gateway_status || '',
+      data.tracking_url || '',
+      data.raw_body || '',
+      next,
+      cur.status,
       next,
       cur.id
     );
@@ -263,8 +274,9 @@ export function upsertOrder(userId, data) {
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO orders (user_id, contact_id, webhook_id, source, external_id, status, amount_cents, currency, product,
-         customer_name, customer_email, customer_phone, payment_method, plan, checkout_url, utm_source, utm_medium, utm_campaign, utm_content, utm_term, paid_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'paid' THEN datetime('now') END)`
+         customer_name, customer_email, customer_phone, payment_method, plan, checkout_url, utm_source, utm_medium, utm_campaign, utm_content, utm_term,
+         gateway_status, tracking_url, raw_body, status_changed_at, paid_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), CASE WHEN ? = 'paid' THEN datetime('now') END)`
     )
     .run(
       userId,
@@ -287,6 +299,9 @@ export function upsertOrder(userId, data) {
       data.utm_campaign || '',
       data.utm_content || '',
       data.utm_term || '',
+      data.gateway_status || '',
+      data.tracking_url || '',
+      data.raw_body || '',
       status
     );
   applyDelivery(lastInsertRowid, data);
@@ -335,6 +350,7 @@ export async function processWebhook(webhook, body, { dryRun = false } = {}) {
     source: parsed.platform || 'webhook',
     contact_id: contact?.id,
     webhook_id: webhook.id,
+    raw_body: JSON.stringify(body ?? {}).slice(0, 20000),
   });
 
   // Regras do webhook: só quando a situação muda (o checkout pode repetir o mesmo aviso).

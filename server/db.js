@@ -225,6 +225,10 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_exec_contact ON flow_executions (contact
 addColumn('messages', 'transcript TEXT'); // texto do áudio (botão "Transcrever áudio")
 addColumn('orders', "plan TEXT NOT NULL DEFAULT ''"); // plano/oferta (ex.: 4 Meses)
 addColumn('orders', "checkout_url TEXT NOT NULL DEFAULT ''"); // link de pagamento do cliente (já preenchido)
+addColumn('orders', "gateway_status TEXT NOT NULL DEFAULT ''"); // situação escrita como o checkout mandou (ex.: After Pay)
+addColumn('orders', "tracking_url TEXT NOT NULL DEFAULT ''"); // link do rastreio que o checkout mandou
+addColumn('orders', "raw_body TEXT NOT NULL DEFAULT ''"); // último aviso do webhook, como chegou
+addColumn('orders', 'status_changed_at TEXT'); // quando a situação mudou pela última vez
 // Anúncio que trouxe o contato (clique para o WhatsApp): primeiro toque, para medir leads e vendas por criativo.
 addColumn('contacts', 'ad_id TEXT');
 addColumn('contacts', 'ad_title TEXT');

@@ -1,9 +1,9 @@
 // Pedidos: quadro (pipeline) no modelo pagamento na entrega / After Pay. Cada pedido que chega pelo webhook entra no
 // quadro e se move sozinho quando o status muda (aviso do checkout ou rastreio dos Correios). Em cada etapa da entrega
 // há uma mensagem pronta para o cliente (rastreio, saiu para entrega, retirada, cobrança) — com um clique ou automática.
-import { api, query, auth } from '../api.js?v=202612182245';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612182245';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612182245';
+import { api, query, auth } from '../api.js?v=202612182258';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612182258';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612182258';
 
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');
@@ -411,7 +411,22 @@ export default {
     async function openOrder(id) {
       const o = orders.find((x) => x.id === id);
       if (!o) return;
-      const row = (k, v) => (v ? `<div class="kv"><span>${k}</span><b>${v}</b></div>` : '');
+      // O aviso completo do webhook só vem ao abrir o pedido.
+      if (o.has_raw && o.raw_body === undefined) {
+        try {
+          const full = (await api(`/orders?id=${o.id}`)).orders?.[0];
+          if (full) o.raw_body = full.raw_body || '';
+        } catch {}
+      }
+      const row = (k, v) => (v ? `<div class="od-row"><span>${k}</span><b>${v}</b></div>` : '');
+      let raw = '';
+      try {
+        raw = o.raw_body ? JSON.stringify(JSON.parse(o.raw_body), null, 2) : '';
+      } catch {
+        raw = o.raw_body || '';
+      }
+      const ad = o.contact_ad_title || o.utm_campaign || o.utm_content || '';
+      const txId = o.external_id && !/^(m[0-9a-z]{6,}|h_[0-9a-f]+)$/.test(o.external_id) ? o.external_id : '';
       const col = bucket(o);
       const steps = STAGES.map((s) => {
         const sent = (o.notices || []).find((n) => n.stage === s.key);
@@ -422,20 +437,29 @@ export default {
       }).join('');
       const action = await new Promise((resolve) => {
         modal({
-          title: `${o.external_id && !/^m[0-9a-z]{6,}$/.test(o.external_id) ? o.external_id : `Pedido #${o.id}`} · ${COLS.find((c) => c.key === col)?.label}`,
+          title: (o.customer_name || o.contact_name || `Pedido #${o.id}`).toUpperCase(),
           wide: true,
-          body: `<div class="kv-list">
+          body: `<div class="od-sub muted small">${esc(COLS.find((c) => c.key === col)?.label || '')} · ${esc(ORDER_STATUS.find((s) => s.key === o.status)?.label || o.status)}${o.webhook_name ? ` · ${esc(sourceLabel(o.source))} (${esc(o.webhook_name)})` : ''}</div>
+          <div class="od-list">
             ${row('Valor', money(o.amount_cents, o.currency))}
             ${row('Produto', esc([o.product, o.plan].filter(Boolean).join(' - ')))}
-            ${row('Situação do pagamento', esc(ORDER_STATUS.find((s) => s.key === o.status)?.label || o.status))}
-            ${row('Cliente', esc(o.customer_name || o.contact_name || ''))}
-            ${row('WhatsApp', esc(formatPhone(o.customer_phone)))}
+            ${row('Telefone', esc(o.customer_phone || o.contact_phone || ''))}
             ${row('E-mail', esc(o.customer_email))}
-            ${row('Pagamento', esc(o.payment_method))}
-            ${row('Origem', esc(sourceLabel(o.source)) + (o.webhook_name ? ` · ${esc(o.webhook_name)}` : ''))}
-            ${row('Criado', dt(o.created_at))}
-            ${row('Atualizado', dt(o.updated_at))}
+            ${row('Meio de pagamento', esc(o.payment_method))}
+            ${row('Código de rastreio', o.tracking_code ? `<span class="mono">${esc(o.tracking_code)}</span>` : '')}
+            ${row('Link do rastreio', o.tracking_url ? `<a href="${esc(o.tracking_url)}" target="_blank" rel="noopener">${esc(o.tracking_url)}</a>` : '')}
+            <div class="od-row od-top"><span>Checkout</span><b></b></div>
+            <div class="od-box">${o.checkout_url
+              ? `<a href="${esc(o.checkout_url)}" target="_blank" rel="noopener" class="od-link">${esc(o.checkout_url)}</a>`
+              : '<i>A plataforma não enviou link para este pedido.</i>'}</div>
+            ${row('ID da transação', esc(txId))}
+            ${row('Status como o gateway mandou', esc(o.gateway_status))}
+            ${row('Contato', o.contact_id ? `<a href="/app/conversas/${o.contact_id}" data-link data-go>${esc(o.contact_name || o.customer_name || formatPhone(o.contact_phone))}</a>` : '')}
+            ${ad ? `<div class="od-ad"><span>Anúncio de origem</span><b>${esc(ad)}</b></div>` : ''}
+            ${row('Chegou em', dt(o.created_at))}
+            ${row('Status mudou em', dt(o.status_changed_at || o.updated_at))}
             ${row('Pago em', o.paid_at ? dt(o.paid_at) : '')}
+            ${raw ? `<details class="od-raw"><summary>Ver o que o webhook mandou</summary><pre>${esc(raw)}</pre></details>` : ''}
           </div>
           <div class="pb-actions">
             ${o.checkout_url ? `<button type="button" class="btn btn-sm" data-copyck>${icon('copy')} Copiar checkout</button><a class="btn btn-sm btn-ghost" href="${esc(o.checkout_url)}" target="_blank" rel="noopener">${icon('external')} Abrir checkout</a>` : ''}
