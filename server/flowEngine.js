@@ -125,18 +125,25 @@ function activeFlows(userId) {
 
 /** Há automação ligada que responde neste número? (para mostrar "Robô atendendo" nas conversas). */
 export function botCovers(userId, connectionId) {
+  const cn = connectionId ? db.prepare('SELECT paused, default_flow_id FROM connections WHERE id = ?').get(connectionId) : null;
+  if (cn?.paused) return false; // robô desligado no número (Conexões)
   if (connectionId && db.prepare('SELECT 1 FROM ai_brains WHERE connection_id = ? AND enabled = 1').get(connectionId)) return true;
+  const off = cn?.default_flow_id === 0; // "Nenhum fluxo" em Fluxos padrão: só os fluxos deste número contam
   return activeFlows(userId).some((f) => {
     const st = startNode(parseGraph(f));
-    return st && trigger(st) !== 'manual' && (!Number(st.data?.connection_id) || !connectionId || Number(st.data.connection_id) === connectionId);
+    const fc = Number(st?.data?.connection_id) || 0;
+    return st && trigger(st) !== 'manual' && (off ? fc === connectionId : !fc || !connectionId || fc === connectionId);
   });
 }
 
 function pickFlow(userId, text, { exactOnly = false, isNew = false, connectionId = null } = {}) {
   // Um fluxo pode responder só em um dos números (start.data.connection_id) ou em todos.
+  const off = connectionId && db.prepare('SELECT default_flow_id FROM connections WHERE id = ? AND user_id = ?').get(connectionId, userId)?.default_flow_id === 0;
   const flows = activeFlows(userId)
     .map((f) => ({ flow: f, start: startNode(parseGraph(f)) }))
-    .filter((x) => x.start && (!Number(x.start.data?.connection_id) || !connectionId || Number(x.start.data.connection_id) === connectionId));
+    .filter((x) => x.start && (!Number(x.start.data?.connection_id) || !connectionId || Number(x.start.data.connection_id) === connectionId))
+    // Número com "Nenhum fluxo" (Fluxos padrão): os fluxos de "todos os números" não respondem nele, só palavras-chave.
+    .filter((x) => !off || trigger(x.start) === 'keyword' || Number(x.start.data?.connection_id) === connectionId);
   const byKeyword = flows.filter((x) => trigger(x.start) === 'keyword');
   if (exactOnly) return byKeyword.find((x) => keywordsOf(x.start).includes(normalize(text)))?.flow || null;
   if (isNew) {
@@ -592,7 +599,9 @@ async function onDue(run) {
   if (!current || current.due_at !== run.due_at) return; // já mudou enquanto esperava na fila
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(run.contact_id);
   const flow = db.prepare('SELECT * FROM flows WHERE id = ? AND archived = 0').get(run.flow_id);
-  if (!contact || !flow || contact.bot_paused || (!flow.active && !run.is_test)) return endRun(run.contact_id);
+  const cn = contact?.connection_id && !run.is_test ? db.prepare('SELECT paused FROM connections WHERE id = ?').get(contact.connection_id) : null;
+  // Robô desligado no número (Conexões) depois que o fluxo começou: a espera não continua.
+  if (!contact || !flow || contact.bot_paused || cn?.paused || (!flow.active && !run.is_test)) return endRun(run.contact_id);
   if (!run.is_test && !planActive(run.user_id)) return endRun(run.contact_id); // plano vencido: robô parado
   if (!run.is_test && !planAllows(run.user_id, 'flows')) return endRun(run.contact_id); // plano sem fluxos
 
@@ -630,7 +639,8 @@ function teamTook(w, contact) {
 /** O tempo do Chamar atendente venceu e ninguém respondeu: a Zayed AI avisa o cliente e passa a tirar as dúvidas. */
 async function handoffDue(w) {
   const contact = db.prepare('SELECT * FROM contacts WHERE id = ?').get(w.contact_id);
-  if (teamTook(w, contact) || !aiReady(w.user_id, contact, w.connection_id) || (!contact.is_test && !planActive(w.user_id))) {
+  const paused = contact?.connection_id && db.prepare('SELECT paused FROM connections WHERE id = ?').get(contact.connection_id)?.paused;
+  if (teamTook(w, contact) || paused || !aiReady(w.user_id, contact, w.connection_id) || (!contact.is_test && !planActive(w.user_id))) {
     db.prepare('DELETE FROM handoff_waits WHERE contact_id = ?').run(w.contact_id);
     return;
   }

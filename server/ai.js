@@ -539,14 +539,21 @@ async function openQuestion(userId, contact, question, brain) {
   if (phone.length >= 10) {
     try {
       const admin = await adminContact(userId, contact.connection_id, phone);
-      const who = contact.name || formatPhoneBr(contact.phone);
-      const text = `🤖 *Dúvida da IA* · cliente ${who}\n\n${question}${lastIn ? `\n\n_O cliente escreveu: "${lastIn.slice(0, 300)}"_` : ''}\n\n👉 *Responda esta mensagem* (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo a resposta.`;
-      const m = await sendToContact(userId, admin.id, text, 'ai');
-      db.prepare('UPDATE ai_questions SET notify_contact_id = ?, notify_msg_id = ? WHERE id = ?').run(admin.id, m?.id || null, lastInsertRowid);
+      await askAdmin(userId, admin, db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(lastInsertRowid));
     } catch (e) {
       console.warn('[ia] aviso da dúvida:', e.message);
     }
   }
+}
+
+/** Manda uma dúvida no WhatsApp do administrador e guarda a mensagem (para reconhecer a resposta citada). */
+async function askAdmin(userId, admin, q) {
+  const c = q.contact_id && getContact(userId, q.contact_id);
+  const who = c ? c.name || formatPhoneBr(c.phone) : 'sem nome';
+  const said = String(q.client_text || '').slice(0, 300);
+  const text = `🤖 *Dúvida da IA* · cliente ${who}\n\n${q.question}${said ? `\n\n_O cliente escreveu: "${said}"_` : ''}\n\n👉 *Responda esta mensagem* (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo a resposta.`;
+  const m = await sendToContact(userId, admin.id, text, 'ai');
+  db.prepare('UPDATE ai_questions SET notify_contact_id = ?, notify_msg_id = ? WHERE id = ?').run(admin.id, m?.id || null, q.id);
 }
 
 /**
@@ -565,7 +572,10 @@ async function adminContact(userId, cid, phone, { hello = false } = {}) {
   db.prepare('UPDATE ai_brains SET notify_contact_id = ? WHERE connection_id = ?').run(c.id, cid);
   if (hello) {
     const biz = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'seu negócio';
-    await sendToContact(userId, c.id, `👋 Olá! Aqui é o agente inteligente do atendimento de *${biz}*.\n\nA partir de agora, quando eu não souber responder um cliente, vou te perguntar por aqui. É só responder a mensagem da dúvida (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo para as próximas vezes. 😉`, 'ai');
+    // Dúvidas que já estavam esperando (aba Dúvidas): a IA já tira com o administrador.
+    const pending = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND connection_id = ? AND status = 'open' AND notify_contact_id IS NULL ORDER BY id LIMIT 10").all(userId, cid);
+    await sendToContact(userId, c.id, `👋 Olá! Aqui é o agente inteligente do atendimento de *${biz}*.\n\nA partir de agora, quando eu não souber responder um cliente, vou te perguntar por aqui. É só responder a mensagem da dúvida (texto, foto, documento ou áudio) que eu passo para o cliente e aprendo para as próximas vezes. 😉${pending.length ? `\n\nJá tenho ${pending.length === 1 ? '1 dúvida esperando' : `${pending.length} dúvidas esperando`}. Vou mandar agora: responda cada uma citando a mensagem dela.` : ''}`, 'ai');
+    for (const q of pending) await askAdmin(userId, getContact(userId, c.id), q).catch((e) => console.warn('[ia] dúvida antiga:', e.message));
   }
   return getContact(userId, c.id);
 }

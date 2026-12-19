@@ -798,7 +798,8 @@ api.put('/flow-defaults/:connectionId', wrap(async (req, res) => {
       activated = true;
     }
   }
-  db.prepare('UPDATE connections SET default_flow_id = ? WHERE id = ?').run(flowId, conn.id);
+  // "Nenhum fluxo" fica gravado como 0: o número fica sem automação de propósito (o padrão de "todos os números" não cobre).
+  db.prepare('UPDATE connections SET default_flow_id = ? WHERE id = ?').run(flowId || 0, conn.id);
   res.json({ ok: true, activated });
 }));
 
@@ -836,7 +837,7 @@ function ensureConnFlows(userId) {
       if (pick) {
         if (own && own.id !== pick.id) removeBlank(userId, own.id);
         own = pick;
-        db.prepare('UPDATE connections SET own_flow_auto = NULL, default_flow_id = ? WHERE id = ?').run(pick.id, c.id);
+        db.prepare('UPDATE connections SET own_flow_auto = NULL, default_flow_id = CASE WHEN default_flow_id = 0 THEN 0 ELSE ? END WHERE id = ?').run(pick.id, c.id);
         row.own_flow_auto = null;
       }
     }
@@ -985,6 +986,8 @@ api.put('/flows/:id', wrap(async (req, res) => {
   const was = flowConn(f.graph);
   const now = flowConn(graph);
   if (was !== now && !archived) assignToNumber(req.user.id, f.id, was, now);
+  // Ativou um fluxo deste número que estava com "Nenhum fluxo": o número volta a ter automação.
+  if (active && !f.active && now) db.prepare('UPDATE connections SET default_flow_id = NULL WHERE id = ? AND user_id = ? AND default_flow_id = 0').run(now, req.user.id);
   res.json(getFlow(req.user.id, f.id));
 }));
 

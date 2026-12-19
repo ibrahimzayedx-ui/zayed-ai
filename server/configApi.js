@@ -79,7 +79,9 @@ configRouter.get('/alerts', (req, res) => {
       return st && st.data?.trigger !== 'manual' && (!fc || fc === cid);
     });
   const alerts = [];
-  const noFlow = conns.filter((c) => c.status === 'connected' && !c.paused && !covers(c.id));
+  // Número com "Nenhum fluxo" escolhido de propósito (Fluxos padrão) não gera o aviso.
+  const offIds = new Set(db.prepare('SELECT id FROM connections WHERE user_id = ? AND default_flow_id = 0').all(req.user.id).map((r) => r.id));
+  const noFlow = conns.filter((c) => c.status === 'connected' && !c.paused && !offIds.has(c.id) && !covers(c.id));
   if (noFlow.length) {
     alerts.push({
       id: `noflow-${noFlow.map((c) => c.id).join('-')}`, level: 'warn', action: 'Escolher fluxo', href: '/app/automacoes/padrao',

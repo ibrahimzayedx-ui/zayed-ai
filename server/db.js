@@ -384,7 +384,7 @@ addColumn('connections', 'own_flow_auto TEXT'); // último nome automático dado
 // Produtos: cada produto é um espaço completo (números, automações, conversas...) ligado à conta principal (parent_id),
 // que paga o plano. A sessão guarda qual produto está aberto naquele aparelho.
 addColumn('users', 'parent_id INTEGER');
-addColumn('sessions', 'product_id INTEGER'); // já ganhou a automação própria (não recria se apagarem) // fluxo padrão deste número (Automações › Fluxos padrão)
+// (a coluna product_id de sessions é criada depois da tabela sessions, mais abaixo) // já ganhou a automação própria (não recria se apagarem) // fluxo padrão deste número (Automações › Fluxos padrão)
 addColumn('users', 'ref_code TEXT');
 addColumn('users', 'referred_by INTEGER');
 // Programa de parceiros: a pessoa pede para participar e o administrador aprova (só então o link vale).
@@ -425,6 +425,7 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+addColumn('sessions', 'product_id INTEGER'); // qual produto está aberto naquele aparelho
 
 
 // Limpeza: avisos técnicos do WhatsApp que entraram como mensagem antes do filtro (ex.: "[e2e_notification]").
