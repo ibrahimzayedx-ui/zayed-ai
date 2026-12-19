@@ -750,9 +750,44 @@ api.put('/flow-defaults/:connectionId', wrap(async (req, res) => {
   res.json({ ok: true, activated });
 }));
 
+/** Nome da automação de um número, como "Gustavo (1416)". */
+const connFlowName = (c) => {
+  const d = String(c.phone || '').replace(/\D/g, '');
+  return `${String(c.name || 'Número').trim().slice(0, 60)}${d.length >= 4 ? ` (${d.slice(-4)})` : ''}`;
+};
+
+/** Cada número conectado ganha a sua automação (uma vez só), na pasta "Automação". Nasce como rascunho
+ *  para não mudar quem já responde; ao ativar, ela vira o fluxo padrão daquele número. */
+function ensureConnFlows(userId) {
+  try { requireFeature(userId, 'flows'); } catch { return; }
+  const conns = wa.listConnections(userId);
+  const flows = db.prepare('SELECT id, name, graph FROM flows WHERE user_id = ? AND archived = 0').all(userId);
+  const connOf = (g) => Number(JSON.parse(g).nodes.find((n) => n.type === 'start')?.data?.connection_id) || 0;
+  for (const c of conns) {
+    const row = db.prepare('SELECT flow_seeded FROM connections WHERE id = ?').get(c.id);
+    const mine = flows.find((f) => connOf(f.graph) === c.id);
+    if (mine) {
+      // O telefone só aparece depois de conectar: completa o "(1234)" no nome que ainda está sem.
+      if (mine.name === String(c.name || '').trim() && connFlowName(c) !== mine.name) db.prepare('UPDATE flows SET name = ? WHERE id = ?').run(connFlowName(c), mine.id);
+      if (!row?.flow_seeded) db.prepare('UPDATE connections SET flow_seeded = 1 WHERE id = ?').run(c.id);
+      continue;
+    }
+    if (row?.flow_seeded) continue;
+    const g = starterGraph();
+    g.nodes[0].data.connection_id = c.id;
+    insertFlow(userId, connFlowName(c), g, 'Automação');
+    db.prepare('UPDATE connections SET flow_seeded = 1 WHERE id = ?').run(c.id);
+  }
+}
+
 api.get('/flows', (req, res) => {
+  ensureConnFlows(req.user.id);
+  const status = Object.fromEntries(wa.listConnections(req.user.id).map((c) => [c.id, c.status]));
   const rows = db.prepare('SELECT * FROM flows WHERE user_id = ? ORDER BY position, updated_at DESC, id DESC').all(req.user.id);
-  res.json(rows.map(flowSummary));
+  res.json(rows.map((f) => {
+    const s = flowSummary(f);
+    return { ...s, conn_status: s.connection_id ? status[s.connection_id] || 'removed' : null };
+  }));
 });
 
 /** Nova ordem da lista (arrastar e soltar). */

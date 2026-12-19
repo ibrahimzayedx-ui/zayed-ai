@@ -2230,3 +2230,8 @@ a.brand-home:hover { opacity: .85; text-decoration: none; }
 .ft-x { background: none; border: 0; color: var(--faint); cursor: pointer; padding: 0; }
 .ft-x svg { width: 14px; height: 14px; }
 @keyframes ftIn { from { opacity: 0; transform: translateY(-8px); } }
+
+/* Automações: ícone verde quando o número da automação está conectado */
+.fp-item .fp-ic { display: inline-flex; flex-shrink: 0; }
+.fp-item .fp-ic.conn-on { color: #22c55e; }
+.fp-item .fp-ic.conn-off { color: var(--muted, #8a94a6); opacity: .7; }

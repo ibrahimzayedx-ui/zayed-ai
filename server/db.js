@@ -371,7 +371,8 @@ export function getSecret() {
 addColumn('connections', 'color TEXT');
 addColumn('connections', 'paused INTEGER NOT NULL DEFAULT 0'); // robô desligado neste número
 addColumn('connections', 'connected_at TEXT');
-addColumn('connections', 'default_flow_id INTEGER'); // fluxo padrão deste número (Automações › Fluxos padrão)
+addColumn('connections', 'default_flow_id INTEGER');
+addColumn('connections', 'flow_seeded INTEGER NOT NULL DEFAULT 0'); // já ganhou a automação própria (não recria se apagarem) // fluxo padrão deste número (Automações › Fluxos padrão)
 addColumn('users', 'ref_code TEXT');
 addColumn('users', 'referred_by INTEGER');
 // Programa de parceiros: a pessoa pede para participar e o administrador aprova (só então o link vale).

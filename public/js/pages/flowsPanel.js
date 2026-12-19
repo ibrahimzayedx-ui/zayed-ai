@@ -1,9 +1,9 @@
 // Painel de automações (coluna ao lado do menu): busca, adicionar, importar, fluxos padrão e pastas.
 // Usado na lista de automações e no editor, como nos dois prints.
-import { api } from '../api.js?v=202612182021';
-import { icon, esc, toast, modal } from '../ui.js?v=202612182021';
-import { locale } from '../i18n.js?v=202612182021';
-import { canUse } from '../plan.js?v=202612182021';
+import { api } from '../api.js?v=202612182108';
+import { icon, esc, toast, modal } from '../ui.js?v=202612182108';
+import { locale } from '../i18n.js?v=202612182108';
+import { canUse } from '../plan.js?v=202612182108';
 
 const KEY = 'zayed_flow_panel';
 const prefs = () => {
@@ -147,7 +147,7 @@ export function mountPanel(el, { ctx, activeId = null, onFilter, onChange, defau
               <button class="fp-folder" data-folder="${esc(g)}"><span>${esc(g)}</span>${icon(closed ? 'chevRight' : 'chevDown')}</button>
               ${closed ? '' : items.map((f) => `
                 <a class="fp-item ${f.id === activeId ? 'active' : ''}" href="/app/automacoes/${f.id}" data-link title="${esc(f.name)}">
-                  ${icon('flow')}<span class="nm">${esc(f.name)}</span>
+                  <span class="fp-ic ${f.conn_status ? (f.conn_status === 'connected' ? 'conn-on' : 'conn-off') : ''}" title="${f.conn_status ? (f.conn_status === 'connected' ? 'Número conectado' : 'Número desconectado') : 'Responde em todos os números'}">${icon('flow')}</span><span class="nm">${esc(f.name)}</span>
                   ${f.is_default ? `<span class="fp-star" title="Fluxo padrão">${icon('star')}</span>` : ''}
                   <button class="fp-toggle ${f.active ? 'on' : ''}" data-toggle="${f.id}" title="${f.active ? 'Ativa: clique para pausar' : 'Rascunho: clique para ativar'}">${icon('power')}</button>
                 </a>`).join('')}
