@@ -1,8 +1,8 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612221000';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221000';
-import { locale } from '../i18n.js?v=202612221000';
-import { canUse } from '../plan.js?v=202612221000';
+import { api, auth, apiUrl } from '../api.js?v=202612221251';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221251';
+import { locale } from '../i18n.js?v=202612221251';
+import { canUse } from '../plan.js?v=202612221251';
 
 const LABEL = { female: 'Feminina', male: 'Masculina', neutral: 'Neutra', young: 'jovem', 'middle aged': 'adulta', middle_aged: 'adulta', old: 'madura', brazilian: 'brasileiro', portuguese: 'português', american: 'americano', british: 'britânico' };
 const tr = (x) => LABEL[String(x || '').toLowerCase()] || x;
@@ -325,11 +325,12 @@ export default {
         if (e.target.closest('[data-play]')) {
           const b = e.target.closest('[data-play]');
           b.disabled = true;
-          b.innerHTML = '<span class="spinner sm"></span> Gerando…';
+          b.innerHTML = '<span class="spinner sm"></span> Gerando… (até 1 min)';
           const r = await fetch(apiUrl(`/api/voices/${v.id}/preview`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `Olá! Aqui é ${v.name}. Esta é uma amostra da minha voz no Zayed AI.` }) });
           b.disabled = false;
           b.innerHTML = `${icon('play')} Ouvir`;
-          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar a amostra.');
+          // Sem mensagem do sistema = o site cortou a espera (o motor estava ligando). O áudio fica pronto no servidor.
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'O motor de voz estava desligado e demorou para ligar. Ele já está ligando: espere uns segundos e clique em Ouvir de novo.');
           audio?.pause();
           audio = new Audio(URL.createObjectURL(await r.blob()));
           audio.play();

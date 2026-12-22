@@ -121,6 +121,13 @@ async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf()) {
   console.warn('[voz] Zayed Voz', p, r.status, msg);
   throw fail(r.status >= 500 ? 502 : 422, `O Zayed Voz recusou: ${msg || `erro ${r.status}`}`);
 }
+/** Acorda o motor do Zayed Voz (na Modal ele desliga parado e leva ~1 min para ligar), no máximo 1 vez a cada 4 min. */
+let zvWarmAt = 0;
+export function zvWarm() {
+  if (!zvUrlOf() || !zvKeyOf() || Date.now() - zvWarmAt < 4 * 60 * 1000) return;
+  zvWarmAt = Date.now();
+  zayedvoz('/api/warm/motor', { method: 'POST' }).catch(() => {});
+}
 /** Clona no Zayed Voz (usa a maior gravação). Devolve o id da voz lá. */
 async function zvClone(userId, name, files) {
   const m = [...files].sort((a, b) => b.size - a.size)[0];
@@ -402,6 +409,7 @@ async function voiceLibrary() {
 }
 
 voiceRouter.get('/voices', (req, res) => {
+  zvWarm(); // enquanto a pessoa olha a tela, o motor já liga para o "Ouvir" e o "Gerar áudio"
   const key = keyOf();
   const sup = isSuper(req.user) && req.member.id === req.user.id;
   const cp = cloneProvider();

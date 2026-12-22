@@ -9,7 +9,7 @@ import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, setService, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
-import { synthesize, transcribeMessage } from './voice.js';
+import { synthesize, transcribeMessage, zvWarm } from './voice.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -480,6 +480,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     creditsOut(userId);
     return false;
   }
+  if (brain.voice_id) zvWarm(); // liga o motor de voz enquanto transcreve e pensa na resposta
   const heardAudio = await hearAudios(userId, contact.id);
   let r;
   try {
