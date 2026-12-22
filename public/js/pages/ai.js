@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612221256';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612221256';
-import { openAiReport } from '../aiReport.js?v=202612221256';
+import { api, auth, query } from '../api.js?v=202612221442';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612221442';
+import { openAiReport } from '../aiReport.js?v=202612221442';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');

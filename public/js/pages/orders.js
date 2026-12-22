@@ -1,9 +1,9 @@
 // Pedidos: quadro (pipeline) no modelo pagamento na entrega / After Pay. Cada pedido que chega pelo webhook entra no
 // quadro e se move sozinho quando o status muda (aviso do checkout ou rastreio dos Correios). Em cada etapa da entrega
 // há uma mensagem pronta para o cliente (rastreio, saiu para entrega, retirada, cobrança) — com um clique ou automática.
-import { api, query, auth } from '../api.js?v=202612221256';
-import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612221256';
-import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612221256';
+import { api, query, auth } from '../api.js?v=202612221442';
+import { icon, esc, timeLabel, formatPhone, toast, modal, confirmDialog } from '../ui.js?v=202612221442';
+import { money, ORDER_STATUS, sourceLabel } from '../charts.js?v=202612221442';
 
 // Só o dono da plataforma ativa o rastreio (Administração › Ajustes): para ele, o aviso já leva até lá.
 const activate = () => (auth.user?.is_super ? ` <a href="/app/admin?aba=ajustes" data-link class="trk-activate"><b>Ativar o rastreio agora</b></a>` : ' Fale com o suporte.');

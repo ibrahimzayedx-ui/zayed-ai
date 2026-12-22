@@ -1,8 +1,26 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612221256';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221256';
-import { locale } from '../i18n.js?v=202612221256';
-import { canUse } from '../plan.js?v=202612221256';
+import { api, auth, apiUrl } from '../api.js?v=202612221442';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221442';
+import { locale } from '../i18n.js?v=202612221442';
+import { canUse } from '../plan.js?v=202612221442';
+
+/**
+ * Porcentagem no botão enquanto espera. O servidor não informa o progresso real, então é uma estimativa:
+ * sobe rápido no começo, desacelera até 95% e só chega a 100% quando termina.
+ * prog(true) mostra 100% por um instante; prog(false) só para o contador (erro).
+ */
+function progress(btn, label, secs) {
+  const t0 = Date.now();
+  const draw = (p) => (btn.innerHTML = `<span class="spinner sm"></span> ${label} ${p}%`);
+  draw(0);
+  const timer = setInterval(() => draw(Math.min(95, Math.round(95 * (1 - Math.exp(-(Date.now() - t0) / 1000 / secs))))), 250);
+  return (ok) => {
+    clearInterval(timer);
+    if (!ok) return;
+    draw(100);
+    return new Promise((r) => setTimeout(r, 400));
+  };
+}
 
 /** Gera o áudio pelo servidor e devolve o arquivo. Enquanto o servidor responde 202 (ainda gerando), pergunta de novo. */
 async function voiceAudio(id, text) {
@@ -248,16 +266,21 @@ export default {
         if (!f.name.value.trim()) throw new Error('Dê um nome para a voz.');
         if (!f.consent.checked) throw new Error('Confirme que você tem autorização para clonar esta voz.');
         $('#go').disabled = true;
-        $('#go').innerHTML = `<span class="spinner sm"></span> Enviando gravações…`;
-        const ids = [];
-        for (const file of files) {
-          const r = await fetch(apiUrl(`/api/media?hidden=1&name=${encodeURIComponent(file.name)}`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type }, body: file });
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error || 'Falha ao enviar a gravação.');
-          ids.push(j.id);
+        const prog = progress($('#go'), `Clonando ${state.clone_provider === 'zayedvoz' ? 'no' : 'na'} ${esc(state.clone_provider_name || 'ElevenLabs')}…`, 20);
+        let nv;
+        try {
+          const ids = [];
+          for (const file of files) {
+            const r = await fetch(apiUrl(`/api/media?hidden=1&name=${encodeURIComponent(file.name)}`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type }, body: file });
+            const j = await r.json();
+            if (!r.ok) throw new Error(j.error || 'Falha ao enviar a gravação.');
+            ids.push(j.id);
+          }
+          nv = await api('/voices', { method: 'POST', body: { name: f.name.value, media_ids: ids } });
+          await prog(true);
+        } finally {
+          prog(false);
         }
-        $('#go').innerHTML = `<span class="spinner sm"></span> Clonando ${state.clone_provider === 'zayedvoz' ? 'no' : 'na'} ${esc(state.clone_provider_name || 'ElevenLabs')}…`;
-        const nv = await api('/voices', { method: 'POST', body: { name: f.name.value, media_ids: ids } });
         state.pickVoice = nv?.id; // já deixa a voz nova escolhida em "Gerar áudio com a voz"
         toast('Voz clonada! Digite um texto em "Gerar áudio com a voz" para ouvir.');
         files = [];
@@ -336,11 +359,13 @@ export default {
         if (e.target.closest('[data-play]')) {
           const b = e.target.closest('[data-play]');
           b.disabled = true;
-          b.innerHTML = '<span class="spinner sm"></span> Gerando… (até 1 min)';
+          const prog = progress(b, 'Gerando…', 15);
           let blob;
           try {
             blob = await voiceAudio(v.id, `Olá! Aqui é ${v.name}. Esta é uma amostra da minha voz no Zayed AI.`);
+            await prog(true);
           } finally {
+            prog(false);
             b.disabled = false;
             b.innerHTML = `${icon('play')} Ouvir`;
           }
@@ -380,9 +405,10 @@ export default {
       if (!sp.voice.value) { al.textContent = 'Clone ou escolha uma voz primeiro.'; al.hidden = false; return; }
       if (!text) { al.textContent = 'Digite o texto que a voz vai falar.'; al.hidden = false; return; }
       btn.disabled = true;
-      btn.innerHTML = '<span class="spinner sm"></span> Gerando… (o primeiro áudio pode levar alguns minutos)';
+      const prog = progress(btn, 'Gerando…', 12 + text.length / 30);
       try {
         const url = URL.createObjectURL(await voiceAudio(sp.voice.value, text));
+        await prog(true);
         audio?.pause();
         const el = $('#speakAudio');
         el.src = url;
@@ -394,6 +420,7 @@ export default {
         al.textContent = err.message;
         al.hidden = false;
       } finally {
+        prog(false);
         btn.disabled = false;
         btn.innerHTML = `${icon('sparkle')} Gerar áudio`;
       }

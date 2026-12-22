@@ -1,8 +1,8 @@
 // Respostas rápidas: atalhos ("/atalho" no chat) organizados em perfis (um por produto, por exemplo).
 // Cada perfil pode ser compartilhado por link e importado em outra conta.
-import { api, auth, apiUrl } from '../api.js?v=202612221256';
-import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612221256';
-import { parseSteps, flowSteps, stepLabel } from '../sendPicker.js?v=202612221256';
+import { api, auth, apiUrl } from '../api.js?v=202612221442';
+import { icon, esc, toast, modal, confirmDialog } from '../ui.js?v=202612221442';
+import { parseSteps, flowSteps, stepLabel } from '../sendPicker.js?v=202612221442';
 
 const VARS = ['nome', 'primeiro_nome', 'telefone'];
 const TYPES = [
