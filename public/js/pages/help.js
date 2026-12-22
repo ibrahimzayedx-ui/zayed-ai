@@ -1,5 +1,5 @@
 // Ajuda: perguntas frequentes com busca e atalhos para as telas certas.
-import { icon, esc } from '../ui.js?v=202612221454';
+import { icon, esc } from '../ui.js?v=202612222023';
 
 const FAQ = [
   ['Primeiros passos', 'Como conecto meu WhatsApp?', 'Vá em <b>Configurações › Conexões</b>, clique em <b>Conectar número</b> e leia o QR Code com o celular (WhatsApp › Aparelhos conectados › Conectar um aparelho).', '/app/configuracoes/conexoes'],
@@ -21,7 +21,8 @@ const FAQ = [
 export default {
   mount(root) {
     root.innerHTML = `<div class="page help">
-      <div class="page-head"><div><h1>Ajuda</h1><p>Respostas rápidas para as dúvidas mais comuns.</p></div></div>
+      <div class="page-head"><div><h1>Ajuda</h1><p>Respostas rápidas para as dúvidas mais comuns.</p></div>
+        <button type="button" class="btn btn-primary" id="tour">${icon('sparkle')} Fazer o tour pelo sistema</button></div>
       <div class="search help-search">${icon('search')}<input class="input" id="q" placeholder="Busque por uma dúvida (ex.: QR Code, estrela, atendente)" /></div>
       <div id="faq"></div>
       <div class="card card-pad help-contact">${icon('question')}<div><b>Não achou?</b><div class="muted small">Fale com quem cuida do seu Zayed AI. Conte o que tentou fazer e em qual tela.</div></div></div>
@@ -38,6 +39,7 @@ export default {
         : '<p class="muted">Nada encontrado. Tente outra palavra.</p>';
     };
     root.querySelector('#q').oninput = (e) => draw(e.target.value);
+    root.querySelector('#tour').onclick = () => dispatchEvent(new Event('zayed:tour'));
     draw();
   },
 };

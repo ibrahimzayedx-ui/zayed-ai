@@ -2399,3 +2399,20 @@ button.dd-item { width: 100%; background: none; border: 0; font: inherit; color:
 .way-warn b { display: block; margin-bottom: 3px; font-size: 13px; }
 .way-warn span { color: var(--muted); }
 @media (max-width: 760px) { .way-grid { grid-template-columns: 1fr; } }
+
+/* ---------- Tour guiado (js/tour.js) ---------- */
+.tour { position: fixed; inset: 0; z-index: 500; }
+.tour-block { position: absolute; inset: 0; transition: background 0.25s ease; }
+.tour.no-spot .tour-block { background: rgba(2, 6, 18, 0.66); }
+.tour-spot { position: fixed; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(2, 6, 18, 0.66), 0 0 0 2px var(--accent-strong), 0 0 24px 4px rgba(59, 130, 246, 0.55); transition: all 0.25s ease; pointer-events: none; }
+.tour-card { position: fixed; width: min(340px, calc(100vw - 24px)); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px 14px; color: var(--text); transition: left 0.25s ease, top 0.25s ease; }
+.tour-card h3 { margin: 4px 0 6px; font-size: 16px; }
+.tour-card p { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; line-height: 1.5; }
+.tour-card p b { color: var(--text); }
+.tour-top { display: flex; align-items: center; justify-content: space-between; }
+.tour-count { font-size: 12px; color: var(--faint); font-weight: 600; }
+.tour-bar { height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin-bottom: 12px; }
+.tour-bar span { display: block; height: 100%; background: var(--accent-grad); transition: width 0.25s ease; }
+.tour-actions { display: flex; align-items: center; gap: 6px; }
+.tour-actions .grow { flex: 1; }
+@media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card, .tour-bar span { transition: none; } }
