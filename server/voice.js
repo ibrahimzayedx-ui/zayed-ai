@@ -119,7 +119,8 @@ async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf()) {
   try { msg = (await r.json()).error || ''; } catch {}
   if (r.status === 401) throw fail(400, 'O Zayed Voz não aceitou a chave. Gere uma chave nova em Zayed Voz › Minha conta e ligue de novo.');
   console.warn('[voz] Zayed Voz', p, r.status, msg);
-  throw fail(r.status >= 500 ? 502 : 422, `O Zayed Voz recusou: ${msg || `erro ${r.status}`}`);
+  // 422 e não 502: a Cloudflare troca respostas 502 pela página "Bad gateway" dela e a mensagem real some.
+  throw fail(422, `O Zayed Voz recusou: ${msg || `erro ${r.status}`}`);
 }
 /** Acorda o motor do Zayed Voz (na Modal ele desliga parado e leva ~1 min para ligar), no máximo 1 vez a cada 4 min. */
 let zvWarmAt = 0;
@@ -269,7 +270,7 @@ async function eleven(userId, p, init = {}, key = keyOf()) {
   if (r.status === 401) throw fail(400, 'A chave da ElevenLabs não foi aceita. Confira se copiou a chave inteira.');
   if (/quota|credits|character/i.test(msg)) throw fail(402, 'Acabaram os créditos da sua conta na ElevenLabs.');
   if (/voice_limit|can_not_use_instant|subscription/i.test(msg) || r.status === 403) throw fail(402, `Seu plano da ElevenLabs não permite isso: ${msg || 'clonagem de voz exige um plano pago lá'}.`);
-  throw fail(r.status >= 500 ? 502 : 400, `A ElevenLabs recusou: ${msg || `erro ${r.status}`}`);
+  throw fail(r.status >= 500 ? 422 : 400, `A ElevenLabs recusou: ${msg || `erro ${r.status}`}`);
 }
 
 /** Gera o áudio (MP3) do texto e guarda na biblioteca como arquivo escondido. Reaproveita textos repetidos. */

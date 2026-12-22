@@ -97,7 +97,7 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
   try {
     return { out: JSON.parse(text), usd };
   } catch {
-    throw Object.assign(fail(502, 'A IA devolveu uma resposta incompleta. Tente de novo.'), { usd });
+    throw Object.assign(fail(422, 'A IA devolveu uma resposta incompleta. Tente de novo.'), { usd });
   }
 }
 
