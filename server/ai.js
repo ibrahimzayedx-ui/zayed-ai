@@ -675,6 +675,9 @@ async function adminReply(userId, contact, text, { mediaId = null, quotedId = nu
     });
     if (quoted && !mine.includes(quoted)) mine = [quoted, ...mine];
   }
+  // O administrador também é o cliente da dúvida (ex.: testando com o próprio número): só vale como resposta se citar
+  // a mensagem da dúvida; senão é uma mensagem de cliente normal e a IA responde.
+  mine = mine.filter((x) => x.contact_id !== contact.id || x === quoted);
   if (!mine.length) return false;
   // Respondeu citando uma dúvida: é essa. Senão, a mais recente.
   const q = quoted || (quotedId && mine.find((x) => x.notify_msg_id === quotedId)) || mine[0];
@@ -702,7 +705,7 @@ async function adminReply(userId, contact, text, { mediaId = null, quotedId = nu
   try {
     if (media) {
       const kind = String(media.mime || '');
-      await sendMediaToContact(userId, client.id, media.id, { caption: /^audio\//.test(kind) ? '' : caption, asVoice: /^audio\//.test(kind), source: 'manual' });
+      await sendMediaToContact(userId, client.id, media.id, { caption: /^audio\//.test(kind) ? '' : caption, asVoice: /^audio\//.test(kind), source: 'ai' });
       const what = /^image\//.test(kind) ? 'uma imagem' : /^video\//.test(kind) ? 'um vídeo' : /^audio\//.test(kind) ? 'um áudio' : `o arquivo ${media.name || ''}`.trim();
       await answerQuestion(userId, userId, q.id, `[A equipe mandou ${what} para o cliente]${caption ? ` ${caption}` : ''}`, { silent: true, learn: !!caption });
     } else {
@@ -748,7 +751,7 @@ async function answerQuestion(userId, memberId, id, answer, { silent = false, le
   if (!sent) {
     // A IA não conseguiu escrever (sem créditos, falha, ou não quis responder): a resposta da equipe vai como está.
     console.warn(`[ia] dúvida ${q.id}: IA não respondeu, mandando a resposta da equipe direto ao cliente`);
-    await sendToContact(userId, contact.id, a, 'manual', { sentBy: memberId || null });
+    await sendToContact(userId, contact.id, a, 'ai', { sentBy: memberId || null });
   }
 }
 
