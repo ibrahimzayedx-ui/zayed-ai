@@ -7,7 +7,7 @@ import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
-import { getContact, sendToContact, sendMediaToContact, upsertWaContact, setService, autoAssign, addContactEvent, setInboundHook } from './chat.js';
+import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, zvWarm } from './voice.js';
 
@@ -396,7 +396,7 @@ Escolha a ação:
 - "responder": a base tem a informação. Coloque a mensagem para o cliente em "resposta" e deixe "duvida" vazia.
 - "perguntar_atendente": falta uma informação para responder (preço que não está na base, disponibilidade, algo novo ou que você não tem certeza). Em "resposta" escreva uma mensagem curta dizendo ao cliente que vai confirmar e já retorna. Em "duvida" escreva a pergunta objetiva para o atendente (ex.: "Qual o preço do bronzeamento a jato com hidratação?").
 - Pedido de tabela de preços, lista de produtos ou valores que estão na base (de varejo/cliente final, ou de atacado quando as regras deixarem): é "responder". Mande você mesmo a tabela, sem esperar nem chamar a equipe, mesmo que ninguém da equipe tenha assumido a conversa.
-- "transferir": o cliente pede para falar com uma pessoa, reclama, tem um problema com pedido ou pagamento, ou o assunto exige um humano. Em "resposta" avise que um atendente vai continuar a conversa. "duvida" vazia.
+- "transferir": o cliente pede para falar com uma pessoa, reclama, tem um problema com pedido ou pagamento, ou o assunto exige um humano. Em "resposta" avise que chamou alguém da equipe e que, enquanto isso, você continua ajudando no que puder. "duvida" vazia. Se a equipe já foi chamada nesta conversa, não chame de novo: siga ajudando com "responder".
 ${brain.instructions?.trim() ? `\nORIENTAÇÕES DO DONO DO NEGÓCIO (siga sempre):\n${brain.instructions.trim()}\n` : ''}
 ${extraInfo}
 BASE DE CONHECIMENTO:
@@ -513,9 +513,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
   } else if (out.acao === 'transferir') {
-    setService(userId, contact.id, 'take');
-    autoAssign(userId, contact.id);
-    addContactEvent(userId, contact.id, 'ai_handoff', 'A IA passou a conversa para a equipe');
+    await callTeam(userId, contact, brain);
   }
 }
 
@@ -569,6 +567,26 @@ export async function aiFlowReply(userId, contact, { connectionId = null, instru
     await openQuestion(userId, contact, String(out.duvida).trim(), brain).catch((e) => console.error('[ia] dúvida no fluxo:', e.message));
   }
   return { ok: true, acao: out.acao };
+}
+
+/**
+ * O cliente quer falar com uma pessoa: a IA chama a equipe, mas continua atendendo. O robô só para quando
+ * alguém clica em "Assumir" na conversa. Chama no máximo 1 vez a cada 30 min por conversa.
+ */
+async function callTeam(userId, contact, brain) {
+  const recent = db.prepare("SELECT 1 FROM contact_events WHERE contact_id = ? AND kind = 'ai_handoff' AND created_at > datetime('now', '-30 minutes')").get(contact.id);
+  if (recent) return;
+  autoAssign(userId, contact.id);
+  addContactEvent(userId, contact.id, 'ai_handoff', 'A IA chamou a equipe e continua atendendo até alguém assumir');
+  const phone = String(brain.notify_phone || '').replace(/\D/g, '');
+  if (phone.length < 10) return;
+  try {
+    const admin = await adminContact(userId, contact.connection_id, phone);
+    const said = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(contact.id)?.body || '';
+    await sendToContact(userId, admin.id, `🙋 *Cliente pedindo atendente* · ${contact.name || formatPhoneBr(contact.phone)}${said ? `\n\n_O cliente escreveu: "${String(said).slice(0, 300)}"_` : ''}\n\nA IA continua respondendo até alguém abrir a conversa no Chat ao vivo e clicar em *Assumir*.`, 'ai');
+  } catch (e) {
+    console.warn('[ia] aviso de atendente:', e.message);
+  }
 }
 
 async function openQuestion(userId, contact, question, brain) {
