@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612221251';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612221251';
-import { dispatchFlow } from '../dispatch.js?v=202612221251';
-import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612221251';
-import { openAiReport } from '../aiReport.js?v=202612221251';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612221251';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612221256';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612221256';
+import { dispatchFlow } from '../dispatch.js?v=202612221256';
+import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612221256';
+import { openAiReport } from '../aiReport.js?v=202612221256';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612221256';
 
 const TABS = [
   ['all', 'Todas'],
@@ -1032,7 +1032,10 @@ export default {
         onConfirm: async (f) => {
           const text = fillVars(f.text.value, c).trim();
           if (!text) throw new Error('Escreva o que a voz vai falar.');
-          const { media_id } = await api(`/voices/${f.voice.value}/say`, { method: 'POST', body: { text } });
+          let r = { pending: true };
+          for (let i = 0; r.pending && i < 40; i++) r = await api(`/voices/${f.voice.value}/say`, { method: 'POST', body: { text } }); // 202 = ainda gerando
+          if (r.pending) throw new Error('O áudio está demorando demais. Tente de novo em instantes.');
+          const { media_id } = r;
           await api(`/chats/${c.id}/media`, { method: 'POST', body: { media_id, as_voice: true } });
           if ($('#text')) $('#text').value = '';
           toast('Áudio enviado.');

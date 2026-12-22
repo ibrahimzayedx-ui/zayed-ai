@@ -1,8 +1,19 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612221251';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221251';
-import { locale } from '../i18n.js?v=202612221251';
-import { canUse } from '../plan.js?v=202612221251';
+import { api, auth, apiUrl } from '../api.js?v=202612221256';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221256';
+import { locale } from '../i18n.js?v=202612221256';
+import { canUse } from '../plan.js?v=202612221256';
+
+/** Gera o áudio pelo servidor e devolve o arquivo. Enquanto o servidor responde 202 (ainda gerando), pergunta de novo. */
+async function voiceAudio(id, text) {
+  for (let i = 0; i < 40; i++) {
+    const r = await fetch(apiUrl(`/api/voices/${id}/preview`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (r.status === 202) continue; // o servidor segura cada pedido uns segundos, então não precisa esperar aqui
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'A conexão caiu enquanto o áudio era gerado. Clique de novo: ele continua sendo feito no servidor.');
+    return r.blob();
+  }
+  throw new Error('O áudio está demorando demais. Tente de novo em instantes.');
+}
 
 const LABEL = { female: 'Feminina', male: 'Masculina', neutral: 'Neutra', young: 'jovem', 'middle aged': 'adulta', middle_aged: 'adulta', old: 'madura', brazilian: 'brasileiro', portuguese: 'português', american: 'americano', british: 'britânico' };
 const tr = (x) => LABEL[String(x || '').toLowerCase()] || x;
@@ -326,13 +337,15 @@ export default {
           const b = e.target.closest('[data-play]');
           b.disabled = true;
           b.innerHTML = '<span class="spinner sm"></span> Gerando… (até 1 min)';
-          const r = await fetch(apiUrl(`/api/voices/${v.id}/preview`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text: `Olá! Aqui é ${v.name}. Esta é uma amostra da minha voz no Zayed AI.` }) });
-          b.disabled = false;
-          b.innerHTML = `${icon('play')} Ouvir`;
-          // Sem mensagem do sistema = o site cortou a espera (o motor estava ligando). O áudio fica pronto no servidor.
-          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'O motor de voz estava desligado e demorou para ligar. Ele já está ligando: espere uns segundos e clique em Ouvir de novo.');
+          let blob;
+          try {
+            blob = await voiceAudio(v.id, `Olá! Aqui é ${v.name}. Esta é uma amostra da minha voz no Zayed AI.`);
+          } finally {
+            b.disabled = false;
+            b.innerHTML = `${icon('play')} Ouvir`;
+          }
           audio?.pause();
-          audio = new Audio(URL.createObjectURL(await r.blob()));
+          audio = new Audio(URL.createObjectURL(blob));
           audio.play();
         } else if (e.target.closest('[data-ren]')) {
           modal({
@@ -369,9 +382,7 @@ export default {
       btn.disabled = true;
       btn.innerHTML = '<span class="spinner sm"></span> Gerando… (o primeiro áudio pode levar alguns minutos)';
       try {
-        const r = await fetch(apiUrl(`/api/voices/${sp.voice.value}/preview`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Não consegui gerar o áudio.');
-        const url = URL.createObjectURL(await r.blob());
+        const url = URL.createObjectURL(await voiceAudio(sp.voice.value, text));
         audio?.pause();
         const el = $('#speakAudio');
         el.src = url;

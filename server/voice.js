@@ -567,14 +567,34 @@ voiceRouter.delete('/voices/:id', adminOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-/** Gera o áudio de um texto para mandar no chat (a equipe também pode). Devolve o id do arquivo. */
+// Pedidos do navegador passam pela ponte PHP e pela Cloudflare, que cortam esperas longas (motor ligando, texto grande).
+// O áudio é gerado em segundo plano; cada pedido espera no máximo WAIT_MS e devolve 202 se ainda não ficou pronto,
+// e a tela pergunta de novo (o mesmo texto cai no mesmo trabalho, sem gerar duas vezes).
+const WAIT_MS = 15000;
+const jobs = new Map();
+async function synthesizeWait(userId, voiceId, text) {
+  const k = `${userId}|${voiceId}|${text}`;
+  let p = jobs.get(k);
+  if (!p) {
+    p = synthesize(userId, voiceId, text);
+    jobs.set(k, p);
+    // pronto: guarda 2 min para quem ainda vai perguntar; erro: some logo para o próximo clique tentar de novo
+    p.then(() => setTimeout(() => jobs.delete(k), 120000), () => setTimeout(() => jobs.delete(k), 15000));
+  }
+  return Promise.race([p, new Promise((r) => setTimeout(r, WAIT_MS, null))]);
+}
+
+/** Gera o áudio de um texto para mandar no chat (a equipe também pode). Devolve o id do arquivo (ou pending). */
 voiceRouter.post('/voices/:id/say', wrap(async (req, res) => {
-  res.json({ media_id: await synthesize(req.user.id, Number(req.params.id), String(req.body?.text || '').slice(0, 1000)) });
+  const mediaId = await synthesizeWait(req.user.id, Number(req.params.id), String(req.body?.text || '').slice(0, 1000));
+  if (!mediaId) return res.status(202).json({ pending: true });
+  res.json({ media_id: mediaId });
 }));
 
 /** Ouvir um exemplo: gera o áudio e devolve o MP3. */
 voiceRouter.post('/voices/:id/preview', adminOnly, wrap(async (req, res) => {
-  const mediaId = await synthesize(req.user.id, Number(req.params.id), req.body?.text || 'Olá! Tudo bem? Esta é uma amostra da minha voz no Zayed AI.');
+  const mediaId = await synthesizeWait(req.user.id, Number(req.params.id), String(req.body?.text || 'Olá! Tudo bem? Esta é uma amostra da minha voz no Zayed AI.').slice(0, 5000));
+  if (!mediaId) return res.status(202).json({ pending: true });
   const m = db.prepare('SELECT * FROM media WHERE id = ?').get(mediaId);
   res.set('Content-Type', 'audio/mpeg');
   res.sendFile(path.join(MEDIA_DIR, m.file));

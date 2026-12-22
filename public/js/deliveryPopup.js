@@ -1,7 +1,7 @@
 // Pop-up mostrado a cada entrada no painel (administradores): como está a entrega de cada cliente que ainda não pagou.
-import { api, auth } from './api.js?v=202612221251';
-import { icon, esc, timeLabel, modal } from './ui.js?v=202612221251';
-import { money } from './charts.js?v=202612221251';
+import { api, auth } from './api.js?v=202612221256';
+import { icon, esc, timeLabel, modal } from './ui.js?v=202612221256';
+import { money } from './charts.js?v=202612221256';
 
 const KEY = 'zayed_delivery_popup';
 const ORDER = [
