@@ -9,6 +9,7 @@ import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, setService, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
+import { synthesize, transcribeMessage } from './voice.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -101,7 +102,8 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
 }
 
 // Depois de cada leitura: o relatório do que a IA aprendeu (mostrado na tela) e o fluxo criado na Automação.
-for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER']]) {
+// voice_id: voz do Zayed Voz usada para responder em áudio quando o cliente manda áudio (vazio = responde em texto).
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER']]) {
   if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
 }
 
@@ -404,13 +406,13 @@ ${brain.knowledge?.trim() || '(ainda vazia: use "perguntar_atendente" para qualq
 /** Histórico recente no formato da conversa com o Claude (cliente = user, negócio = assistant). */
 function historyOf(contactId, extra = null) {
   const rows = db
-    .prepare('SELECT direction, body FROM messages WHERE contact_id = ? AND COALESCE(deleted, 0) = 0 ORDER BY id DESC LIMIT 40')
+    .prepare('SELECT direction, body, transcript FROM messages WHERE contact_id = ? AND COALESCE(deleted, 0) = 0 ORDER BY id DESC LIMIT 40')
     .all(contactId)
     .reverse();
   const out = [];
   for (const r of rows) {
     const role = r.direction === 'in' ? 'user' : 'assistant';
-    const text = unsign(r.body).slice(0, 2000);
+    const text = (r.transcript ? `[áudio do cliente, transcrito]: ${r.transcript}` : unsign(r.body)).slice(0, 2000);
     if (out.length && out[out.length - 1].role === role) out[out.length - 1].content += `\n${text}`;
     else out.push({ role, content: text });
   }
@@ -427,6 +429,38 @@ async function decide(userId, brain, contactId, extra = null) {
   if (!messages.length || messages[messages.length - 1].role !== 'user') return null; // já foi respondido
   const info = await cnpjContext(userId, contactId).catch((e) => (console.warn('[ia] cnpj:', e.message), ''));
   return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
+}
+
+/** Transcreve os áudios do cliente que ainda não foram respondidos. Devolve true se a última mensagem dele é um áudio. */
+async function hearAudios(userId, contactId) {
+  const rows = db
+    .prepare(
+      `SELECT m.id, m.transcript FROM messages m JOIN media md ON md.id = m.media_id
+        WHERE m.contact_id = ? AND m.direction = 'in' AND md.mime LIKE 'audio/%'
+          AND m.id > COALESCE((SELECT MAX(id) FROM messages WHERE contact_id = ? AND direction = 'out'), 0)
+        ORDER BY m.id`
+    )
+    .all(contactId, contactId);
+  for (const r of rows) if (!r.transcript) await transcribeMessage(userId, contactId, r.id).catch((e) => console.warn('[ia] transcrever áudio:', e.message));
+  const last = db.prepare("SELECT id FROM messages WHERE contact_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(contactId);
+  return !!rows.length && rows[rows.length - 1].id === last?.id;
+}
+
+// shortcut: respostas longas (tabelas, listas) vão em texto; áudio só até este tamanho.
+const VOICE_MAX_CHARS = 700;
+/** Manda a resposta da IA como mensagem de voz com a voz escolhida. Se não der, manda em texto. */
+async function sendReply(userId, contactId, text, voiceId) {
+  const spoken = text.replace(/[*_~`]/g, '').trim();
+  if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS) {
+    try {
+      const mediaId = await synthesize(userId, Number(voiceId), spoken);
+      await sendMediaToContact(userId, contactId, mediaId, { caption: '', asVoice: true, source: 'ai' });
+      return;
+    } catch (e) {
+      console.warn('[ia] responder em áudio:', e.message);
+    }
+  }
+  await sendToContact(userId, contactId, text, 'ai');
 }
 
 /** Avisa uma vez quando os créditos da IA acabam. */
@@ -446,6 +480,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     creditsOut(userId);
     return false;
   }
+  const heardAudio = await hearAudios(userId, contact.id);
   let r;
   try {
     r = await decide(userId, brain, contact.id, extra);
@@ -463,7 +498,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     await sendToContact(userId, contact.id, text, 'ai');
     return true;
   }
-  if (text) await sendToContact(userId, contact.id, text, 'ai');
+  if (text) await sendReply(userId, contact.id, text, heardAudio ? brain.voice_id : null);
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
   } else if (out.acao === 'transferir') {
@@ -853,7 +888,7 @@ function brainOut(userId, conn) {
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
-    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone,
+    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: b.voice_id || null,
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
     report: (() => {
@@ -877,6 +912,7 @@ aiRouter.get('/ai/brains', (req, res) => {
     learn_max: platform().ai_learn_max,
     ...aiState(req.user.id),
     brains: conns.map((c) => brainOut(req.user.id, c)),
+    voices: db.prepare('SELECT id, name FROM voices WHERE user_id = ? ORDER BY id DESC').all(req.user.id),
   });
 });
 
@@ -901,6 +937,11 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     greeted = true;
   }
   const val = (k, max) => (body[k] !== undefined ? String(body[k]).slice(0, max) : b[k]);
+  if (body.voice_id !== undefined) {
+    const vid = Number(body.voice_id) || null;
+    if (vid && !db.prepare('SELECT 1 FROM voices WHERE id = ? AND user_id = ?').get(vid, req.user.id)) throw fail(404, 'Essa voz não existe mais. Escolha outra.');
+    db.prepare('UPDATE ai_brains SET voice_id = ? WHERE connection_id = ?').run(vid, conn.id);
+  }
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
     body.enabled !== undefined ? (body.enabled ? 1 : 0) : b.enabled,
     val('knowledge', MAX_KNOWLEDGE),

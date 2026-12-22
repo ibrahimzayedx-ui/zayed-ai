@@ -1,9 +1,9 @@
 // Editor visual de automações: blocos arrastáveis ligados por setas, com teste ao vivo.
-import { api, auth, apiUrl } from '../api.js?v=202612190123';
-import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612190123';
-import { mountPanel } from './flowsPanel.js?v=202612190123';
-import { openAiReport } from '../aiReport.js?v=202612190123';
-import { canUse } from '../plan.js?v=202612190123';
+import { api, auth, apiUrl } from '../api.js?v=202612220900';
+import { icon, esc, clock, toast, confirmDialog, formatPhone } from '../ui.js?v=202612220900';
+import { mountPanel } from './flowsPanel.js?v=202612220900';
+import { openAiReport } from '../aiReport.js?v=202612220900';
+import { canUse } from '../plan.js?v=202612220900';
 
 const DEFS = {
   start: { label: 'Início', icon: 'target', desc: 'Define quando este fluxo começa.' },
