@@ -620,7 +620,17 @@ export async function transcribeMessage(userId, contactId, messageId) {
   canSpend(userId, sttTokens(md.size / 2000), 'a transcrição de áudio', { needVoice: false });
   let text;
   let seconds;
-  if (FAKE()) {
+  if (zvOn()) {
+    // Zayed Voz ligado: transcreve no nosso motor (Whisper), sem ElevenLabs.
+    if (ZV_FAKE()) text = 'Transcrição de teste: olá, eu queria saber se o produto funciona mesmo e quanto tempo demora para chegar.';
+    else {
+      zvWarm();
+      const j = await (await zayedvoz('/api/stt?language=pt', { method: 'POST', headers: { 'Content-Type': md.mime }, body: fs.readFileSync(file) })).json();
+      text = String(j.text || '').trim();
+      seconds = Math.round(Number(j.seconds) || 0);
+    }
+    seconds = Math.max(1, seconds || Math.round(md.size / 2000));
+  } else if (FAKE()) {
     text = 'Transcrição de teste: olá, eu queria saber se o produto funciona mesmo e quanto tempo demora para chegar.';
     seconds = Math.max(3, Math.round(md.size / 2000));
   } else {

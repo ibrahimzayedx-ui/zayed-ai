@@ -448,10 +448,18 @@ async function hearAudios(userId, contactId) {
 
 // shortcut: respostas longas (tabelas, listas) vão em texto; áudio só até este tamanho.
 const VOICE_MAX_CHARS = 700;
-/** Manda a resposta da IA como mensagem de voz com a voz escolhida. Se não der, manda em texto. */
+/** A última resposta da IA nesta conversa foi um áudio? (para intercalar áudio e texto) */
+const lastAiWasVoice = (contactId) =>
+  !!db
+    .prepare(
+      `SELECT 1 FROM messages m JOIN media md ON md.id = m.media_id
+        WHERE m.id = (SELECT MAX(id) FROM messages WHERE contact_id = ? AND direction = 'out' AND source = 'ai') AND md.mime LIKE 'audio/%'`
+    )
+    .get(contactId);
+/** Manda a resposta da IA como mensagem de voz com a voz escolhida, intercalando com texto. Se não der, manda em texto. */
 async function sendReply(userId, contactId, text, voiceId) {
   const spoken = text.replace(/[*_~`]/g, '').trim();
-  if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS) {
+  if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS && !lastAiWasVoice(contactId)) {
     try {
       const mediaId = await synthesize(userId, Number(voiceId), spoken);
       await sendMediaToContact(userId, contactId, mediaId, { caption: '', asVoice: true, source: 'ai' });
