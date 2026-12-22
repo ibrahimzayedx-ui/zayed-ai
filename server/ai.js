@@ -504,7 +504,9 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   if (answer) {
     // Resposta da equipe: só a mensagem para o cliente (sem nova dúvida nem transferência).
     if (!text || out.acao !== 'responder') return false;
-    await sendToContact(userId, contact.id, text, 'ai');
+    // Cliente vinha falando por áudio: a resposta pode ir na voz clonada (seguindo o intercalar de áudio e texto).
+    const lastIn = db.prepare("SELECT md.mime FROM messages m LEFT JOIN media md ON md.id = m.media_id WHERE m.contact_id = ? AND m.direction = 'in' ORDER BY m.id DESC LIMIT 1").get(contact.id);
+    await sendReply(userId, contact.id, text, /^audio\//.test(lastIn?.mime || '') ? brain.voice_id : null);
     return true;
   }
   if (text) await sendReply(userId, contact.id, text, heardAudio ? brain.voice_id : null);
@@ -661,9 +663,24 @@ async function adminReply(userId, contact, text, { mediaId = null, quotedId = nu
   console.log(`[ia] resposta do administrador para a dúvida ${q.id}${mediaId ? ' (arquivo)' : ''}`);
   const client = q.contact_id && getContact(userId, q.contact_id);
   if (!client) return false;
-  const media = mediaId ? db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId) : null;
+  let media = mediaId ? db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId) : null;
   // Texto da mensagem sem o rótulo de arquivo ("[imagem]", "[documento: x.pdf]") que o sistema põe nas mídias.
-  const caption = media ? String(text || '').replace(/^\[[^\]]*\]\n?/, '').trim() : String(text || '').trim();
+  let caption = media ? String(text || '').replace(/^\[[^\]]*\]\n?/, '').trim() : String(text || '').trim();
+  // Respondeu por áudio: a IA ouve e responde o cliente com as palavras dela (nunca encaminha a voz do administrador).
+  if (media && /^audio\//.test(String(media.mime || ''))) {
+    const msg = db.prepare("SELECT id FROM messages WHERE contact_id = ? AND media_id = ? AND direction = 'in' ORDER BY id DESC").get(contact.id, media.id);
+    try {
+      caption = String((await transcribeMessage(userId, contact.id, msg?.id)).transcript || '').trim();
+    } catch (e) {
+      console.warn('[ia] transcrever resposta do administrador:', e.message);
+      caption = '';
+    }
+    if (!caption || caption === '(áudio sem fala)') {
+      await sendToContact(userId, contact.id, `⚠️ Não consegui entender seu áudio${client.name ? ` sobre ${client.name}` : ''}. Pode mandar de novo ou escrever a resposta?`, 'ai').catch(() => {});
+      return true;
+    }
+    media = null;
+  }
   try {
     if (media) {
       const kind = String(media.mime || '');
