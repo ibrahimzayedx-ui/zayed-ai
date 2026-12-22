@@ -1,8 +1,8 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612220900';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612220900';
-import { locale } from '../i18n.js?v=202612220900';
-import { canUse } from '../plan.js?v=202612220900';
+import { api, auth, apiUrl } from '../api.js?v=202612221000';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612221000';
+import { locale } from '../i18n.js?v=202612221000';
+import { canUse } from '../plan.js?v=202612221000';
 
 const LABEL = { female: 'Feminina', male: 'Masculina', neutral: 'Neutra', young: 'jovem', 'middle aged': 'adulta', middle_aged: 'adulta', old: 'madura', brazilian: 'brasileiro', portuguese: 'português', american: 'americano', british: 'britânico' };
 const tr = (x) => LABEL[String(x || '').toLowerCase()] || x;
@@ -29,6 +29,10 @@ export default {
           <div class="field"><label>Nome da voz</label><input class="input" name="name" maxlength="60" placeholder="Como você vai reconhecer esta voz" /></div>
           <label class="drop-zone voice-drop" id="drop">${icon('mic')}<b>Escolher gravações</b><span class="muted small">MP3, M4A ou WAV, de 10 segundos a 5 minutos</span>
             <input type="file" id="files" accept="audio/*,video/*" multiple hidden /></label>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
+            <button type="button" class="btn" id="rec">${icon('mic')} Gravar minha voz</button>
+            <span class="muted small" id="recHint">Ou grave agora pelo microfone: leia um texto em voz alta por 30 segundos a 2 minutos, num lugar silencioso.</span>
+          </div>
           <div id="picked" class="picked"></div>
           <label class="check-row" style="margin:12px 0 4px"><input type="checkbox" name="consent" /> <span>Tenho autorização da pessoa dona desta voz para cloná-la.</span></label>
           <div class="alert" hidden></div>
@@ -95,7 +99,7 @@ export default {
     }
     function drawFiles() {
       const total = files.reduce((a, f) => a + f.size, 0);
-      $('#picked').innerHTML = files.map((f, i) => `<div class="pick-row">${icon('mic', 'mini')}<span>${esc(f.name)}</span><span class="muted small">${mb(f.size)}</span><button type="button" class="btn btn-sm btn-ghost btn-icon" data-rm="${i}">${icon('x')}</button></div>`).join('')
+      $('#picked').innerHTML = files.map((f, i) => `<div class="pick-row">${icon('mic', 'mini')}<span>${esc(f.name)}</span><span class="muted small">${mb(f.size)}</span>${f.name.startsWith('gravacao-') ? `<audio controls preload="none" src="${URL.createObjectURL(f)}" style="height:32px;max-width:220px"></audio>` : ''}<button type="button" class="btn btn-sm btn-ghost btn-icon" data-rm="${i}">${icon('x')}</button></div>`).join('')
         + (files.length ? `<div class="muted small">${files.length} de ${MAX_FILES} · ${mb(total)} de 55 MB</div>` : '');
       $('#go').disabled = !files.length || !state.canClone;
     }
@@ -180,6 +184,48 @@ export default {
       if (!b) return;
       files.splice(Number(b.dataset.rm), 1);
       drawFiles();
+    };
+
+    // Gravar pelo microfone: a gravação entra na lista como se fosse um arquivo escolhido.
+    let rec = null;
+    const recLabel = () => { const s = Math.floor((Date.now() - rec.started) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+    function stopRec() {
+      if (!rec) return;
+      clearInterval(rec.timer);
+      rec.recorder.stop();
+    }
+    $('#rec').onclick = async () => {
+      if (rec) return stopRec();
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast('Este navegador não grava áudio. Envie um arquivo de áudio.', 'error');
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch {
+        return toast('Sem acesso ao microfone. Clique no cadeado ao lado do endereço do site, libere o microfone e tente de novo.', 'error');
+      }
+      const type = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
+      const recorder = new MediaRecorder(stream, type ? { mimeType: type } : {});
+      const chunks = [];
+      recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const secs = (Date.now() - rec.started) / 1000;
+        rec = null;
+        $('#rec').innerHTML = `${icon('mic')} Gravar minha voz`;
+        $('#rec').classList.remove('btn-danger');
+        if (secs < 10) return toast('Grave pelo menos 10 segundos de fala.', 'error');
+        const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
+        const ext = { 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }[mime] || 'webm';
+        add([new File(chunks, `gravacao-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.${ext}`, { type: mime })]);
+        toast('Gravação pronta. Ouça na lista abaixo antes de clonar, se quiser.');
+      };
+      recorder.start(250);
+      rec = { recorder, started: Date.now(), timer: setInterval(() => {
+        $('#rec').innerHTML = `${icon('stop')} Parar gravação (${recLabel()})`;
+        if (Date.now() - rec.started >= 300000) stopRec(); // até 5 minutos
+      }, 250) };
+      $('#rec').classList.add('btn-danger');
+      $('#rec').innerHTML = `${icon('stop')} Parar gravação (0:00)`;
     };
 
     $('#clone').onsubmit = async (e) => {

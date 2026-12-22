@@ -127,7 +127,16 @@ async function zvClone(userId, name, files) {
   if (m.size > 20 * 1024 * 1024) throw fail(400, 'A gravação pode ter no máximo 20 MB.');
   if (ZV_FAKE()) return `fake-${crypto.randomBytes(4).toString('hex')}`;
   const q = new URLSearchParams({ name: `Zayed AI · conta ${userId} · ${name}`.slice(0, 60), consent: '1', sample: '0', language: 'pt' });
-  const r = await zayedvoz(`/api/voices/clone?${q}`, { method: 'POST', headers: { 'Content-Type': m.mime }, body: fs.readFileSync(path.join(MEDIA_DIR, m.file)) });
+  // Gravação feita no navegador (WebM/OGG) ou vídeo: vira MP3 antes de ir para o Zayed Voz.
+  const plain = /^audio\/(mpeg|mp3|mp4|x-m4a|m4a|wav|x-wav|wave)$/.test(m.mime);
+  const tmp = plain ? null : await toMp3(path.join(MEDIA_DIR, m.file));
+  if (!plain && !tmp) throw fail(400, 'Envie a gravação em MP3, M4A ou WAV (o servidor não conseguiu converter este formato).');
+  let r;
+  try {
+    r = await zayedvoz(`/api/voices/clone?${q}`, { method: 'POST', headers: { 'Content-Type': tmp ? 'audio/mpeg' : m.mime }, body: fs.readFileSync(tmp || path.join(MEDIA_DIR, m.file)) });
+  } finally {
+    if (tmp) fs.rm(tmp, () => {});
+  }
   const j = await r.json();
   if (!j.voice?.id) throw fail(422, 'O Zayed Voz não devolveu a voz. Tente de novo.');
   return String(j.voice.id);

@@ -35,8 +35,8 @@
       document.write('<base href="' + base + '/">');
     })();
   </script>
-  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612220900" />
-  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612220900" />
+  <link rel="icon" type="image/svg+xml" href="img/logo-mark.svg?v=202612221000" />
+  <link rel="apple-touch-icon" href="img/logo-mark.svg?v=202612221000" />
   <meta name="theme-color" content="#2563eb" />
   <script>
     (function () {
@@ -47,12 +47,12 @@
       if (c) document.documentElement.setAttribute('data-color', c);
     })();
   </script>
-  <link rel="stylesheet" href="css/style.css?v=202612220900" />
+  <link rel="stylesheet" href="css/style.css?v=202612221000" />
 </head>
 <body>
   <main class="auth-page">
     <div class="auth-box">
-      <a class="brand brand-home" href="./" title="Voltar para a página inicial" onclick="if (window.ZHASH) this.href = 'inicio.html'"><img src="img/logo-mark.svg?v=202612220900" alt="" /> <span>Zayed <b>AI</b></span></a>
+      <a class="brand brand-home" href="./" title="Voltar para a página inicial" onclick="if (window.ZHASH) this.href = 'inicio.html'"><img src="img/logo-mark.svg?v=202612221000" alt="" /> <span>Zayed <b>AI</b></span></a>
 
       <section class="card auth-card">
         <h1 id="title">Entre na sua conta</h1>
@@ -85,8 +85,8 @@
   </main>
 
   <script type="module">
-    import { api, auth } from './js/api.js?v=202612220900';
-    import { lang, setLang } from './js/i18n.js?v=202612220900';
+    import { api, auth } from './js/api.js?v=202612221000';
+    import { lang, setLang } from './js/i18n.js?v=202612221000';
     document.querySelectorAll('[data-lang]').forEach((b) => { b.classList.toggle('on', b.dataset.lang === lang()); b.onclick = () => b.dataset.lang !== lang() && setLang(b.dataset.lang); });
 
     if (auth.token) location.replace(zgo('/app'));
