@@ -625,7 +625,18 @@ export async function transcribeMessage(userId, contactId, messageId) {
     if (ZV_FAKE()) text = 'Transcrição de teste: olá, eu queria saber se o produto funciona mesmo e quanto tempo demora para chegar.';
     else {
       zvWarm();
-      const j = await (await zayedvoz('/api/stt?language=pt', { method: 'POST', headers: { 'Content-Type': md.mime }, body: fs.readFileSync(file) })).json();
+      // Motor desligado leva ~100 s para ligar e a Cloudflare corta em 100 s: tenta de novo (o motor já estará ligado).
+      let j;
+      for (let i = 1; ; i++) {
+        try {
+          j = await (await zayedvoz('/api/stt?language=pt', { method: 'POST', headers: { 'Content-Type': md.mime }, body: fs.readFileSync(file) })).json();
+          break;
+        } catch (e) {
+          if (i >= 4 || e.status === 400) throw e;
+          console.warn(`[voz] transcrição falhou (tentativa ${i}), tentando de novo:`, e.message);
+          await new Promise((ok) => setTimeout(ok, 15000));
+        }
+      }
       text = String(j.text || '').trim();
       seconds = Math.round(Number(j.seconds) || 0);
     }
