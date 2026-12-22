@@ -659,7 +659,13 @@ const samePhone = (a, b) => {
  */
 async function adminReply(userId, contact, text, { mediaId = null, quotedId = null, quotedWa = null } = {}) {
   const open = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND status = 'open' AND notify_contact_id IS NOT NULL ORDER BY id DESC").all(userId);
-  if (!open.length) return false;
+  if (!open.length) {
+    // O administrador escreveu de novo logo depois de responder (ex.: "já te respondi"): não é dúvida nem cliente.
+    const done = db.prepare("SELECT 1 FROM ai_questions WHERE user_id = ? AND notify_contact_id = ? AND contact_id <> ? AND status = 'answered' AND answered_at > datetime('now', '-30 minutes') LIMIT 1").get(userId, contact.id, contact.id);
+    if (!done) return false;
+    await sendToContact(userId, contact.id, '👍 Não tem nenhuma dúvida aberta agora. Já passei sua última resposta para o cliente. Quando surgir uma nova, eu te pergunto por aqui.', 'ai').catch(() => {});
+    return true;
+  }
   const notifyOf = (q) => db.prepare('SELECT phone, wa_id FROM contacts WHERE id = ?').get(q.notify_contact_id) || {};
   const brainPhones = db.prepare("SELECT notify_phone FROM ai_brains WHERE user_id = ? AND notify_phone <> ''").all(userId).map((r) => r.notify_phone);
   // É o administrador: a mesma conversa, o mesmo telefone ou endereço do WhatsApp, ou o celular cadastrado no Atendente IA.
@@ -702,20 +708,22 @@ async function adminReply(userId, contact, text, { mediaId = null, quotedId = nu
     }
     media = null;
   }
+  // O cliente fez várias perguntas e o administrador respondeu tudo numa mensagem só: fecha todas as dúvidas dele.
+  const also = mine.filter((x) => x !== q && x.contact_id === q.contact_id).map((x) => x.id);
   try {
     if (media) {
       const kind = String(media.mime || '');
       await sendMediaToContact(userId, client.id, media.id, { caption: /^audio\//.test(kind) ? '' : caption, asVoice: /^audio\//.test(kind), source: 'ai' });
       const what = /^image\//.test(kind) ? 'uma imagem' : /^video\//.test(kind) ? 'um vídeo' : /^audio\//.test(kind) ? 'um áudio' : `o arquivo ${media.name || ''}`.trim();
-      await answerQuestion(userId, userId, q.id, `[A equipe mandou ${what} para o cliente]${caption ? ` ${caption}` : ''}`, { silent: true, learn: !!caption });
+      await answerQuestion(userId, userId, q.id, `[A equipe mandou ${what} para o cliente]${caption ? ` ${caption}` : ''}`, { silent: true, learn: !!caption, also });
     } else {
-      await answerQuestion(userId, userId, q.id, caption);
+      await answerQuestion(userId, userId, q.id, caption, { also });
     }
   } catch (e) {
     await sendToContact(userId, contact.id, `⚠️ Não consegui passar a resposta para ${client.name || formatPhoneBr(client.phone)}: ${e.message}`, 'ai').catch(() => {});
     return true;
   }
-  const rest = mine.length - 1;
+  const rest = mine.length - 1 - also.length;
   await sendToContact(userId, contact.id, `✅ Pronto! Passei a resposta para ${client.name || formatPhoneBr(client.phone)} e aprendi para as próximas vezes.${rest ? `\n\nAinda ${rest === 1 ? 'tem 1 dúvida aberta' : `tem ${rest} dúvidas abertas`}. Para responder uma específica, responda (citando) a mensagem dela.` : ''}`, 'ai').catch(() => {});
   return true;
 }
@@ -728,25 +736,31 @@ function questionOut(q) {
 }
 
 /** O atendente respondeu: a IA guarda no conhecimento e responde o cliente. */
-async function answerQuestion(userId, memberId, id, answer, { silent = false, learn = true } = {}) {
+async function answerQuestion(userId, memberId, id, answer, { silent = false, learn = true, also = [] } = {}) {
   const q = db.prepare('SELECT * FROM ai_questions WHERE id = ? AND user_id = ?').get(Number(id), userId);
   if (!q) throw fail(404, 'Dúvida não encontrada.');
   if (q.status !== 'open') throw fail(409, 'Esta dúvida já foi respondida.');
   const a = String(answer || '').trim().slice(0, 2000);
   if (!a) throw fail(400, 'Escreva a resposta.');
-  db.prepare("UPDATE ai_questions SET answer = ?, status = 'answered', answered_by = ?, answered_at = datetime('now') WHERE id = ?").run(a, memberId, q.id);
+  // also: outras dúvidas abertas do mesmo cliente que a mesma resposta cobre.
+  const others = also.map((x) => db.prepare("SELECT * FROM ai_questions WHERE id = ? AND user_id = ? AND contact_id = ? AND status = 'open'").get(Number(x), userId, q.contact_id)).filter(Boolean);
+  const all = [q, ...others];
+  for (const x of all) db.prepare("UPDATE ai_questions SET answer = ?, status = 'answered', answered_by = ?, answered_at = datetime('now') WHERE id = ?").run(a, memberId, x.id);
+  const asked = all.map((x) => x.question).join(' / ');
   if (q.connection_id && learn) {
     const b = brainRow(userId, q.connection_id);
     const title = '## Respostas confirmadas pelo atendente';
-    const entry = `- Pergunta: ${q.question}\n  Resposta: ${a}`;
+    const entry = `- Pergunta: ${asked}\n  Resposta: ${a}`;
     const k = b.knowledge.includes(title) ? `${b.knowledge.trimEnd()}\n${entry}` : `${b.knowledge.trimEnd()}\n\n${title}\n${entry}`;
     db.prepare("UPDATE ai_brains SET knowledge = ?, updated_at = datetime('now') WHERE connection_id = ?").run(k.trim().slice(-MAX_KNOWLEDGE), q.connection_id);
   }
-  publish(userId, 'ai_question', { question: questionOut(db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(q.id)) });
+  for (const x of all) publish(userId, 'ai_question', { question: questionOut(db.prepare('SELECT * FROM ai_questions WHERE id = ?').get(x.id)) });
   // A resposta sempre volta para o cliente que perguntou, mesmo com a conversa em atendimento.
   const contact = q.contact_id && getContact(userId, q.contact_id);
   if (!contact || silent || contact.is_test) return;
-  const note = `[Mensagem interna da equipe, o cliente não vê. A dúvida "${q.question}" foi respondida: "${a}". Agora escreva para o cliente com essa informação, retomando a conversa. Use a ação "responder".]`;
+  const note = all.length > 1
+    ? `[Mensagem interna da equipe, o cliente não vê. As dúvidas ${all.map((x) => `"${x.question}"`).join(', ')} foram respondidas juntas: "${a}". Agora escreva UMA mensagem para o cliente respondendo todas elas com essas informações, retomando a conversa. Use a ação "responder".]`
+    : `[Mensagem interna da equipe, o cliente não vê. A dúvida "${q.question}" foi respondida: "${a}". Agora escreva para o cliente com essa informação, retomando a conversa. Use a ação "responder".]`;
   const sent = await replyNow(userId, contact.id, note, { answer: true }).catch((e) => (console.error('[ia] responder depois da dúvida:', e.status ? e.message : e), false));
   if (!sent) {
     // A IA não conseguiu escrever (sem créditos, falha, ou não quis responder): a resposta da equipe vai como está.
