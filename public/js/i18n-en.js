@@ -160,6 +160,8 @@ export const EN = {
   "Atendimento": "Service",
   "Atendimento em equipe": "Team service",
   "Atendimento finalizado.": "Service finished.",
+  "Devolver ao robô": "Hand back to the bot",
+  "O robô voltou a atender esta conversa.": "The bot is answering this conversation again.",
   "Ativa": "Active",
   "Ativa: clique para pausar": "Active: click to pause",
   "Ativar": "Activate",

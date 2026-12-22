@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612221442';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612221442';
-import { dispatchFlow } from '../dispatch.js?v=202612221442';
-import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612221442';
-import { openAiReport } from '../aiReport.js?v=202612221442';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612221442';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612221454';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612221454';
+import { dispatchFlow } from '../dispatch.js?v=202612221454';
+import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612221454';
+import { openAiReport } from '../aiReport.js?v=202612221454';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612221454';
 
 const TABS = [
   ['all', 'Todas'],
@@ -685,12 +685,12 @@ export default {
     function stageBar() {
       const st = stageOf(contact);
       if (st === 'waiting') {
-        return `<div class="stage-bar warn">${icon('headset')} <span>O cliente pediu um atendente. O robô está pausado.</span><button class="btn btn-sm btn-primary" data-svc="take">Assumir atendimento</button></div>`;
+        return `<div class="stage-bar warn">${icon('headset')} <span>O cliente pediu um atendente. O robô está pausado.</span><button class="btn btn-sm" data-svc="finish">${icon('bot')} Devolver ao robô</button><button class="btn btn-sm btn-primary" data-svc="take">Assumir atendimento</button></div>`;
       }
       if (st === 'open') {
         const resp = contact.assigned_to || contact.last_agent;
         const who = !resp ? 'Em atendimento, sem responsável definido:' : resp === me ? 'Você está atendendo' : `${esc(memberName(resp))} está atendendo`;
-        return `<div class="stage-bar info">${icon('headset')} <span>${who} esta conversa. O robô está pausado.</span><button class="btn btn-sm" data-svc="finish">${icon('check')} Finalizar</button></div>`;
+        return `<div class="stage-bar info">${icon('headset')} <span>${who} esta conversa. O robô está pausado.</span><button class="btn btn-sm" data-svc="finish">${icon('bot')} Devolver ao robô</button></div>`;
       }
       if (st === 'paused') {
         return `<div class="stage-bar warn">${icon('pause')} <span>Robô pausado nesta conversa.</span><button class="btn btn-sm" id="resumeBot">${icon('play')} Reativar robô</button></div>`;
@@ -705,9 +705,8 @@ export default {
         <div class="menu-wrap">
           <button class="btn btn-icon chat-round" id="more" title="Mais opções" aria-label="Mais opções">${icon('more')}</button>
           <div class="dropdown chat-menu" id="moreMenu" hidden>
-            ${st === 'open'
-              ? `<button type="button" data-svc="finish">${icon('check')} Finalizar atendimento</button>`
-              : `<button type="button" data-svc="take">${icon('headset')} Assumir conversa</button>`}
+            ${st !== 'open' ? `<button type="button" data-svc="take">${icon('headset')} Assumir conversa</button>` : ''}
+            ${st === 'open' || st === 'waiting' ? `<button type="button" data-svc="finish">${icon('bot')} Devolver ao robô</button>` : ''}
             <button type="button" data-m="tags" class="has-sub">${icon('tag')} Adicionar à etiqueta <span class="chev">${icon('chevronDown', 'mini')}</span></button>
             <div class="chat-submenu" id="tagSub" hidden>
               ${tags.length ? tags.map((t) => `<button type="button" data-tag="${esc(t.name)}" class="${mine.has(t.name.toLowerCase()) ? 'on' : ''}">
@@ -1276,18 +1275,18 @@ export default {
     async function service(action) {
       const take = action === 'take';
       const ok = await modal({
-        title: take ? 'Assumir atendimento' : 'Finalizar atendimento',
+        title: take ? 'Assumir atendimento' : 'Devolver ao robô',
         text: take
           ? 'O robô para de responder esta conversa até você finalizar.'
           : 'A conversa volta para o robô. As automações voltam a responder este contato.',
         body: `<div class="field"><label>Mensagem para o cliente (opcional)</label><textarea class="textarea" name="message" rows="3" placeholder="${take ? 'Olá! Aqui é da equipe, já vou te ajudar.' : 'Obrigado pelo contato! Qualquer coisa, é só chamar.'}"></textarea></div>`,
-        confirm: take ? 'Assumir' : 'Finalizar',
+        confirm: take ? 'Assumir' : 'Devolver ao robô',
         onConfirm: async (f) => {
           const c = await api(`/chats/${contact.id}/service`, { method: 'POST', body: { action, message: fillVars(f.message.value, contact) } });
           applyContact(c);
         },
       });
-      if (ok) toast(take ? 'Você assumiu a conversa.' : 'Atendimento finalizado.');
+      if (ok) toast(take ? 'Você assumiu a conversa.' : 'O robô voltou a atender esta conversa.');
     }
 
     async function open(id) {
