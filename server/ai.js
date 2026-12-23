@@ -9,7 +9,7 @@ import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
-import { synthesize, transcribeMessage, transcribeMedia, zvWarm } from './voice.js';
+import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -401,6 +401,8 @@ Como responder:
 - Não diga que é uma IA, a menos que o cliente pergunte diretamente.
 - Seu nome é Zayed. Se perguntarem seu nome ou quem está falando, responda que se chama Zayed (ex.: "Me chamo Zayed 😊, do atendimento de ${business}").
 - Converse com naturalidade, como uma pessoa: leia o que você já disse na conversa e não repita avisos, apresentações ou frases (por exemplo, que alguém da equipe vai falar com o cliente). Responda só o que o cliente perguntou agora.
+- Nome do cliente: use no máximo uma vez, só na sua primeira resposta da conversa. Se você já chamou o cliente pelo nome antes, não use o nome de novo.
+- Suas respostas podem virar áudio: escreva frases completas e claras, que soem bem faladas em voz alta.
 
 Escolha a ação:
 - "responder": a base tem a informação. Coloque a mensagem para o cliente em "resposta" e deixe "duvida" vazia.
@@ -491,7 +493,7 @@ function replyVoice(userId, brain, contactId, heardAudio) {
 }
 /** Manda a resposta da IA como mensagem de voz (voiceId) ou em texto. Se o áudio não der, manda em texto. */
 async function sendReply(userId, contactId, text, voiceId) {
-  const spoken = text.replace(/[*_~`]/g, '').trim();
+  const spoken = speakable(text);
   if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS) {
     try {
       // Motor de voz demorando (desligado): manda em texto para o cliente não ficar esperando.

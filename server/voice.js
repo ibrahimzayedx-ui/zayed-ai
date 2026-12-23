@@ -286,10 +286,32 @@ async function eleven(userId, p, init = {}, key = keyOf()) {
 }
 
 /** Gera o áudio (MP3) do texto e guarda na biblioteca como arquivo escondido. Reaproveita textos repetidos. */
+const CENTS = (c) => (c === '00' ? '' : ` e ${Number(c)} centavo${Number(c) === 1 ? '' : 's'}`);
+/**
+ * Texto escrito -> texto para falar: sem emoji, link, formatação ou símbolo que a voz lê embolado; preço por extenso;
+ * cada linha vira uma frase; termina com pontuação (o fim do áudio sai claro).
+ */
+export function speakable(text) {
+  let t = String(text || '')
+    .replace(/https?:\/\/\S+|www\.\S+/gi, '')
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
+    .replace(/[*_~`#>|]/g, '')
+    .replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\b/g, (_, r, c) => `${r} rea${r === '1' ? 'l' : 'is'}${CENTS(c)}`)
+    .replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)\b/g, (_, r) => `${r} rea${r === '1' ? 'l' : 'is'}`)
+    .replace(/(\d)\s*%/g, '$1 por cento')
+    .replace(/\b(\d{1,2})\s*x\b/gi, '$1 vezes')
+    .replace(/\s*&\s*/g, ' e ')
+    .replace(/^\s*(?:[-•–·]|\d+[.)])\s+/gm, '');
+  // Cada linha é uma frase (listas viram frases curtas).
+  t = t.split(/\n+/).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => /[\p{L}\d]/u.test(l)).map((l) => (/[.!?…:;,]$/.test(l) ? l : `${l}.`)).join(' ');
+  t = t.replace(/\s+([.,!?;:])/g, '$1').replace(/([!?.])\1+/g, '$1').replace(/[:;,]$/, '.').trim();
+  return t && !/[.!?…]$/.test(t) ? `${t}.` : t;
+}
+
 export async function synthesize(userId, voiceRowId, text) {
   const v = db.prepare('SELECT * FROM voices WHERE id = ? AND user_id = ?').get(voiceRowId, userId);
   if (!v) throw fail(404, 'Essa voz não existe mais. Escolha outra no bloco.');
-  const clean = String(text || '').trim().slice(0, 5000);
+  const clean = speakable(text).slice(0, 5000);
   if (!clean) throw fail(400, 'Escreva o texto do áudio.');
   requireFeature(userId, v.kind === 'ai' ? 'ai_voice' : 'voice_clone');
   const mm = v.provider === 'minimax';
