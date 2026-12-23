@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { db, MEDIA_DIR } from './db.js';
 import { adminOnly } from './auth.js';
-import { platform, isSuper, canSpend, spendTokens, limitsOf, requireFeature, billingState, tokenPrice } from './billing.js';
+import { platform, isSuper, canSpend, spendTokens, limitsOf, requireFeature, billingState, tokenPrice, zvTarget, zvPull } from './billing.js';
 
 const API = 'https://api.elevenlabs.io/v1';
 const MODEL = process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2';
@@ -90,10 +90,6 @@ const providerReady = (p) => (p === 'zayedvoz' ? zvOn() : p === 'minimax' ? !!mm
 
 // ---------- Zayed Voz ----------
 /** Endereço de um pedido: direto (https://site/zayed-voz + /api/...) ou pela ponte PHP (…/index.php?p= + caminho codificado). */
-function zvTarget(url, p) {
-  const i = url.indexOf('?p=');
-  return i < 0 ? url + p : url.slice(0, i + 3) + encodeURIComponent(url.slice(i + 3) + p);
-}
 /** Se colaram o endereço da página do Zayed Voz e ele usa uma ponte PHP, descobre a ponte (window.__ZV_API__ da página). */
 async function zvFindBridge(url) {
   try {
@@ -106,7 +102,7 @@ async function zvFindBridge(url) {
   }
 }
 /** Chama a API do Zayed Voz com a chave da plataforma e traduz os erros. */
-async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf()) {
+async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf(), refilled = false) {
   if (!url || !key) throw fail(409, 'O Zayed Voz ainda não foi ligado nesta plataforma. Fale com o suporte.');
   let r;
   try {
@@ -118,10 +114,26 @@ async function zayedvoz(p, init = {}, url = zvUrlOf(), key = zvKeyOf()) {
   let msg = '';
   try { msg = (await r.json()).error || ''; } catch {}
   if (r.status === 401) throw fail(400, 'O Zayed Voz não aceitou a chave. Gere uma chave nova em Zayed Voz › Minha conta e ligue de novo.');
+  // A conta da plataforma no Zayed Voz ficou sem saldo (o cliente daqui tem tokens): completa pelo cupom do dono e tenta de novo.
+  const short = /saldo insuficiente/i.test(msg) && msg.match(/precisa de ([\d.]+) tokens e você tem ([\d.]+)/);
+  if (short && !refilled && platform().zayedvoz_coupon && key === zvKeyOf()) {
+    const need = Number(short[1].replace(/\./g, '')) - Number(short[2].replace(/\./g, ''));
+    try {
+      await zvPull(Math.max(need, 0) + ZV_REFILL, 'saldo da plataforma acabou');
+      return zayedvoz(p, init, url, key, true);
+    } catch (e) {
+      console.warn('[voz] completar saldo do Zayed Voz:', e.message);
+    }
+  }
+  if (short) {
+    console.warn('[voz] a conta da plataforma no Zayed Voz está sem saldo:', msg);
+    throw fail(422, 'A voz da plataforma está sem saldo no momento. Avise o suporte do Zayed AI.');
+  }
   console.warn('[voz] Zayed Voz', p, r.status, msg);
   // 422 e não 502: a Cloudflare troca respostas 502 pela página "Bad gateway" dela e a mensagem real some.
   throw fail(422, `O Zayed Voz recusou: ${msg || `erro ${r.status}`}`);
 }
+const ZV_REFILL = 100000; // folga ao completar o saldo da plataforma no Zayed Voz
 /** Acorda o motor do Zayed Voz (na Modal ele desliga parado e leva ~1 min para ligar), no máximo 1 vez a cada 4 min. */
 let zvWarmAt = 0;
 export function zvWarm() {
@@ -469,6 +481,33 @@ voiceRouter.put('/voices/key', superOnly, wrap(async (req, res) => {
   await eleven(req.user.id, '/user', {}, key); // confere se a chave funciona
   db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('eleven_key', ?)").run(key);
   res.json({ ok: true });
+}));
+
+// Saldo da conta da plataforma no Zayed Voz (é dela que saem os áudios e as clonagens dos clientes daqui).
+async function zvBalance() {
+  const j = await (await zayedvoz('/api/billing')).json();
+  return { unlimited: !!j.state?.unlimited, tokens: Number(j.state?.tokens) || 0 };
+}
+voiceRouter.get('/voices/zv-balance', superOnly, wrap(async (req, res) => {
+  if (!zvUrlOf() || !zvKeyOf()) return res.json({ on: false });
+  res.json({ on: true, coupon_on: !!platform().zayedvoz_coupon, ...(await zvBalance()) });
+}));
+// Cupom do dono no Zayed Voz: libera tokens de graça na conta da plataforma lá. Salvo, ele também completa o saldo
+// sozinho quando acaba e puxa os tokens dos pacotes vendidos aqui.
+voiceRouter.put('/voices/zv-coupon', superOnly, wrap(async (req, res) => {
+  const code = String(req.body?.code || '').trim();
+  if (!code && req.body?.save) {
+    db.prepare("DELETE FROM platform WHERE key = 'zayedvoz_coupon'").run();
+    return res.json({ ok: true, coupon_on: false });
+  }
+  if (!zvUrlOf() || !zvKeyOf()) throw fail(409, 'Ligue o Zayed Voz primeiro.');
+  const use = code || platform().zayedvoz_coupon;
+  if (!use) throw fail(400, 'Digite o cupom criado em Zayed Voz › Administração › Cupons.');
+  const tokens = Math.trunc(Number(req.body?.tokens) || 0);
+  if (tokens < 1 || tokens > 100_000_000) throw fail(400, 'Escolha de 1 a 100.000.000 tokens.');
+  await zayedvoz('/api/billing/coupon', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: use, tokens }) });
+  if (code && req.body?.save) db.prepare("INSERT OR REPLACE INTO platform (key, value) VALUES ('zayedvoz_coupon', ?)").run(code);
+  res.json({ ok: true, coupon_on: !!platform().zayedvoz_coupon, ...(await zvBalance()) });
 }));
 
 voiceRouter.delete('/voices/key', superOnly, (req, res) => {

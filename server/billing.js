@@ -172,7 +172,7 @@ if (!db.prepare('SELECT 1 FROM ai_packs LIMIT 1').get()) {
 // ---------- configurações da plataforma ----------
 const PLATFORM_DEFAULTS = { trial_hours: 48, trial_plan_id: 2, trial_tokens: 1000, clone_cost: 2000, eleven_key: '', extra_number_cents: 3000, minimax_key: '', clone_provider: 'eleven',
   // Custos reais da voz (em R$) e margem: com o preço automático, pacotes e clonagem são calculados a partir deles.
-  cost_eleven_1k: 0, cost_minimax_1k: 0, cost_minimax_clone: 0, cost_zayedvoz_1k: 0.06, zayedvoz_url: '', zayedvoz_key: '', margin_pct: 40, auto_price: 0,
+  cost_eleven_1k: 0, cost_minimax_1k: 0, cost_minimax_clone: 0, cost_zayedvoz_1k: 0.06, zayedvoz_url: '', zayedvoz_key: '', zayedvoz_coupon: '', margin_pct: 40, auto_price: 0,
   // Saldo da MiniMax informado na última recarga (o sistema desconta o uso a partir daí) e limites dos avisos.
   minimax_balance: 0, minimax_balance_at: '', minimax_low: 20, eleven_low_pct: 10,
   // Programa de parceiros: % de comissão sobre a primeira assinatura paga do indicado.
@@ -215,6 +215,51 @@ export function platform() {
   }
   return out;
 }
+// ---------- Zayed Voz: os pacotes de tokens e os tokens vendidos aqui ----------
+const zvConn = () => {
+  const p = platform();
+  return { url: String(p.zayedvoz_url || process.env.ZAYEDVOZ_URL || '').replace(/\/+$/, ''), key: p.zayedvoz_key || process.env.ZAYEDVOZ_API_KEY || '' };
+};
+/** Endereço de uma rota do Zayed Voz (com a ponte PHP, a rota vai no ?p=). */
+export function zvTarget(url, p) {
+  const i = url.indexOf('?p=');
+  return i < 0 ? url + p : url.slice(0, i + 3) + encodeURIComponent(url.slice(i + 3) + p);
+}
+async function zvApi(p, body) {
+  const { url, key } = zvConn();
+  if (!url || !key) throw fail(409, 'O Zayed Voz não está ligado nesta plataforma.');
+  const r = await fetch(zvTarget(url, p), {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${key}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw fail(422, `O Zayed Voz recusou: ${j.error || `erro ${r.status}`}`);
+  return j;
+}
+let zvPackCache = { at: 0, packs: null };
+/** Pacotes à venda no Zayed Voz (mesmos tokens e preço). null = Zayed Voz desligado ou fora do ar (usa os pacotes daqui). */
+async function zvPacks() {
+  const { url, key } = zvConn();
+  if (!url || !key) return null;
+  if (zvPackCache.packs && Date.now() - zvPackCache.at < 5 * 60000) return zvPackCache.packs;
+  try {
+    const list = ((await zvApi('/api/billing')).packs || []).filter((k) => k.tokens > 0 && k.price_cents >= 100).sort((a, b) => a.price_cents - b.price_cents);
+    zvPackCache = { at: Date.now(), packs: list.length ? list.map((k, i) => ({ id: k.id, name: k.name, tokens: k.tokens, price_cents: k.price_cents, price: reais(k.price_cents), featured: list.length > 2 && i === 1, active: true, zv: true })) : null };
+  } catch (e) {
+    console.warn('[voz] pacotes do Zayed Voz:', e.message);
+  }
+  return zvPackCache.packs;
+}
+/** Coloca na conta da plataforma no Zayed Voz os tokens vendidos aqui, pelo cupom do dono. */
+export async function zvPull(tokens, why) {
+  const code = platform().zayedvoz_coupon;
+  if (!code) return void console.warn(`[voz] sem cupom do Zayed Voz: ${tokens} tokens (${why}) não foram puxados`);
+  await zvApi('/api/billing/coupon', { code, tokens: Math.ceil(tokens) });
+  console.log(`[voz] ${tokens} tokens puxados do Zayed Voz (${why})`);
+}
+
 // Dados do Mercado Pago ficam fora de platform() para nunca irem para a tela por engano.
 const MP_KEYS = ['mp_token', 'mp_account', 'mp_notify_base', 'mp_public_key'];
 function mpSetting(key) {
@@ -790,9 +835,13 @@ export function settlePayment(paymentId, how = 'pix') {
     const credits = Number(JSON.parse(p.payer || '{}').credits) || pack?.credits || 0;
     if (credits) grantAi(p.user_id, credits, 'pack', `Pacote de ${credits.toLocaleString('pt-BR')} respostas da IA (${how})`);
   } else {
-    const pack = db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
-    const tokens = pack?.tokens || Number(JSON.parse(p.payer || '{}').tokens) || 0;
+    const info = JSON.parse(p.payer || '{}');
+    // Pacote do Zayed Voz: os tokens vêm do pedido (o id é de lá, não da tabela daqui).
+    const pack = !info.zv && db.prepare('SELECT * FROM token_packs WHERE id = ?').get(p.item_id);
+    const tokens = info.zv ? Number(info.tokens) || 0 : pack?.tokens || Number(info.tokens) || 0;
     if (tokens) grantTokens(p.user_id, tokens, 'pack', `Pacote de ${tokens.toLocaleString('pt-BR')} tokens (${how})`);
+    // shortcut: se o Zayed Voz falhar aqui, fica só no log; o saldo de lá também é completado quando faltar (voice.js).
+    if (tokens && info.zv) zvPull(tokens, `pagamento ${p.id}`).catch((e) => console.warn('[voz] puxar tokens do Zayed Voz:', e.message));
   }
   return true;
 }
@@ -836,8 +885,9 @@ billingPublic.get('/plans', (req, res) => {
 export const billingRouter = Router();
 const ownerOnly = (req, res, next) => (req.role === 'agent' ? res.status(403).json({ error: 'Só administradores podem fazer isso.' }) : next());
 
-billingRouter.get('/billing', (req, res) => {
+billingRouter.get('/billing', wrap(async (req, res) => {
   const st = billingState(req.user.id);
+  const zv = await zvPacks();
   res.json({
     ...st,
     pay_ready: payReady(),
@@ -847,7 +897,7 @@ billingRouter.get('/billing', (req, res) => {
     extra_number_cents: platform().extra_number_cents,
     extra_number_price: reais(platform().extra_number_cents),
     plans: db.prepare('SELECT * FROM plans WHERE active = 1 ORDER BY position, price_cents').all().map(planOut),
-    packs: db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
+    packs: zv || db.prepare('SELECT * FROM token_packs WHERE active = 1 ORDER BY tokens').all().map(packOut),
     ai_packs: db.prepare('SELECT * FROM ai_packs WHERE active = 1 ORDER BY credits').all().map(aiPackOut),
     ai: aiState(req.user.id),
     ai_ready: aiReady(),
@@ -862,7 +912,7 @@ billingRouter.get('/billing', (req, res) => {
       tags: db.prepare('SELECT COUNT(*) AS n FROM tags WHERE user_id = ?').get(req.user.id).n,
     },
   });
-});
+}));
 
 billingRouter.get('/billing/ledger', ownerOnly, (req, res) => {
   res.json(db.prepare('SELECT id, delta, kind, note, created_at FROM token_ledger WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(req.user.id));
@@ -884,7 +934,7 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
   const item = kind === 'numbers' ? db.prepare('SELECT * FROM plans WHERE id = ?').get(accountRow(req.user.id).plan_id) : kind === 'plan'
     ? db.prepare('SELECT * FROM plans WHERE id = ? AND active = 1').get(Number(b.item_id))
     : kind === 'ai_pack' ? db.prepare('SELECT * FROM ai_packs WHERE id = ? AND active = 1').get(Number(b.item_id))
-    : db.prepare('SELECT * FROM token_packs WHERE id = ? AND active = 1').get(Number(b.item_id));
+    : (await zvPacks())?.find((k) => k.id === Number(b.item_id)) || (!(await zvPacks()) && db.prepare('SELECT * FROM token_packs WHERE id = ? AND active = 1').get(Number(b.item_id)));
   if (!item) throw fail(404, kind === 'plan' ? 'Plano não encontrado.' : 'Pacote não encontrado.');
   if (kind === 'pack' && !billingState(req.user.id).active) throw fail(402, 'Os tokens extras só podem ser usados com um plano ativo. Assine um plano primeiro.');
   if (kind === 'ai_pack' && !aiReady()) throw fail(403, 'O Atendente IA está em fase de teste e ainda não pode ser comprado. Avisaremos quando estiver liberado.');
@@ -913,7 +963,7 @@ billingRouter.post('/billing/checkout', ownerOnly, wrap(async (req, res) => {
     ? `Zayed AI · Plano ${item.name} (${annual ? 'anual, 365 dias' : `${item.days} dias`})${extra ? ` + ${extra} ${extra === 1 ? 'número extra' : 'números extras'}` : ''}`
     : kind === 'ai_pack' ? `Zayed AI · Atendente IA: ${item.credits.toLocaleString('pt-BR')} respostas`
     : `Zayed AI · ${item.tokens.toLocaleString('pt-BR')} tokens de voz`;
-  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens } : {}), ...(kind === 'ai_pack' ? { credits: item.credits } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}), ...(kind === 'numbers' ? { extra_total: offer.extra, numbers_total: offer.total } : {}) };
+  const payer = { name, email, doc, phone, ...(kind === 'pack' ? { tokens: item.tokens, ...(item.zv ? { zv: true } : {}) } : {}), ...(kind === 'ai_pack' ? { credits: item.credits } : {}), ...(annual ? { annual: true } : {}), ...(extra ? { extra_numbers: extra } : {}), ...(kind === 'numbers' ? { extra_total: offer.extra, numbers_total: offer.total } : {}) };
   const { lastInsertRowid } = db
     .prepare('INSERT INTO payments (user_id, kind, item_id, description, amount_cents, provider, payer) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(req.user.id, kind, item.id, description, amount, 'pending', JSON.stringify(payer));
@@ -965,7 +1015,7 @@ billingRouter.get('/admin/overview', superOnly, (req, res) => {
     me_principal: isPrincipal(req.user),
     settings: { ...p, eleven_key: undefined, eleven_key_hint: p.eleven_key ? `••••${p.eleven_key.slice(-4)}` : '', eleven_env: !!process.env.ELEVENLABS_API_KEY,
       anthropic_key: undefined, anthropic_key_hint: p.anthropic_key ? `••••${p.anthropic_key.slice(-4)}` : '', anthropic_env: !!process.env.ANTHROPIC_API_KEY,
-      zayedvoz_key: undefined, minimax_key: undefined, minimax_key_hint: p.minimax_key ? `••••${p.minimax_key.slice(-4)}` : '', minimax_env: !!process.env.MINIMAX_API_KEY },
+      zayedvoz_key: undefined, zayedvoz_coupon: undefined, minimax_key: undefined, minimax_key_hint: p.minimax_key ? `••••${p.minimax_key.slice(-4)}` : '', minimax_env: !!process.env.MINIMAX_API_KEY },
     payment: {
       mercadopago: !!MP_TOKEN(),
       fake: FAKE_PAY(),

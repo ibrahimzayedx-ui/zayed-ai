@@ -1,8 +1,8 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612222118';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612222118';
-import { locale } from '../i18n.js?v=202612222118';
-import { canUse } from '../plan.js?v=202612222118';
+import { api, auth, apiUrl } from '../api.js?v=202612222134';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612222134';
+import { locale } from '../i18n.js?v=202612222134';
+import { canUse } from '../plan.js?v=202612222134';
 
 /**
  * Porcentagem no botão enquanto espera. O servidor não informa o progresso real, então é uma estimativa:
@@ -42,7 +42,7 @@ const MAX_ALL = 55 * 1024 * 1024;
 const mb = (n) => `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB`;
 
 export default {
-  mount(root) {
+  mount(root, _p, ctx) {
     root.innerHTML = `<div class="page">
       <div class="page-head"><div><h1>Agentes de voz</h1><p>Vozes disponíveis para gerar áudio nas automações.</p></div></div>
       <div id="keyBox"></div>
@@ -103,17 +103,23 @@ export default {
           <p class="muted small" style="margin:0 0 8px">Uma conta só da plataforma em cada serviço. Os clientes não precisam de conta lá: eles gastam tokens comprados de você. A voz gera áudio no mesmo serviço onde foi clonada.</p>
           ${svc('eleven', 'ElevenLabs · vozes com IA', state.eleven_on || state.from_env, state.key_hint || '.env', 'elevenlabs.io › Developers › API Keys')}
           ${svc('zayedvoz', 'Zayed Voz · clonagem de voz (nosso motor)', state.zayedvoz_on, state.zayedvoz_hint, 'Zayed Voz › Minha conta › Chave de API, entrando como administrador')}
-          ${svc('minimax', `MiniMax · clonagem de voz${state.zayedvoz_on ? ' (só as vozes antigas)' : ''}`, state.minimax_on, state.minimax_hint, 'minimax.io › API Keys')}`;
+          ${svc('minimax', `MiniMax · clonagem de voz${state.zayedvoz_on ? ' (só as vozes antigas)' : ''}`, state.minimax_on, state.minimax_hint, 'minimax.io › API Keys')}
+          ${state.zayedvoz_on && !state.fake ? '<div id="zvBox" class="zv-box muted small">Consultando o saldo no Zayed Voz…</div>' : ''}`;
       } else if (!state.configured) {
         html = `<div class="voice-key">${icon('alert')}<span>A voz com IA ainda não foi ativada nesta plataforma. Fale com o suporte.</span></div>`;
       } else if (!b.active || !b.limits?.voice) {
         html = `<div class="voice-key">${icon('alert')}<span>${!b.active ? 'Sua conta está sem plano ativo.' : 'Seu plano não inclui voz com IA.'} Para clonar vozes e gerar áudios, escolha um plano com voz.</span>
           <a class="btn btn-sm btn-primary" href="/app/configuracoes/assinatura" data-link>Ver planos</a></div>`;
+      } else if (!b.unlimited && b.tokens.total < state.clone_cost) {
+        html = `<div class="voice-key warn">${icon('alert')}<span><b>${b.tokens.total > 0 ? 'Seus tokens estão acabando.' : 'Seus tokens acabaram.'}</b>
+          Você tem ${n(b.tokens.total)} tokens: não dá para clonar uma voz (custa ${n(state.clone_cost)}) ${b.tokens.total > 0 ? 'e dá para gerar só áudios bem curtos' : 'nem gerar áudios'}. Compre um pacote para continuar.</span>
+          <button class="btn btn-sm btn-primary" data-buytokens>${icon('money')} Comprar tokens</button></div>`;
       } else {
         html = `<div class="voice-key ok">${icon('sparkle')}<span>${b.unlimited ? 'Tokens ilimitados.' : `Você tem <b>${n(b.tokens.total)} tokens</b>.`} Clonar uma voz custa ${n(state.clone_cost)} tokens e cada caractere de áudio gerado custa 1 token. Seu plano permite ${b.unlimited ? 'vozes sem limite' : `${n(state.max_voices)} ${state.max_voices === 1 ? 'voz clonada' : 'vozes clonadas'}`}.</span>
-          ${b.unlimited ? '' : '<a class="btn btn-sm" href="/app/configuracoes/creditos" data-link>Comprar tokens</a>'}</div>`;
+          ${b.unlimited ? '' : '<button class="btn btn-sm" data-buytokens>Comprar tokens</button>'}</div>`;
       }
       $('#keyBox').innerHTML = html;
+      if ($('#zvBox')) drawZv();
       const planVoice = state.super || (b.active && b.limits?.voice);
       // Clonagem (MiniMax) e vozes com IA (ElevenLabs) são liberadas separadamente em cada plano.
       const cloneOk = state.clone_ready && planVoice && canUse('voice_clone');
@@ -287,15 +293,80 @@ export default {
         f.reset();
         await load();
       } catch (err) {
-        al.textContent = err.message;
-        al.hidden = false;
+        showErr(al, err);
       } finally {
         $('#go').innerHTML = `${icon('sparkle')} Clonar voz`;
         drawFiles();
       }
     };
 
+    // Administrador: saldo da conta da plataforma no Zayed Voz e tokens grátis pelo cupom do dono.
+    async function drawZv(z) {
+      const box = $('#zvBox');
+      if (!box) return;
+      try {
+        z = z || (await api('/voices/zv-balance'));
+      } catch (err) {
+        box.innerHTML = `${icon('alert')} Não consegui ver o saldo no Zayed Voz: ${esc(err.message)}`;
+        return;
+      }
+      const n = (v) => Number(v || 0).toLocaleString(locale());
+      box.classList.remove('muted');
+      box.innerHTML = `<div class="zv-bal"><b>Saldo da plataforma no Zayed Voz:</b> ${z.unlimited ? 'ilimitado (conta de administrador)' : `<b class="${z.tokens < 1000 ? 'neg' : ''}">${n(z.tokens)} tokens</b>`}
+          <span class="muted">É desse saldo que saem as clonagens e os áudios dos clientes daqui.</span></div>
+        ${z.unlimited ? '' : `<form class="zv-coupon" id="zvCoupon" novalidate>
+          <input class="input" name="code" placeholder="${z.coupon_on ? 'Cupom guardado (ou digite outro)' : 'Cupom do Zayed Voz'}" autocomplete="off" />
+          <input class="input" name="tokens" type="number" min="1" max="100000000" step="1" value="1000000" title="Quantos tokens" />
+          <button class="btn btn-sm btn-primary" type="submit">${icon('gift')} Liberar tokens grátis</button>
+          <label class="check-row"><input type="checkbox" name="save" ${z.coupon_on ? 'checked' : ''} /> <span>Guardar o cupom: completa o saldo sozinho quando acabar e puxa os tokens dos pacotes vendidos aqui</span></label>
+          <div class="hint">Crie o cupom em Zayed Voz › Administração › Cupons (entrando como dono).${z.coupon_on ? ' Já há um cupom guardado.' : ''}</div>
+        </form>`}`;
+      const f = $('#zvCoupon');
+      if (f) f.onsubmit = async (e) => {
+        e.preventDefault();
+        const btn = f.querySelector('button');
+        btn.disabled = true;
+        try {
+          const r = await api('/voices/zv-coupon', { method: 'PUT', body: { code: f.code.value, tokens: Number(f.tokens.value), save: f.save.checked } });
+          toast(`Pronto! Agora a plataforma tem ${n(r.tokens)} tokens no Zayed Voz.`);
+          drawZv(r);
+        } catch (err) {
+          toast(err.message, 'error');
+          btn.disabled = false;
+        }
+      };
+    }
+
+    // Cliente: comprar tokens sem sair daqui (os pacotes e preços são os do Zayed Voz; paga com Pix no checkout).
+    async function buyTokens() {
+      let b;
+      try {
+        b = await api('/billing');
+      } catch (err) {
+        return toast(err.message, 'error');
+      }
+      if (!b.active && !b.unlimited) return toast('Assine um plano antes de comprar tokens.', 'error');
+      if (!b.packs?.length) return toast('Nenhum pacote de tokens à venda agora. Fale com o suporte.', 'error');
+      const n = (v) => Number(v || 0).toLocaleString(locale());
+      const pick = b.packs.find((p) => p.featured) || b.packs[0];
+      await modal({
+        title: 'Comprar tokens de voz',
+        body: `<p class="muted small" style="margin-top:0">Você tem ${n(b.tokens?.total)} tokens. Escolha um pacote e pague com Pix: os tokens entram na hora em que o pagamento é confirmado.</p>
+          <div class="buy-packs">${b.packs.map((p) => `<label class="buy-pack ${p.featured ? 'featured' : ''}"><input type="radio" name="pack" value="${p.id}" ${p === pick ? 'checked' : ''} />
+            <span><b>${n(p.tokens)} tokens</b>${p.name ? `<small class="muted">${esc(p.name)}</small>` : ''}</span><b class="buy-price">${esc(p.price)}</b></label>`).join('')}</div>`,
+        confirm: 'Pagar com Pix',
+        onConfirm: (f) => ctx.navigate(`/app/checkout?tipo=creditos&id=${f.pack.value}&volta=vozes`),
+      });
+    }
+    const tokenErr = (msg) => /tokens insuficientes/i.test(msg);
+    function showErr(al, err) {
+      al.innerHTML = esc(err.message) + (tokenErr(err.message) && !state.super ? ` <button type="button" class="btn btn-sm btn-primary" data-buytokens>${icon('money')} Comprar tokens</button>`
+        : state.super && /sem saldo/i.test(err.message) ? ' Libere tokens grátis com o cupom no quadro do Zayed Voz, no topo desta página.' : '');
+      al.hidden = false;
+    }
+
     root.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-buytokens]')) return buyTokens();
       try {
         const kb = e.target.closest('[data-key]');
         if (kb && kb.dataset.key === 'zayedvoz') {
@@ -417,8 +488,7 @@ export default {
         const name = state.voices.find((v) => String(v.id) === sp.voice.value)?.name || 'voz';
         Object.assign($('#speakDown'), { href: url, download: `${name}.mp3`.replace(/[\\/:*?"<>|]+/g, '_'), hidden: false });
       } catch (err) {
-        al.textContent = err.message;
-        al.hidden = false;
+        showErr(al, err);
       } finally {
         prog(false);
         btn.disabled = false;
