@@ -21,7 +21,7 @@ const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 3000; // espera o clie
 // Tempo máximo esperando o motor de voz (desligado ele leva ~1 min para ligar): passou disso, segue sem ele.
 const HEAR_WAIT_MS = Number(process.env.AI_HEAR_WAIT_MS) || 15000; // áudios antigos quando o cliente já escreveu depois
 const VOICE_WAIT_MS = Number(process.env.AI_VOICE_WAIT_MS) || 20000; // gerar a resposta na voz clonada
-const VOICE_SPEED = Number(process.env.AI_VOICE_SPEED) || 1.3; // velocidade da voz nas respostas (1 = normal)
+const VOICE_SPEED = Number(process.env.AI_VOICE_SPEED) || 1.1; // velocidade da voz nas respostas (1 = normal)
 const within = (p, ms) => Promise.race([p, new Promise((ok) => setTimeout(() => ok('timeout'), ms))]);
 const HUMAN_QUIET_MIN = 30; // alguém da equipe respondeu há pouco: a IA não se mete
 
