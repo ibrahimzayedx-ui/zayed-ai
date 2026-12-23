@@ -14,7 +14,11 @@ import { synthesize, transcribeMessage, zvWarm } from './voice.js';
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
 const BATCH_CHARS = 60000; // conversas lidas por chamada ao aprender
-const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 8000; // espera o cliente terminar de digitar
+const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 3000; // espera o cliente terminar de digitar
+// Tempo máximo esperando o motor de voz (desligado ele leva ~1 min para ligar): passou disso, segue sem ele.
+const HEAR_WAIT_MS = Number(process.env.AI_HEAR_WAIT_MS) || 15000; // áudios antigos quando o cliente já escreveu depois
+const VOICE_WAIT_MS = Number(process.env.AI_VOICE_WAIT_MS) || 20000; // gerar a resposta na voz clonada
+const within = (p, ms) => Promise.race([p, new Promise((ok) => setTimeout(() => ok('timeout'), ms))]);
 const HUMAN_QUIET_MIN = 30; // alguém da equipe respondeu há pouco: a IA não se mete
 
 // Outra IA ou atendente responde por este número (marcado pelo cliente),
@@ -361,6 +365,9 @@ const timers = new Map();
 /** Espera o cliente parar de mandar mensagens e então responde tudo de uma vez. */
 export function scheduleReply(userId, contactId) {
   clearTimeout(timers.get(contactId));
+  // Chegou áudio e o número responde com voz: já acorda o motor enquanto espera o cliente terminar.
+  const c = getContact(userId, contactId);
+  if (c?.connection_id && brainRow(userId, c.connection_id).voice_id) zvWarm();
   timers.set(
     contactId,
     setTimeout(() => {
@@ -441,9 +448,14 @@ async function hearAudios(userId, contactId) {
         ORDER BY m.id`
     )
     .all(contactId, contactId);
-  for (const r of rows) if (!r.transcript) await transcribeMessage(userId, contactId, r.id).catch((e) => console.warn('[ia] transcrever áudio:', e.message));
   const last = db.prepare("SELECT id FROM messages WHERE contact_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(contactId);
-  return !!rows.length && rows[rows.length - 1].id === last?.id;
+  const lastIsAudio = !!rows.length && rows[rows.length - 1].id === last?.id;
+  // Transcreve todos juntos. A última mensagem é áudio: espera (a IA precisa entender). O cliente já escreveu depois:
+  // espera pouco e responde com o que tem (o resto continua transcrevendo).
+  const jobs = Promise.all(rows.filter((r) => !r.transcript).map((r) => transcribeMessage(userId, contactId, r.id).catch((e) => console.warn('[ia] transcrever áudio:', e.message))));
+  if (lastIsAudio) await jobs;
+  else if ((await within(jobs, HEAR_WAIT_MS)) === 'timeout') console.warn(`[ia] transcrição passou de ${HEAR_WAIT_MS / 1000} s; respondendo sem esperar`);
+  return lastIsAudio;
 }
 
 // shortcut: respostas longas (tabelas, listas) vão em texto; áudio só até este tamanho.
@@ -461,7 +473,10 @@ async function sendReply(userId, contactId, text, voiceId) {
   const spoken = text.replace(/[*_~`]/g, '').trim();
   if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS && !lastAiWasVoice(contactId)) {
     try {
-      const mediaId = await synthesize(userId, Number(voiceId), spoken);
+      // Motor de voz demorando (desligado): manda em texto para o cliente não ficar esperando.
+      // shortcut: o áudio que passou do tempo continua sendo gerado (e conta tokens) e é descartado; cancelar o trabalho se pesar.
+      const mediaId = await within(synthesize(userId, Number(voiceId), spoken), VOICE_WAIT_MS);
+      if (mediaId === 'timeout') throw new Error(`a voz passou de ${VOICE_WAIT_MS / 1000} s; mandando em texto`);
       await sendMediaToContact(userId, contactId, mediaId, { caption: '', asVoice: true, source: 'ai' });
       return;
     } catch (e) {
