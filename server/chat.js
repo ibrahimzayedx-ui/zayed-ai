@@ -161,14 +161,16 @@ export function mediaKind(mime) {
 }
 
 /** Envia um arquivo da biblioteca (imagem, vídeo, documento ou áudio como gravação de voz). */
-export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, source = 'flow', quotedId = null, sentBy = null, aiVoice = false } = {}) {
+export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, asSticker = false, source = 'flow', quotedId = null, sentBy = null, aiVoice = false } = {}) {
   const contact = getContact(userId, contactId);
   if (!contact) throw err(404, 'Contato não encontrado.');
   let media = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId);
   if (!media) throw err(404, 'Arquivo não encontrado na biblioteca.');
   const kind = mediaKind(media.mime);
   // O plano decide se a conta envia áudio, imagem/vídeo e arquivos (a voz com IA tem regra própria).
-  if (!aiVoice) requireFeature(userId, kind === 'audio' ? 'audio' : kind === 'document' ? 'file' : 'image');
+  const sticker = asSticker && /^image\/webp/.test(media.mime);
+  // Figurinha da IA respondendo figurinha faz parte do Atendente IA (não da regra de envio de imagens).
+  if (!aiVoice && !sticker) requireFeature(userId, kind === 'audio' ? 'audio' : kind === 'document' ? 'file' : 'image');
   const text = String(caption || '').trim();
   let voice = kind === 'audio' && asVoice;
   const q = quotedWaId(userId, contact, quotedId);
@@ -188,10 +190,11 @@ export async function sendMediaToContact(userId, contactId, mediaId, { caption =
       name: media.original_name,
       caption: text,
       voice,
+      sticker,
       quotedWaId: q.waId,
     });
   }
-  const label = voice ? 'áudio gravado' : MEDIA_KINDS[kind];
+  const label = sticker ? 'figurinha' : voice ? 'áudio gravado' : MEDIA_KINDS[kind];
   const body = `[${label}: ${media.original_name}]${text ? '\n' + text : ''}`;
   return recordMessage(userId, contact, 'out', body, source, {
     mediaId: media.id,

@@ -2,7 +2,10 @@
 // com esse conhecimento e, quando não sabe, pergunta ao atendente e guarda a resposta para as próximas vezes.
 import { Router } from 'express';
 import Anthropic from '@anthropic-ai/sdk';
-import { db } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { db, MEDIA_DIR } from './db.js';
 import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
@@ -403,6 +406,8 @@ Como responder:
 - Converse com naturalidade, como uma pessoa: leia o que você já disse na conversa e não repita avisos, apresentações ou frases (por exemplo, que alguém da equipe vai falar com o cliente). Responda só o que o cliente perguntou agora.
 - Nome do cliente: use no máximo uma vez, só na sua primeira resposta da conversa. Se você já chamou o cliente pelo nome antes, não use o nome de novo.
 - Suas respostas podem virar áudio: escreva frases completas e claras, que soem bem faladas em voz alta.
+- Passe os preços da base com segurança. NÃO diga que vai "confirmar o valor antes de fechar", que "o preço pode sofrer alteração" ou avisos parecidos: isso só se o próprio conhecimento do negócio mandar avisar.
+- Quantidade em litros: escreva "1 litro" e "10 litros" (por extenso, nunca "10L"); mais de 1 litro é sempre "litros".
 
 Escolha a ação:
 - "responder": a base tem a informação. Coloque a mensagem para o cliente em "resposta" e deixe "duvida" vazia.
@@ -539,6 +544,99 @@ function creditsOut(userId) {
   publish(userId, 'ai', { credits_out: true });
 }
 
+// ---------- figurinhas: o cliente manda figurinha ou só emoji, a IA responde com outra figurinha do mesmo sentimento ----------
+// A biblioteca se monta sozinha: cada figurinha que chega é vista uma vez pela IA (sentimento e se é adequada).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_stickers (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    media_id   INTEGER NOT NULL,
+    hash       TEXT NOT NULL,
+    mood       TEXT NOT NULL,
+    ok         INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, hash)
+  );
+`);
+const MOODS = ['risada', 'feliz', 'amor', 'obrigado', 'joinha', 'triste', 'surpresa', 'bravo', 'tchau', 'bom_dia', 'boa_noite', 'comemorando', 'pensando', 'outro'];
+const MOOD_EMOJI = { risada: '😂', feliz: '😊', amor: '🥰', obrigado: '🙏😊', joinha: '👍', triste: '🥺', surpresa: '😮', bravo: '🙏', tchau: '👋😊', bom_dia: '☀️😊', boa_noite: '🌙😊', comemorando: '🎉', pensando: '🤔', outro: '😊' };
+const EMOJI_MOOD = [
+  [/[😂🤣😆😹😅]/u, 'risada'], [/[❤️😍🥰😘💖💕💗💓💞💙💚💜🧡🤍😻♥]/u, 'amor'], [/🙏/u, 'obrigado'], [/[👍👌🤙💪✅]/u, 'joinha'],
+  [/[😢😭😞😔🥺😿💔]/u, 'triste'], [/[😮😱😲🤯😳]/u, 'surpresa'], [/[😡😠🤬👎]/u, 'bravo'], [/[👋]/u, 'tchau'],
+  [/[🎉🥳🎊🍾]/u, 'comemorando'], [/[🤔🧐]/u, 'pensando'], [/[☀🌞🌅]/u, 'bom_dia'], [/[🌙😴🌛]/u, 'boa_noite'],
+];
+const ONLY_EMOJI = /^[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}\s]+$/u;
+const STICKER_SCHEMA = {
+  type: 'object',
+  properties: { sentimento: { type: 'string', enum: MOODS }, adequada: { type: 'boolean' } },
+  required: ['sentimento', 'adequada'],
+  additionalProperties: false,
+};
+const emojiMood = (t) => EMOJI_MOOD.find(([re]) => re.test(t))?.[1] || 'feliz';
+
+/** Sentimento de uma figurinha (vista pela IA uma vez e guardada na biblioteca). */
+async function stickerMood(userId, md) {
+  const file = path.join(MEDIA_DIR, md.file);
+  if (!fs.existsSync(file) || md.size > 4 * 1024 * 1024) return null;
+  const buf = fs.readFileSync(file);
+  const hash = crypto.createHash('sha256').update(buf).digest('hex');
+  const known = db.prepare('SELECT * FROM ai_stickers WHERE user_id = ? AND hash = ?').get(userId, hash);
+  if (known) return known;
+  const r = await ask({
+    system: 'Você classifica figurinhas (stickers) de WhatsApp para um atendimento comercial. Diga o sentimento principal dela e se é adequada para uma empresa mandar a um cliente (não é adequada se tiver palavrão, conteúdo sexual, violência, política, religião, deboche ofensivo ou o rosto de alguém em situação constrangedora).',
+    messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/webp', data: buf.toString('base64') } }, { type: 'text', text: 'Classifique esta figurinha.' }] }],
+    maxTokens: 200,
+    schema: STICKER_SCHEMA,
+  });
+  aiCost(userId, 'ai_sticker', 'Viu uma figurinha', r.usd);
+  const mood = MOODS.includes(r.out.sentimento) ? r.out.sentimento : 'outro';
+  db.prepare('INSERT OR IGNORE INTO ai_stickers (user_id, media_id, hash, mood, ok) VALUES (?, ?, ?, ?, ?)').run(userId, md.id, hash, mood, r.out.adequada ? 1 : 0);
+  return db.prepare('SELECT * FROM ai_stickers WHERE user_id = ? AND hash = ?').get(userId, hash);
+}
+
+/** O cliente mandou só figurinha ou só emoji (desde a última resposta): responde com figurinha (ou emoji). Devolve true se respondeu. */
+async function stickerReply(userId, contact, cost) {
+  const rows = db
+    .prepare(
+      `SELECT m.body, m.transcript, md.* , m.id AS msg_id FROM messages m LEFT JOIN media md ON md.id = m.media_id
+        WHERE m.contact_id = ? AND m.direction = 'in' AND m.id > COALESCE((SELECT MAX(id) FROM messages WHERE contact_id = ? AND direction = 'out'), 0)
+        ORDER BY m.id`
+    )
+    .all(contact.id, contact.id);
+  const sticker = (r) => /^\[figurinha/.test(r.body || '') && /^image\/webp/.test(r.mime || '');
+  const emoji = (r) => !r.mime && ONLY_EMOJI.test(String(r.body || '').trim());
+  if (!rows.length || !rows.every((r) => sticker(r) || emoji(r))) return false;
+  const last = rows[rows.length - 1];
+  let mood = 'feliz';
+  let sent = null;
+  if (sticker(last)) {
+    try {
+      sent = await stickerMood(userId, last);
+    } catch (e) {
+      console.warn('[ia] figurinha:', e.message);
+    }
+    mood = sent?.mood || 'feliz';
+  } else mood = emojiMood(last.body);
+  // Outra figurinha do mesmo sentimento, que não seja a que o cliente mandou nem uma das últimas mandadas a ele.
+  const pick = db
+    .prepare(
+      `SELECT s.media_id FROM ai_stickers s JOIN media md ON md.id = s.media_id
+        WHERE s.user_id = ? AND s.ok = 1 AND s.mood = ? AND s.hash != ?
+          AND s.media_id NOT IN (SELECT media_id FROM messages WHERE contact_id = ? AND direction = 'out' AND media_id IS NOT NULL ORDER BY id DESC LIMIT 5)
+        ORDER BY RANDOM() LIMIT 1`
+    )
+    .get(userId, mood, sent?.hash || '', contact.id);
+  try {
+    if (pick) await sendMediaToContact(userId, contact.id, pick.media_id, { asSticker: true, source: 'ai' });
+    else await sendToContact(userId, contact.id, MOOD_EMOJI[mood] || '😊', 'ai');
+  } catch (e) {
+    console.warn('[ia] responder figurinha:', e.message);
+    await sendToContact(userId, contact.id, MOOD_EMOJI[mood] || '😊', 'ai');
+  }
+  aiSpend(userId, cost, 'ai_reply', `Figurinha para ${contact.name || contact.phone}`, 0);
+  return true;
+}
+
 /** Responde o cliente agora. Com answer (resposta da equipe a uma dúvida), só escreve a resposta. Devolve true se mandou. */
 async function replyNow(userId, contactId, extra = null, { answer = false } = {}) {
   const contact = getContact(userId, contactId);
@@ -551,6 +649,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     creditsOut(userId);
     return false;
   }
+  if (!extra && !answer && (await stickerReply(userId, contact, cost))) return true;
   if (brain.voice_mode !== 'text' && voiceOf(userId, brain)) zvWarm(); // liga o motor de voz enquanto transcreve e pensa na resposta
   const heardAudio = await hearAudios(userId, contact.id);
   let r;

@@ -637,9 +637,16 @@ export async function sendText(userId, chatId, text, { quotedWaId = null } = {})
   return idOf(r?.id);
 }
 
-export async function sendMedia(userId, chatId, { file, name, caption, voice, quotedWaId = null }) {
+export async function sendMedia(userId, chatId, { file, name, caption, voice, sticker = false, quotedWaId = null }) {
   if (FAKE) return fakeSend(userId, chatId);
   const client = clientFor(userId, chatId);
+  // Figurinha: a API oficial e o uazapi têm sendSticker; no WPPConnect é sendImageAsSticker (ou Gif, se for animada).
+  if (sticker) {
+    const animated = fs.readFileSync(file).includes('ANIM');
+    const r = client.sendSticker ? await client.sendSticker(chatId, file, quotedWaId || undefined)
+      : animated ? await client.sendImageAsStickerGif(chatId, file) : await client.sendImageAsSticker(chatId, file);
+    return idOf(r?.id);
+  }
   const r = voice
     ? await client.sendPtt(chatId, file, name, undefined, quotedWaId || undefined)
     : await client.sendFile(chatId, file, { filename: name, caption: caption || undefined, quotedMsg: quotedWaId || undefined });

@@ -286,6 +286,11 @@ async function eleven(userId, p, init = {}, key = keyOf()) {
 }
 
 /** Gera o áudio (MP3) do texto e guarda na biblioteca como arquivo escondido. Reaproveita textos repetidos. */
+// Pronúncia: palavras que a voz lê com a vogal errada. O acento só serve para a voz (o cliente não vê este texto).
+// Verbo "retorno" ("já te retorno") é aberto: retórno; o substantivo ("o retorno") fica como está.
+const PRONUNCIA = [
+  [/\b(te|já|eu|lhe|logo|depois|em breve|já te|eu te)\s+(retorno|torno)\b/giu, (m, a, w) => `${a} ${w.replace(/o(rno)$/i, 'ó$1')}`],
+];
 const CENTS = (c) => (c === '00' ? '' : ` e ${Number(c)} centavo${Number(c) === 1 ? '' : 's'}`);
 /**
  * Texto escrito -> texto para falar: sem emoji, link, formatação ou símbolo que a voz lê embolado; preço por extenso;
@@ -299,12 +304,16 @@ export function speakable(text) {
     .replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\b/g, (_, r, c) => `${r} rea${r === '1' ? 'l' : 'is'}${CENTS(c)}`)
     .replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)\b/g, (_, r) => `${r} rea${r === '1' ? 'l' : 'is'}`)
     .replace(/(\d)\s*%/g, '$1 por cento')
+    // Litros: "1L" → "1 litro", "10L"/"1,5 L" → "litros" (mais de 1 é plural); "ml" → "mililitros".
+    .replace(/\b(\d+(?:[.,]\d+)?)\s*(l|lt|lts|litros?)\b/gi, (_, n) => `${n} ${n === '1' ? 'litro' : 'litros'}`)
+    .replace(/\b(\d+(?:[.,]\d+)?)\s*ml\b/gi, (_, n) => `${n} ${n === '1' ? 'mililitro' : 'mililitros'}`)
     .replace(/\b(\d{1,2})\s*x\b/gi, '$1 vezes')
     .replace(/\s*&\s*/g, ' e ')
     .replace(/^\s*(?:[-•–·]|\d+[.)])\s+/gm, '');
   // Cada linha é uma frase (listas viram frases curtas).
   t = t.split(/\n+/).map((l) => l.replace(/\s+/g, ' ').trim()).filter((l) => /[\p{L}\d]/u.test(l)).map((l) => (/[.!?…:;,]$/.test(l) ? l : `${l}.`)).join(' ');
   t = t.replace(/\s+([.,!?;:])/g, '$1').replace(/([!?.])\1+/g, '$1').replace(/[:;,]$/, '.').trim();
+  for (const [re, to] of PRONUNCIA) t = t.replace(re, to);
   return t && !/[.!?…]$/.test(t) ? `${t}.` : t;
 }
 

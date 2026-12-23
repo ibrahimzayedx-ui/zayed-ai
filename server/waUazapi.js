@@ -158,6 +158,9 @@ export function uazClient(row) {
         ...(caption && type !== 'audio' ? { text: caption } : {}), ...(type === 'document' ? { docName: filename || path.basename(file) } : {}), ...(quotedMsg ? { replyid: quotedMsg } : {}),
       } }));
     },
+    async sendSticker(chatId, file, quoted) {
+      return sentId(await r('/send/media', { method: 'POST', body: { number: numberOf(chatId), type: 'sticker', file: dataUrl(file, 'image/webp'), ...(quoted ? { replyid: quoted } : {}) } }));
+    },
     async sendPtt(chatId, file, _name, _x, quoted) {
       return sentId(await r('/send/media', { method: 'POST', body: { number: numberOf(chatId), type: 'ptt', file: dataUrl(file, mimeOf(file)), ...(quoted ? { replyid: quoted } : {}) } }));
     },
