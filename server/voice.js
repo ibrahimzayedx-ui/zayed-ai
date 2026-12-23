@@ -302,7 +302,9 @@ const CENTS = (c) => (c === '00' ? '' : ` e ${Number(c)} centavo${Number(c) === 
 export function speakable(text) {
   let t = String(text || '')
     .replace(/https?:\/\/\S+|www\.\S+/gi, '')
-    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}\u{20E3}]/gu, '')
+    // Emojis e o que sobra deles (tom de pele 🏻, bandeiras, seletores): a voz tentaria "ler" e embolava o fim da frase.
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{1F1E6}-\u{1F1FF}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}\u{E0020}-\u{E007F}]/gu, '')
+    .replace(/[^\P{So}°]|[\u2190-\u21FF\u27F0-\u27FF\u2900-\u297F]/gu, '') // outros símbolos (™, ©, setas…), menos o grau
     .replace(/[*_~`#>|]/g, '')
     .replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+),(\d{2})\b/g, (_, r, c) => `${r} rea${r === '1' ? 'l' : 'is'}${CENTS(c)}`)
     .replace(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)\b/g, (_, r) => `${r} rea${r === '1' ? 'l' : 'is'}`)
