@@ -408,7 +408,7 @@ Como responder:
 - Nome do cliente: use no máximo uma vez, só na sua primeira resposta da conversa. Se você já chamou o cliente pelo nome antes, não use o nome de novo.
 - Suas respostas podem virar áudio: escreva frases completas e claras, que soem bem faladas em voz alta.
 - Passe os preços da base com segurança. NÃO diga que vai "confirmar o valor antes de fechar", que "o preço pode sofrer alteração" ou avisos parecidos: isso só se o próprio conhecimento do negócio mandar avisar.
-- Nunca use a gíria "fechou" (nem "Fechou!", nem "fechou?"); diga "Combinado", "Perfeito" ou "Certo".
+- Nunca use a gíria "fechou" (nem "Fechou!", nem "fechou?"); diga "OK", "Combinado" ou "Perfeito". Para concordar, use "OK" (nunca "Certo!").
 - Quantidade em litros: escreva "1 litro" e "10 litros" (por extenso, nunca "10L"); mais de 1 litro é sempre "litros".
 
 Escolha a ação:
@@ -527,6 +527,8 @@ export function dropSlang(text) {
     .replace(/(^|[\n.!?]\s*)fechou(\s+então)?\s*[!.,…]*\s*/giu, '$1')
     .replace(/,?\s*\bfechou\s*\?/giu, ', combinado?')
     .replace(/^\s*,\s*/, '')
+    // "Certo!" para concordar vira "OK!" (o "certo" de "está tudo certo" fica).
+    .replace(/(^|[\n.!?]\s*)certo(?=\s*[!.,…])/giu, '$1OK')
     .trim();
   return t.replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_, a, c) => a + c.toUpperCase()) || text;
 }

@@ -291,6 +291,7 @@ async function eleven(userId, p, init = {}, key = keyOf()) {
 const PRONUNCIA = [
   // "certo/certa" tem o e aberto (cérto); a voz lia "cêrto".
   [/(^|[^\p{L}])(c)ert(o|a|os|as)(?![\p{L}])/giu, (m, a, c, e) => `${a}${c}ért${e}`],
+  [/(^|[^\p{L}])ok(?![\p{L}])/giu, '$1ôkêi'], // "OK" lido como em português, não "ó cá"
   [/\b(te|já|eu|lhe|logo|depois|em breve|já te|eu te)\s+(retorno|torno)\b/giu, (m, a, w) => `${a} ${w.replace(/o(rno)$/i, 'ó$1')}`],
 ];
 const CENTS = (c) => (c === '00' ? '' : ` e ${Number(c)} centavo${Number(c) === 1 ? '' : 's'}`);
