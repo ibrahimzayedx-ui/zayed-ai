@@ -161,7 +161,7 @@ export function mediaKind(mime) {
 }
 
 /** Envia um arquivo da biblioteca (imagem, vídeo, documento ou áudio como gravação de voz). */
-export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, asSticker = false, source = 'flow', quotedId = null, sentBy = null, aiVoice = false } = {}) {
+export async function sendMediaToContact(userId, contactId, mediaId, { caption = '', asVoice = false, asSticker = false, speed = 1, source = 'flow', quotedId = null, sentBy = null, aiVoice = false } = {}) {
   const contact = getContact(userId, contactId);
   if (!contact) throw err(404, 'Contato não encontrado.');
   let media = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(mediaId, userId);
@@ -175,8 +175,9 @@ export async function sendMediaToContact(userId, contactId, mediaId, { caption =
   let voice = kind === 'audio' && asVoice;
   const q = quotedWaId(userId, contact, quotedId);
   // Voz gravada no navegador vem em WebM; o WhatsApp só toca áudio de voz em OGG/Opus.
-  if (voice && !/ogg/.test(media.mime)) {
-    const ogg = await convertToOgg(userId, media);
+  // speed: a resposta em voz da IA sai mais rápida, sem mudar o tom (atempo do ffmpeg).
+  if (voice && (!/ogg/.test(media.mime) || speed !== 1)) {
+    const ogg = await convertToOgg(userId, media, speed);
     if (ogg) media = ogg;
     // Sem ffmpeg no servidor: manda como arquivo de áudio comum, que o WhatsApp toca
     // (como gravação de voz, um WebM chega mas não abre no celular).
@@ -206,14 +207,14 @@ export async function sendMediaToContact(userId, contactId, mediaId, { caption =
 }
 
 /** Converte um áudio para OGG/Opus com o ffmpeg (se estiver instalado). Devolve o arquivo novo. */
-function convertToOgg(userId, media) {
+function convertToOgg(userId, media, speed = 1) {
   const input = path.join(MEDIA_DIR, media.file);
   const file = `${userId}-${crypto.randomBytes(10).toString('hex')}.ogg`;
   const output = path.join(MEDIA_DIR, file);
   return new Promise((resolve) => {
     execFile(
       process.env.FFMPEG_PATH || 'ffmpeg',
-      ['-y', '-loglevel', 'error', '-i', input, '-vn', '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', output],
+      ['-y', '-loglevel', 'error', '-i', input, '-vn', ...(speed !== 1 ? ['-filter:a', `atempo=${Math.min(2, Math.max(0.5, speed))}`] : []), '-c:a', 'libopus', '-b:a', '32k', '-ac', '1', '-ar', '48000', output],
       { timeout: 60000 },
       (e) => {
         if (e || !fs.existsSync(output)) {

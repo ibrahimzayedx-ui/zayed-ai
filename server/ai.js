@@ -21,6 +21,7 @@ const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 3000; // espera o clie
 // Tempo máximo esperando o motor de voz (desligado ele leva ~1 min para ligar): passou disso, segue sem ele.
 const HEAR_WAIT_MS = Number(process.env.AI_HEAR_WAIT_MS) || 15000; // áudios antigos quando o cliente já escreveu depois
 const VOICE_WAIT_MS = Number(process.env.AI_VOICE_WAIT_MS) || 20000; // gerar a resposta na voz clonada
+const VOICE_SPEED = Number(process.env.AI_VOICE_SPEED) || 1.3; // velocidade da voz nas respostas (1 = normal)
 const within = (p, ms) => Promise.race([p, new Promise((ok) => setTimeout(() => ok('timeout'), ms))]);
 const HUMAN_QUIET_MIN = 30; // alguém da equipe respondeu há pouco: a IA não se mete
 
@@ -407,6 +408,7 @@ Como responder:
 - Nome do cliente: use no máximo uma vez, só na sua primeira resposta da conversa. Se você já chamou o cliente pelo nome antes, não use o nome de novo.
 - Suas respostas podem virar áudio: escreva frases completas e claras, que soem bem faladas em voz alta.
 - Passe os preços da base com segurança. NÃO diga que vai "confirmar o valor antes de fechar", que "o preço pode sofrer alteração" ou avisos parecidos: isso só se o próprio conhecimento do negócio mandar avisar.
+- Nunca use a gíria "fechou" (nem "Fechou!", nem "fechou?"); diga "Combinado", "Perfeito" ou "Certo".
 - Quantidade em litros: escreva "1 litro" e "10 litros" (por extenso, nunca "10L"); mais de 1 litro é sempre "litros".
 
 Escolha a ação:
@@ -505,7 +507,7 @@ async function sendReply(userId, contactId, text, voiceId) {
       // shortcut: o áudio que passou do tempo continua sendo gerado (e conta tokens) e é descartado; cancelar o trabalho se pesar.
       const mediaId = await within(synthesize(userId, Number(voiceId), spoken), VOICE_WAIT_MS);
       if (mediaId === 'timeout') throw new Error(`a voz passou de ${VOICE_WAIT_MS / 1000} s; mandando em texto`);
-      await sendMediaToContact(userId, contactId, mediaId, { caption: '', asVoice: true, source: 'ai' });
+      await sendMediaToContact(userId, contactId, mediaId, { caption: '', asVoice: true, speed: VOICE_SPEED, source: 'ai' });
       return;
     } catch (e) {
       console.warn('[ia] responder em áudio:', e.message);
@@ -519,6 +521,16 @@ const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * O nome do cliente vai no máximo uma vez: se a IA já chamou o cliente pelo nome nesta conversa, tira o nome da
  * resposta nova (o modelo tende a copiar o próprio histórico, que repete o nome em toda mensagem).
  */
+/** Tira gírias que o dono não quer na fala ("Fechou!"). No meio da frase, "fechou?" vira "combinado?". */
+export function dropSlang(text) {
+  const t = String(text || '')
+    .replace(/(^|[\n.!?]\s*)fechou(\s+então)?\s*[!.,…]*\s*/giu, '$1')
+    .replace(/,?\s*\bfechou\s*\?/giu, ', combinado?')
+    .replace(/^\s*,\s*/, '')
+    .trim();
+  return t.replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_, a, c) => a + c.toUpperCase()) || text;
+}
+
 export function dropRepeatedName(contact, text, saidBefore = null) {
   const first = String(contact?.name || '').trim().split(/\s+/)[0].replace(/[^\p{L}'-]/gu, '');
   if (first.length < 3 || !text) return text;
@@ -662,7 +674,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   if (!r) return false;
   const out = r.out;
   aiSpend(userId, cost, 'ai_reply', `Resposta para ${contact.name || contact.phone}`, r.usd);
-  const text = dropRepeatedName(contact, String(out.resposta || '').trim());
+  const text = dropSlang(dropRepeatedName(contact, String(out.resposta || '').trim()));
   if (answer) {
     // Resposta da equipe: só a mensagem para o cliente (sem nova dúvida nem transferência).
     if (!text || out.acao !== 'responder') return false;
@@ -722,7 +734,7 @@ export async function aiFlowReply(userId, contact, { connectionId = null, instru
   if (!r) return { ok: false, error: 'Não havia mensagem do cliente para a IA responder.' };
   const out = r.out;
   aiSpend(userId, cost, 'ai_flow', `Resposta no fluxo para ${contact.name || contact.phone}`, r.usd);
-  const text = dropRepeatedName(contact, String(out.resposta || '').trim());
+  const text = dropSlang(dropRepeatedName(contact, String(out.resposta || '').trim()));
   if (text) await sendToContact(userId, contact.id, text, 'ai');
   // Não sabia: a dúvida vai para a equipe (aba Dúvidas). A resposta da equipe vai para o cliente e a IA aprende.
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim() && !contact.is_test) {
