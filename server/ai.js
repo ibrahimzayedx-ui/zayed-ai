@@ -509,6 +509,31 @@ async function sendReply(userId, contactId, text, voiceId) {
   await sendToContact(userId, contactId, text, 'ai');
 }
 
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * O nome do cliente vai no máximo uma vez: se a IA já chamou o cliente pelo nome nesta conversa, tira o nome da
+ * resposta nova (o modelo tende a copiar o próprio histórico, que repete o nome em toda mensagem).
+ */
+export function dropRepeatedName(contact, text, saidBefore = null) {
+  const first = String(contact?.name || '').trim().split(/\s+/)[0].replace(/[^\p{L}'-]/gu, '');
+  if (first.length < 3 || !text) return text;
+  const name = new RegExp(`(?<![\\p{L}])${escRe(first)}(?![\\p{L}])`, 'iu');
+  if (!name.test(text)) return text;
+  const said = saidBefore ?? db
+    .prepare("SELECT body FROM messages WHERE contact_id = ? AND direction = 'out' AND source = 'ai' ORDER BY id DESC LIMIT 30")
+    .all(contact.id)
+    .some((m) => name.test(m.body || ''));
+  if (!said) return text;
+  const n = escRe(first);
+  const out = text
+    .replace(new RegExp(`^(\\s*)${n}\\s*[,!:]?\\s*`, 'iu'), '$1') // "Luminax, consegui..." -> "consegui..."
+    .replace(new RegExp(`\\s*,\\s*${n}(?![\\p{L}])(\\s*[,])?`, 'giu'), (m, c) => (c ? ',' : '')) // "Show, Luminax!" -> "Show!"
+    .replace(new RegExp(`\\s+${n}(?=\\s*[!?.])`, 'giu'), '') // "Boa noite Luminax!" -> "Boa noite!"
+    .replace(new RegExp(`(?<![\\p{L}])${n}(?![\\p{L}])\\s*,\\s*`, 'giu'), ''); // "... falar, Luminax, é só" restos
+  const t = out.replace(/^\s*[,!]\s*/, '').replace(/ {2,}/g, ' ');
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : text;
+}
+
 /** Avisa uma vez quando os créditos da IA acabam. */
 function creditsOut(userId) {
   publish(userId, 'ai', { credits_out: true });
@@ -538,7 +563,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   if (!r) return false;
   const out = r.out;
   aiSpend(userId, cost, 'ai_reply', `Resposta para ${contact.name || contact.phone}`, r.usd);
-  const text = String(out.resposta || '').trim();
+  const text = dropRepeatedName(contact, String(out.resposta || '').trim());
   if (answer) {
     // Resposta da equipe: só a mensagem para o cliente (sem nova dúvida nem transferência).
     if (!text || out.acao !== 'responder') return false;
@@ -598,7 +623,7 @@ export async function aiFlowReply(userId, contact, { connectionId = null, instru
   if (!r) return { ok: false, error: 'Não havia mensagem do cliente para a IA responder.' };
   const out = r.out;
   aiSpend(userId, cost, 'ai_flow', `Resposta no fluxo para ${contact.name || contact.phone}`, r.usd);
-  const text = String(out.resposta || '').trim();
+  const text = dropRepeatedName(contact, String(out.resposta || '').trim());
   if (text) await sendToContact(userId, contact.id, text, 'ai');
   // Não sabia: a dúvida vai para a equipe (aba Dúvidas). A resposta da equipe vai para o cliente e a IA aprende.
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim() && !contact.is_test) {
