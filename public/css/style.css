@@ -2428,3 +2428,4 @@ button.dd-item { width: 100%; background: none; border: 0; font: inherit; color:
 #oaStatus:empty { display: none; }
 #oaStatus .icon, #oaStatus svg { width: 14px; height: 14px; vertical-align: -2px; }
 .error-text { color: var(--danger); }
+.voice-cfg { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 300px)); gap: 12px; margin-top: 14px; }

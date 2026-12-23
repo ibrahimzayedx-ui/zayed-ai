@@ -1,7 +1,7 @@
 // Tour guiado do painel: no primeiro acesso, passa por cada tela destacando onde fica cada coisa.
 // Também abre pela Ajuda (botão "Fazer o tour") — qualquer tela pode pedir com dispatchEvent(new Event('zayed:tour')).
-import { auth, appPath } from './api.js?v=202612222113';
-import { icon, esc } from './ui.js?v=202612222113';
+import { auth, appPath } from './api.js?v=202612222118';
+import { icon, esc } from './ui.js?v=202612222118';
 
 const nav = (p) => `#nav a[href="${p}"], #nav2 a[href="${p}"]`;
 const cfg = (k) => `.cfg-nav a[href="/app/configuracoes/${k}"]`;

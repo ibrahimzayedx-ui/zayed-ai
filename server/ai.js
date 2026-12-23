@@ -106,8 +106,10 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
 }
 
 // Depois de cada leitura: o relatório do que a IA aprendeu (mostrado na tela) e o fluxo criado na Automação.
-// voice_id: voz do Zayed Voz usada para responder em áudio quando o cliente manda áudio (vazio = responde em texto).
-for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER']]) {
+// voice_id: voz usada nas respostas em áudio (vazio = a voz mais recente da conta).
+// voice_mode: 'auto' (áudio do cliente recebe áudio, intercalando com texto), 'ratio' (3 de cada 10 respostas em áudio),
+// 'text' (somente texto) ou 'voice' (somente áudio; respostas longas ainda vão em texto).
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"]]) {
   if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
 }
 
@@ -367,7 +369,8 @@ export function scheduleReply(userId, contactId) {
   clearTimeout(timers.get(contactId));
   // Chegou áudio e o número responde com voz: já acorda o motor enquanto espera o cliente terminar.
   const c = getContact(userId, contactId);
-  if (c?.connection_id && brainRow(userId, c.connection_id).voice_id) zvWarm();
+  const cb = c?.connection_id && brainRow(userId, c.connection_id);
+  if (cb && cb.voice_mode !== 'text' && voiceOf(userId, cb)) zvWarm();
   timers.set(
     contactId,
     setTimeout(() => {
@@ -468,10 +471,28 @@ const lastAiWasVoice = (contactId) =>
         WHERE m.id = (SELECT MAX(id) FROM messages WHERE contact_id = ? AND direction = 'out' AND source = 'ai') AND md.mime LIKE 'audio/%'`
     )
     .get(contactId);
-/** Manda a resposta da IA como mensagem de voz com a voz escolhida, intercalando com texto. Se não der, manda em texto. */
+/** Voz das respostas em áudio: a escolhida no número ou, sem escolha, a mais recente da conta. null = não há voz clonada. */
+function voiceOf(userId, brain) {
+  const pick = brain.voice_id && db.prepare('SELECT id FROM voices WHERE id = ? AND user_id = ?').get(brain.voice_id, userId);
+  return (pick || db.prepare('SELECT id FROM voices WHERE user_id = ? ORDER BY id DESC LIMIT 1').get(userId))?.id || null;
+}
+const VOICE_MODES = ['auto', 'ratio', 'text', 'voice'];
+const RATIO_SLOTS = [1, 4, 7]; // 3 de cada 10 respostas, espalhadas
+/** Esta resposta vai em áudio? Devolve a voz ou null. heardAudio: o cliente acabou de mandar áudio. */
+function replyVoice(userId, brain, contactId, heardAudio) {
+  const voice = brain.voice_mode === 'text' ? null : voiceOf(userId, brain);
+  if (!voice) return null;
+  if (brain.voice_mode === 'voice') return voice;
+  if (brain.voice_mode === 'ratio') {
+    const n = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE contact_id = ? AND direction = 'out' AND source = 'ai'").get(contactId).n;
+    return RATIO_SLOTS.includes(n % 10) ? voice : null;
+  }
+  return heardAudio && !lastAiWasVoice(contactId) ? voice : null;
+}
+/** Manda a resposta da IA como mensagem de voz (voiceId) ou em texto. Se o áudio não der, manda em texto. */
 async function sendReply(userId, contactId, text, voiceId) {
   const spoken = text.replace(/[*_~`]/g, '').trim();
-  if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS && !lastAiWasVoice(contactId)) {
+  if (voiceId && spoken && spoken.length <= VOICE_MAX_CHARS) {
     try {
       // Motor de voz demorando (desligado): manda em texto para o cliente não ficar esperando.
       // shortcut: o áudio que passou do tempo continua sendo gerado (e conta tokens) e é descartado; cancelar o trabalho se pesar.
@@ -503,7 +524,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     creditsOut(userId);
     return false;
   }
-  if (brain.voice_id) zvWarm(); // liga o motor de voz enquanto transcreve e pensa na resposta
+  if (brain.voice_mode !== 'text' && voiceOf(userId, brain)) zvWarm(); // liga o motor de voz enquanto transcreve e pensa na resposta
   const heardAudio = await hearAudios(userId, contact.id);
   let r;
   try {
@@ -521,10 +542,10 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     if (!text || out.acao !== 'responder') return false;
     // Cliente vinha falando por áudio: a resposta pode ir na voz clonada (seguindo o intercalar de áudio e texto).
     const lastIn = db.prepare("SELECT md.mime FROM messages m LEFT JOIN media md ON md.id = m.media_id WHERE m.contact_id = ? AND m.direction = 'in' ORDER BY m.id DESC LIMIT 1").get(contact.id);
-    await sendReply(userId, contact.id, text, /^audio\//.test(lastIn?.mime || '') ? brain.voice_id : null);
+    await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, /^audio\//.test(lastIn?.mime || '')));
     return true;
   }
-  if (text) await sendReply(userId, contact.id, text, heardAudio ? brain.voice_id : null);
+  if (text) await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, heardAudio));
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
   } else if (out.acao === 'transferir') {
@@ -964,7 +985,7 @@ function brainOut(userId, conn) {
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
-    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: b.voice_id || null,
+    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto',
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
     report: (() => {
@@ -1018,6 +1039,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     if (vid && !db.prepare('SELECT 1 FROM voices WHERE id = ? AND user_id = ?').get(vid, req.user.id)) throw fail(404, 'Essa voz não existe mais. Escolha outra.');
     db.prepare('UPDATE ai_brains SET voice_id = ? WHERE connection_id = ?').run(vid, conn.id);
   }
+  if (body.voice_mode !== undefined) db.prepare('UPDATE ai_brains SET voice_mode = ? WHERE connection_id = ?').run(VOICE_MODES.includes(body.voice_mode) ? body.voice_mode : 'auto', conn.id);
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
     body.enabled !== undefined ? (body.enabled ? 1 : 0) : b.enabled,
     val('knowledge', MAX_KNOWLEDGE),

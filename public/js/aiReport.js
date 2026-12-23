@@ -1,7 +1,7 @@
 // Relatório da leitura da IA: dúvidas e objeções que os clientes tiveram nas conversas lidas.
 // Aparece no Ao vivo (Conversas), na montagem de fluxo e no Atendente IA.
-import { api, url } from './api.js?v=202612222113';
-import { icon, esc, toast, modal } from './ui.js?v=202612222113';
+import { api, url } from './api.js?v=202612222118';
+import { icon, esc, toast, modal } from './ui.js?v=202612222118';
 
 const plural = (n, um, varios) => `${Number(n).toLocaleString('pt-BR')} ${Number(n) === 1 ? um : varios}`;
 const bar = (n, total) => `<span class="rp-bar"><span style="width:${Math.max(6, Math.round((n / Math.max(total, 1)) * 100))}%"></span></span>`;

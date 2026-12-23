@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query, apiUrl } from '../api.js?v=202612222113';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612222113';
-import { openAiReport } from '../aiReport.js?v=202612222113';
+import { api, auth, query, apiUrl } from '../api.js?v=202612222118';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612222118';
+import { openAiReport } from '../aiReport.js?v=202612222118';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -226,12 +226,25 @@ export default {
           <div class="field" style="margin:14px 0 0"><label>Seu celular principal com WhatsApp <span style="color:#ef4444">*</span></label>
             <input class="input" id="notify" inputmode="tel" maxlength="20" placeholder="ex.: 5571999999999" value="${esc(b.notify_phone)}" style="max-width:260px" />
             ${(b.notify_phone || '').length < 12 ? `<div class="notice" style="margin-top:8px">${icon('alert')}<span><b>Obrigatório para ligar a IA.</b> Quando ela não souber responder, pergunta direto neste WhatsApp. Você responde por lá (texto, foto, documento ou áudio), a resposta vai para o cliente e a IA aprende.</span></div>` : '<div class="hint">A IA acha este WhatsApp, salva como Administrador e se apresenta por lá. Quando ela não souber responder, pergunta direto nele, pelo próprio número da conversa. É só responder por lá (texto, foto, documento ou áudio): a resposta vai para o cliente e a IA aprende.</div>'}</div>
-          <div class="field" style="margin:14px 0 0"><label>Responder áudio com áudio (voz clonada)</label>
-            <select class="input" id="voice" style="max-width:260px">
-              <option value="">Não: responde em texto</option>
-              ${(data.voices || []).map((v) => `<option value="${v.id}" ${v.id === b.voice_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
-            </select>
-            <div class="hint">${(data.voices || []).length ? 'Quando o cliente manda um áudio, a IA escuta, escreve a resposta e manda de volta como áudio nesta voz. Respostas longas (tabelas, listas) vão em texto. Usa tokens de voz na transcrição e no áudio.' : 'Clone uma voz em Agentes de voz para a IA responder os áudios dos clientes com ela.'}</div></div>
+          ${(data.voices || []).length ? `<div class="voice-cfg">
+            <div class="field" style="margin:0"><label>Como a IA responde</label>
+              <select class="input" id="voiceMode">
+                <option value="auto" ${!['ratio', 'text', 'voice'].includes(b.voice_mode) ? 'selected' : ''}>Texto e voz: a Zayed decide</option>
+                <option value="ratio" ${b.voice_mode === 'ratio' ? 'selected' : ''}>Texto e voz: 3 de cada 10 em áudio</option>
+                <option value="text" ${b.voice_mode === 'text' ? 'selected' : ''}>Somente texto</option>
+                <option value="voice" ${b.voice_mode === 'voice' ? 'selected' : ''}>Somente voz</option>
+              </select></div>
+            <div class="field" style="margin:0" ${b.voice_mode === 'text' ? 'hidden' : ''}><label>Voz das respostas em áudio</label>
+              <select class="input" id="voice">
+                ${data.voices.map((v) => `<option value="${v.id}" ${v.id === b.voice_id ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}
+              </select></div>
+          </div>
+          <div class="hint">${{
+            ratio: 'De cada 10 respostas da IA para um cliente, 3 vão em áudio nesta voz e o resto em texto. Respostas longas (tabelas, listas) vão sempre em texto. Usa tokens de voz.',
+            text: 'A IA responde tudo em texto. Ela continua entendendo os áudios que os clientes mandam.',
+            voice: 'A IA responde tudo em áudio nesta voz. Só respostas longas (tabelas, listas) vão em texto. Usa tokens de voz.',
+          }[b.voice_mode] || 'Quando o cliente manda áudio, a IA escuta e responde em áudio nesta voz, intercalando com texto para a conversa ficar natural. Respostas longas (tabelas, listas) vão sempre em texto. Usa tokens de voz.'}</div>`
+            : `<div class="hint" style="margin-top:14px">${icon('mic')} Clone uma voz em <a href="/app/configuracoes/vozes" data-link>Agentes de voz</a> e a IA passa a responder também em áudio com ela.</div>`}
           <p class="muted small" style="margin:12px 0 0">${b.wa_ai ? 'Ligar aqui desmarca "Outra IA ou atendente responde neste número". ' : ''}Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
 
@@ -289,15 +302,20 @@ export default {
           toast(err.message, 'error');
         }
       };
-      $('#voice').onchange = async (e) => {
+      const saveVoice = (body, msg) => async () => {
         try {
-          Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { voice_id: e.target.value || null } }));
-          toast(b.voice_id ? 'Pronto: a IA vai responder os áudios dos clientes com esta voz.' : 'A IA volta a responder os áudios em texto.');
+          Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body }));
+          toast(msg());
+          render();
         } catch (err) {
           toast(err.message, 'error');
           render();
         }
       };
+      if ($('#voice')) {
+        $('#voice').onchange = (e) => saveVoice({ voice_id: e.target.value }, () => 'Pronto: as respostas em áudio vão nesta voz.')();
+        $('#voiceMode').onchange = (e) => saveVoice({ voice_mode: e.target.value }, () => ({ ratio: 'Pronto: 3 de cada 10 respostas vão em áudio.', text: 'Pronto: a IA responde somente em texto.', voice: 'Pronto: a IA responde somente em áudio.' }[b.voice_mode] || 'Pronto: a Zayed decide quando responder em áudio.'))();
+      }
       $('#save').onclick = async () => {
         try {
           Object.assign(b, await api(`/ai/brains/${cid}`, { method: 'PUT', body: { knowledge: $('#knowledge').value, instructions: $('#instructions').value, notify_phone: $('#notify').value } }));
