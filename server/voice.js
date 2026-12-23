@@ -289,6 +289,8 @@ async function eleven(userId, p, init = {}, key = keyOf()) {
 // Pronúncia: palavras que a voz lê com a vogal errada. O acento só serve para a voz (o cliente não vê este texto).
 // Verbo "retorno" ("já te retorno") é aberto: retórno; o substantivo ("o retorno") fica como está.
 const PRONUNCIA = [
+  // "certo/certa" tem o e aberto (cérto); a voz lia "cêrto".
+  [/(^|[^\p{L}])(c)ert(o|a|os|as)(?![\p{L}])/giu, (m, a, c, e) => `${a}${c}ért${e}`],
   [/\b(te|já|eu|lhe|logo|depois|em breve|já te|eu te)\s+(retorno|torno)\b/giu, (m, a, w) => `${a} ${w.replace(/o(rno)$/i, 'ó$1')}`],
 ];
 const CENTS = (c) => (c === '00' ? '' : ` e ${Number(c)} centavo${Number(c) === 1 ? '' : 's'}`);
