@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query } from '../api.js?v=202612222023';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612222023';
-import { openAiReport } from '../aiReport.js?v=202612222023';
+import { api, auth, query, apiUrl } from '../api.js?v=202612222113';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612222113';
+import { openAiReport } from '../aiReport.js?v=202612222113';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -255,6 +255,15 @@ export default {
         <div class="card" style="padding:18px;margin-bottom:16px">
           <h3 style="margin:0 0 4px">2. O que ela sabe sobre o seu negócio</h3>
           <div class="muted small" style="margin-bottom:10px">Confira e corrija. Pode escrever o que quiser aqui: preços, produtos, regras. É isso que a IA usa para responder.</div>
+          <div class="owner-audio">
+            <div class="owner-audio-text"><b>${icon('mic')} Conte sobre o seu negócio num áudio</b>
+              <div class="muted small">Fale à vontade, como se explicasse para um funcionário novo: a empresa, os produtos e preços, formas de pagamento e como você recebe, prazos e entrega, garantia e trocas, e o jeito de atender. A IA ouve, organiza e junta ao que ela já sabe. Até 10 minutos.</div></div>
+            <div class="owner-audio-btns">
+              <button type="button" class="btn btn-primary" id="oaRec" ${!data.configured || locked ? 'disabled' : ''}>${icon('mic')} Gravar áudio</button>
+              <label class="btn ${!data.configured || locked ? 'disabled' : ''}">${icon('upload')} Enviar arquivo<input type="file" id="oaFile" accept="audio/*" hidden ${!data.configured || locked ? 'disabled' : ''} /></label>
+            </div>
+            <div id="oaStatus" class="small" role="status" aria-live="polite"></div>
+          </div>
           <textarea class="input" id="knowledge" rows="16" style="min-height:340px;resize:vertical" maxlength="40000" placeholder="Depois de aprender, o conhecimento aparece aqui. Você também pode escrever à mão.">${esc(b.knowledge)}</textarea>
           <div class="field" style="margin-top:14px"><label>Orientações para a IA (opcional)</label>
             <textarea class="input" id="instructions" rows="3" style="min-height:76px;resize:vertical" maxlength="4000" placeholder="Ex.: sempre ofereça o kit completo; não dê desconto; chame o cliente pelo nome.">${esc(b.instructions)}</textarea></div>
@@ -309,6 +318,7 @@ export default {
           toast(err.message, 'error');
         }
       };
+      bindOwnerAudio(b);
       $('#test').onclick = () => testModal();
       root.querySelectorAll('[data-report]').forEach((btn) => (btn.onclick = () => openAiReport(cid)));
       root.querySelectorAll('[data-ask]').forEach((btn) => (btn.onclick = () => testModal(btn.dataset.ask === '' ? '' : b.report.perguntas[Number(btn.dataset.ask)])));
@@ -372,6 +382,95 @@ export default {
       });
     }
 
+    // ---------- o dono conta sobre o negócio num áudio ----------
+    let oaTimer = null;
+    let oaRec = null;
+    const oaSay = (html, cls = 'muted') => { const s = $('#oaStatus'); if (s) { s.className = `small ${cls}`; s.innerHTML = html; } };
+    const oaBusy = (on) => ['#oaRec', '#oaFile'].forEach((s) => $(s) && ($(s).disabled = on));
+    // busy: acabou de enviar. Sem isso, só avisa o fim se viu o áudio sendo aprendido (abrir a tela não repete o aviso).
+    function oaPoll(id, busy = false) {
+      clearInterval(oaTimer);
+      let seen = busy;
+      const tick = async () => {
+        let j;
+        try { j = await api(`/ai/brains/${id}/owner-audio`); } catch { return; }
+        if (id !== cid) return clearInterval(oaTimer);
+        if (['transcribing', 'learning'].includes(j.state)) seen = true;
+        if (j.state === 'transcribing') { oaBusy(true); oaSay(`${icon('hourglass')} Ouvindo o seu áudio… (se o motor de voz estava parado, leva até 2 minutos)`); }
+        else if (j.state === 'learning') { oaBusy(true); oaSay(`${icon('sparkle')} Organizando o que você falou no conhecimento da IA…`); }
+        else {
+          clearInterval(oaTimer);
+          oaBusy(false);
+          if (!seen) return;
+          if (j.state === 'done') { toast('Pronto! A IA aprendeu com o seu áudio. Confira o conhecimento abaixo.'); await loadBrains(); render(); }
+          else if (j.state === 'error') oaSay(esc(j.error || 'Não consegui aprender com o áudio.'), 'error-text');
+        }
+      };
+      tick();
+      oaTimer = setInterval(tick, 3000);
+    }
+    async function oaSend(file) {
+      if (!file) return;
+      if (!/^audio\//.test(file.type)) return toast('Escolha um arquivo de áudio.', 'error');
+      if (file.size > 25 * 1024 * 1024) return toast('O áudio pode ter no máximo 25 MB.', 'error');
+      oaBusy(true);
+      try {
+        // A IA reescreve o conhecimento salvo: guarda antes o que a pessoa editou na caixa.
+        if (dirty) { await api(`/ai/brains/${cid}`, { method: 'PUT', body: { knowledge: $('#knowledge').value, instructions: $('#instructions').value } }); dirty = false; }
+        oaSay(`${icon('upload')} Enviando o áudio…`);
+        const r = await fetch(apiUrl(`/api/media?hidden=1&name=${encodeURIComponent(file.name || 'audio')}`), { method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': file.type }, body: file });
+        const m = await r.json();
+        if (!r.ok) throw new Error(m.error || 'Falha ao enviar o áudio.');
+        await api(`/ai/brains/${cid}/owner-audio`, { method: 'POST', body: { media_id: m.id } });
+        oaPoll(cid, true);
+      } catch (err) {
+        oaBusy(false);
+        oaSay(esc(err.message), 'error-text');
+      }
+    }
+    function oaStop() {
+      if (!oaRec) return;
+      clearInterval(oaRec.timer);
+      oaRec.recorder.stop();
+    }
+    function bindOwnerAudio() {
+      if (!$('#oaRec')) return;
+      $('#oaFile').onchange = (e) => { oaSend(e.target.files[0]); e.target.value = ''; };
+      $('#oaRec').onclick = async () => {
+        if (oaRec) return oaStop();
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') return toast('Este navegador não grava áudio. Use "Enviar arquivo".', 'error');
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        } catch {
+          return toast('Sem acesso ao microfone. Clique no cadeado ao lado do endereço do site, libere o microfone e tente de novo.', 'error');
+        }
+        const type = ['audio/ogg;codecs=opus', 'audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
+        const recorder = new MediaRecorder(stream, type ? { mimeType: type } : {});
+        const chunks = [];
+        recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+        recorder.onstop = () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const secs = (Date.now() - oaRec.started) / 1000;
+          oaRec = null;
+          if ($('#oaRec')) { $('#oaRec').classList.remove('btn-danger'); $('#oaRec').innerHTML = `${icon('mic')} Gravar áudio`; }
+          if (secs < 5) return toast('Fale pelo menos alguns segundos.', 'error');
+          const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
+          const ext = { 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }[mime] || 'webm';
+          oaSend(new File(chunks, `sobre-o-negocio.${ext}`, { type: mime }));
+        };
+        recorder.start(250);
+        const label = () => { const s = Math.floor((Date.now() - oaRec.started) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+        oaRec = { recorder, started: Date.now(), timer: setInterval(() => {
+          if ($('#oaRec')) $('#oaRec').innerHTML = `${icon('stop')} Parar e enviar (${label()} de 10:00)`;
+          if (Date.now() - oaRec.started >= 600000) oaStop(); // até 10 minutos
+        }, 250) };
+        $('#oaRec').classList.add('btn-danger');
+        $('#oaRec').innerHTML = `${icon('stop')} Parar e enviar (0:00 de 10:00)`;
+      };
+      oaPoll(cid); // continua mostrando se já havia um áudio sendo aprendido
+    }
+
     function render() {
       paintTabs();
       if (tab === 'questions') return renderQuestions();
@@ -408,6 +507,10 @@ export default {
       .catch((err) => ($('#body').innerHTML = `<div class="card"><div class="empty small">${esc(err.message)}</div></div>`));
 
     return {
+      destroy() {
+        clearInterval(oaTimer);
+        if (oaRec) { clearInterval(oaRec.timer); oaRec.recorder.onstop = null; oaRec.recorder.stop(); oaRec.recorder.stream.getTracks().forEach((t) => t.stop()); }
+      },
       onEvent(name, d) {
         if (name === 'ai' && data) {
           const b = data.brains.find((x) => x.connection_id === d.connection_id);

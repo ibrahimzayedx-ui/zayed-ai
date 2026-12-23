@@ -2416,3 +2416,15 @@ button.dd-item { width: 100%; background: none; border: 0; font: inherit; color:
 .tour-actions { display: flex; align-items: center; gap: 6px; }
 .tour-actions .grow { flex: 1; }
 @media (prefers-reduced-motion: reduce) { .tour-spot, .tour-card, .tour-bar span { transition: none; } }
+
+/* ---------- Atendente IA: o dono conta sobre o negócio num áudio ---------- */
+.owner-audio { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 12px 14px; margin-bottom: 12px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.owner-audio-text { flex: 1; min-width: 240px; }
+.owner-audio-text b { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+.owner-audio-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.owner-audio label.btn { cursor: pointer; }
+.owner-audio label.btn.disabled { opacity: .55; cursor: not-allowed; pointer-events: none; }
+#oaStatus { flex-basis: 100%; }
+#oaStatus:empty { display: none; }
+#oaStatus .icon, #oaStatus svg { width: 14px; height: 14px; vertical-align: -2px; }
+.error-text { color: var(--danger); }

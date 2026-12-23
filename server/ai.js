@@ -9,7 +9,7 @@ import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
-import { synthesize, transcribeMessage, zvWarm } from './voice.js';
+import { synthesize, transcribeMessage, transcribeMedia, zvWarm } from './voice.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -1050,6 +1050,63 @@ aiRouter.get('/ai/reports', (req, res) => {
 // Gera o relatório de dúvidas e objeções de um número que a IA já leu, sem ler de novo (não gasta créditos):
 // usa o que ela aprendeu e as conversas mais recentes guardadas aqui.
 const reporting = new Set();
+// ---------- o dono conta sobre o negócio num áudio ----------
+// Leva minutos (motor de voz ligando + IA reescrevendo a base): roda em segundo plano e a tela pergunta como está.
+const ownerJobs = new Map(); // connection_id -> { state: 'transcribing' | 'learning' | 'done' | 'error', error, transcript }
+const OWNER_SYSTEM = `Você mantém a base de conhecimento que um atendente virtual de WhatsApp usa para responder os clientes de um negócio.
+O dono do negócio gravou um áudio contando sobre a empresa (atendimento, prazos, entrega, formas de pagamento, como recebe, produtos, preços, garantia, trocas, regras ou o que quiser).
+Reescreva a base COMPLETA incorporando tudo o que ele disse:
+- A fala do dono é a fonte mais confiável: se algo da base conflitar com o que ele disse, vale o que ele disse.
+- Mantenha tudo da base atual que não conflita. Não invente nada que não esteja na base ou na fala.
+- Organize em seções Markdown curtas e objetivas, por exemplo: ## Sobre o negócio, ## Produtos e serviços, ## Preços, ## Formas de pagamento, ## Prazos e entrega, ## Garantia e trocas, ## Como atender, ## Perguntas frequentes, ## Regras e políticas. Use só as que tiverem conteúdo.
+- Se existir a seção "## Respostas confirmadas pelo atendente", copie-a inteira, sem mudar, no final.
+- Ignore hesitações, repetições e palavras soltas da fala; escreva em frases claras.
+Responda só com a base, sem comentários. No máximo ${MAX_KNOWLEDGE} caracteres.`;
+
+async function learnOwnerAudio(userId, cid, md, job) {
+  const { text } = await transcribeMedia(userId, md);
+  if (!text || text === '(áudio sem fala)') throw fail(422, 'Não consegui ouvir fala no áudio. Grave de novo, perto do microfone.');
+  Object.assign(job, { state: 'learning', transcript: text.slice(0, 20000) });
+  const cost = platform().ai_learn_cost;
+  aiCanSpend(userId, cost);
+  const b = brainRow(userId, cid);
+  let r;
+  try {
+    r = await ask({ system: OWNER_SYSTEM, messages: [{ role: 'user', content: `BASE ATUAL:\n${b.knowledge.trim() || '(vazia)'}\n\nO DONO FALOU (transcrição do áudio):\n${text}` }], maxTokens: 16000, effort: 'medium' });
+  } catch (e) {
+    aiCost(userId, 'ai_owner_fail', 'Falha ao aprender com o áudio do dono', e.usd);
+    throw e;
+  }
+  const k = String(r.out || '').trim().slice(0, MAX_KNOWLEDGE);
+  if (!k) throw fail(422, 'A IA não conseguiu organizar o que você falou. Tente de novo.');
+  aiSpend(userId, cost, 'ai_owner', 'Aprendeu com o áudio do dono', r.usd);
+  db.prepare("UPDATE ai_brains SET knowledge = ?, updated_at = datetime('now') WHERE connection_id = ?").run(k, cid);
+  job.state = 'done';
+  publish(userId, 'ai', { owner_audio: { connection_id: cid, state: 'done' } });
+}
+
+aiRouter.post('/ai/brains/:cid/owner-audio', wrap(async (req, res) => {
+  const conn = connectionOf(req.user.id, req.params.cid);
+  requireFeature(req.user.id, 'ai_agent');
+  claude();
+  const cur = ownerJobs.get(conn.id);
+  if (cur && !['done', 'error'].includes(cur.state)) throw fail(409, 'Ainda estou aprendendo com o seu último áudio. Aguarde terminar.');
+  const md = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(Number(req.body?.media_id), req.user.id);
+  if (!md || !/^audio\//.test(md.mime)) throw fail(400, 'Envie um áudio.');
+  aiCanSpend(req.user.id, platform().ai_learn_cost);
+  const job = { state: 'transcribing' };
+  ownerJobs.set(conn.id, job);
+  res.status(202).json(job);
+  learnOwnerAudio(req.user.id, conn.id, md, job).catch((e) => {
+    console.error('[ia] áudio do dono:', e.status ? e.message : e);
+    Object.assign(job, { state: 'error', error: e.status ? e.message : 'Não consegui aprender com o áudio. Tente de novo.' });
+  });
+}));
+aiRouter.get('/ai/brains/:cid/owner-audio', wrap(async (req, res) => {
+  const conn = connectionOf(req.user.id, req.params.cid);
+  res.json(ownerJobs.get(conn.id) || { state: 'idle' });
+}));
+
 aiRouter.post('/ai/brains/:cid/report', wrap(async (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);
   requireFeature(req.user.id, 'ai_agent');

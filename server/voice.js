@@ -614,6 +614,14 @@ export async function transcribeMessage(userId, contactId, messageId) {
   if (m.transcript) return { transcript: m.transcript, tokens: 0 };
   const md = m.media_id && db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(m.media_id, userId);
   if (!md || !String(md.mime).startsWith('audio/')) throw fail(400, 'Esta mensagem não é um áudio.');
+  const { text, tokens } = await transcribeMedia(userId, md);
+  db.prepare('UPDATE messages SET transcript = ? WHERE id = ?').run(text.slice(0, 8000), m.id);
+  return { transcript: text, tokens };
+}
+
+/** Transcreve um áudio guardado (media) e cobra os tokens de voz. Devolve { text, seconds, tokens }. */
+export async function transcribeMedia(userId, md) {
+  if (!md || !String(md.mime).startsWith('audio/')) throw fail(400, 'Isto não é um áudio.');
   const file = path.join(MEDIA_DIR, md.file);
   if (!fs.existsSync(file)) throw fail(404, 'O arquivo deste áudio não está mais no servidor.');
   // Estimativa antes (áudio do WhatsApp ≈ 2 KB por segundo) para não começar sem saldo.
@@ -662,8 +670,7 @@ export async function transcribeMessage(userId, contactId, messageId) {
   const charged = billingState(userId)?.unlimited ? 0 : tokens;
   db.prepare('INSERT INTO voice_usage (user_id, provider, kind, units, tokens, cost) VALUES (?, ?, ?, ?, ?, ?)')
     .run(userId, 'eleven', 'stt', seconds, charged, (seconds / 3600) * STT_COST_HOUR);
-  db.prepare('UPDATE messages SET transcript = ? WHERE id = ?').run(text.slice(0, 8000), m.id);
-  return { transcript: text, tokens: charged };
+  return { text, seconds, tokens: charged };
 }
 
 voiceRouter.post('/chats/:cid/messages/:mid/transcribe', wrap(async (req, res) => {
