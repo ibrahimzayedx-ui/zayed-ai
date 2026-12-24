@@ -13,7 +13,7 @@ import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
-import { calendarOn, agendaText, bookEvent } from './gcal.js';
+import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent } from './gcal.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -402,19 +402,19 @@ const CAL_SCHEMA = {
   required: [...REPLY_SCHEMA.required, 'agendamento'],
   properties: {
     ...REPLY_SCHEMA.properties,
-    acao: { type: 'string', enum: [...REPLY_SCHEMA.properties.acao.enum, 'agendar'] },
+    acao: { type: 'string', enum: [...REPLY_SCHEMA.properties.acao.enum, 'agendar', 'remarcar', 'cancelar_horario'] },
     agendamento: {
       type: 'object',
       additionalProperties: false,
-      required: ['inicio', 'minutos', 'titulo'],
-      properties: { inicio: { type: 'string' }, minutos: { type: 'integer' }, titulo: { type: 'string' } },
+      required: ['codigo', 'inicio', 'minutos', 'titulo'],
+      properties: { codigo: { type: 'string' }, inicio: { type: 'string' }, minutos: { type: 'integer' }, titulo: { type: 'string' } },
     },
   },
 };
 const calOn = (userId, brain) => !!brain.cal_on && calendarOn(userId);
 
 /** Instruções da agenda para a IA: hoje, o que está ocupado e como marcar. */
-function agendaPrompt(a, brain) {
+function agendaPrompt(a, brain, mine) {
   return `
 AGENDA (Google Agenda do negócio; fuso ${a.tz}):
 - Agora: ${a.now}.
@@ -422,7 +422,12 @@ AGENDA (Google Agenda do negócio; fuso ${a.tz}):
 ${a.busy}
 - Para consultar horários: ofereça 2 ou 3 horários livres de verdade, dentro do horário de funcionamento da BASE DE CONHECIMENTO (sem ele, pergunte ao cliente o horário que prefere). Duração padrão de cada atendimento: ${brain.cal_minutes || 60} minutos, a menos que a base diga outra.
 - Para MARCAR: só depois que o cliente confirmar dia e horário. Use a ação "agendar" com agendamento.inicio no formato AAAA-MM-DDTHH:MM (hora local do fuso acima), agendamento.minutos e agendamento.titulo (serviço + nome do cliente). Em "resposta" escreva a confirmação do horário marcado.
-- Em qualquer outra ação, deixe agendamento com inicio "", minutos 0 e titulo "".
+- HORÁRIOS DESTE CLIENTE (marcados por você):
+${mine.length ? mine.map((m) => `  - código ${m.codigo}: ${m.when} (${m.minutos} min) · ${m.titulo}`).join('\n') : '  - nenhum'}
+- Para REMARCAR um desses (o cliente pediu outro dia/horário e confirmou o novo): ação "remarcar" com agendamento.codigo, o novo agendamento.inicio e agendamento.minutos.
+- Para CANCELAR um desses (o cliente pediu para desmarcar): ação "cancelar_horario" com agendamento.codigo. Se houver mais de um e não estiver claro qual, pergunte antes.
+- Só remarque ou cancele os horários da lista acima; os outros compromissos da agenda não são do cliente.
+- Em "agendar", deixe agendamento.codigo "". Em qualquer outra ação, deixe agendamento com codigo "", inicio "", minutos 0 e titulo "".
 - Nunca conte ao cliente o que é cada compromisso ocupado; diga só que o horário não está livre.
 `;
 }
@@ -483,7 +488,7 @@ async function decide(userId, brain, contactId, extra = null) {
   if (calOn(userId, brain)) {
     // Agenda fora do ar: a IA segue atendendo sem marcar horários.
     const a = await agendaText(userId).catch((e) => (console.warn('[ia] agenda:', e.message), null));
-    if (a) (info += agendaPrompt(a, brain)), (schema = CAL_SCHEMA);
+    if (a) (info += agendaPrompt(a, brain, contactBookings(userId, contactId))), (schema = CAL_SCHEMA);
   }
   return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema });
 }
@@ -723,7 +728,7 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, /^audio\//.test(lastIn?.mime || '')));
     return true;
   }
-  if (out.acao === 'agendar') return book(userId, contact, brain, out, text, heardAudio);
+  if (['agendar', 'remarcar', 'cancelar_horario'].includes(out.acao)) return book(userId, contact, brain, out, text, heardAudio);
   if (text) await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, heardAudio));
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
@@ -732,13 +737,29 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   }
 }
 
-/** A IA decidiu marcar: grava na Google Agenda e só então confirma ao cliente. */
+/** A IA decidiu marcar, remarcar ou cancelar: muda a Google Agenda e só então confirma ao cliente. */
 async function book(userId, contact, brain, out, text, heardAudio) {
   const ag = out.agendamento || {};
   const who = contact.name || formatPhoneBr(contact.phone) || 'cliente';
+  const voice = () => replyVoice(userId, brain, contact.id, heardAudio);
+  if (out.acao !== 'agendar') {
+    let r;
+    try {
+      r = out.acao === 'remarcar'
+        ? await moveEvent(userId, contact.id, { codigo: ag.codigo, inicio: ag.inicio, minutos: ag.minutos })
+        : await cancelEvent(userId, contact.id, { codigo: ag.codigo });
+    } catch (e) {
+      console.warn('[ia] mudar horário:', e.message);
+      await sendReply(userId, contact.id, 'Não consegui mudar esse horário na agenda agora. Vou chamar alguém da equipe para resolver com você.', null);
+      return callTeam(userId, contact, brain);
+    }
+    if (!r.ok) return sendReply(userId, contact.id, r.past ? 'Esse horário já passou. Qual outro dia e horário fica bom para você?' : 'Esse novo horário não está livre. Posso te sugerir outro?', voice());
+    addContactEvent(userId, contact.id, 'note', out.acao === 'remarcar' ? `Horário remarcado na Google Agenda: de ${r.from} para ${r.when}` : `Horário cancelado na Google Agenda: ${r.when}`);
+    return sendReply(userId, contact.id, text || (out.acao === 'remarcar' ? `Prontinho! Seu horário passou para ${r.when}.` : `Prontinho! Cancelei o seu horário de ${r.when}.`), voice());
+  }
   let r;
   try {
-    r = await bookEvent(userId, {
+    r = await bookEvent(userId, contact.id, {
       inicio: ag.inicio,
       minutos: ag.minutos || brain.cal_minutes || 60,
       titulo: ag.titulo || `Atendimento - ${who}`,

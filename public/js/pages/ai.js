@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query, apiUrl, BASE } from '../api.js?v=202612240206';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612240206';
-import { openAiReport } from '../aiReport.js?v=202612240206';
+import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612240613';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612240613';
+import { openAiReport } from '../aiReport.js?v=202612240613';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -509,9 +509,9 @@ export default {
     function gcalBlock(b) {
       if (!gcal) return '';
       const head = `<div class="gcal-head">${icon('calendar')} <b>Google Agenda</b>${gcal.connected ? `<span class="muted small">· ${esc(gcal.email || 'conectada')}</span><button class="btn btn-sm btn-ghost" type="button" id="gcalOff" style="margin-left:auto">Desconectar</button>` : ''}</div>`;
-      if (!gcal.ready) return `<div class="gcal-cfg">${head}<div class="hint">A conexão com a Google Agenda ainda não foi liberada nesta plataforma.</div></div>`;
       if (!gcal.connected) return `<div class="gcal-cfg">${head}<div class="hint">Conecte a agenda do negócio e a IA passa a consultar os horários livres e marcar compromissos direto na conversa.</div>
-        <button class="btn" type="button" id="gcalOn" style="margin-top:8px">${icon('calendar')} Conectar Google Agenda</button></div>`;
+        <button class="btn btn-primary" type="button" id="gcalOn" style="margin-top:8px">${icon('calendar')} Conectar Google Agenda</button>
+        ${gcal.ready ? '' : `<div class="hint">${auth.user?.is_super ? 'Falta cadastrar o app do Google da plataforma (uma vez só): o botão leva você para lá.' : 'A plataforma ainda está liberando a conexão com o Google. Se o botão avisar, fale com o suporte do Zayed AI.'}</div>`}</div>`;
       const mins = [15, 20, 30, 40, 45, 60, 90, 120, 180];
       if (!mins.includes(b.cal_minutes)) mins.push(b.cal_minutes);
       return `<div class="gcal-cfg">${head}
@@ -525,6 +525,11 @@ export default {
     }
     function bindGcal(b, save) {
       if ($('#gcalOn')) $('#gcalOn').onclick = async (e) => {
+        // App do Google ainda não cadastrado: o dono da plataforma vai direto para o cadastro.
+        if (!gcal.ready) {
+          if (auth.user?.is_super) return (location.href = url('/app/admin?aba=ajustes&google_setup=1'));
+          return toast('A conexão com a Google Agenda ainda não foi liberada nesta plataforma. Fale com o suporte do Zayed AI.', 'error');
+        }
         e.target.disabled = true;
         try {
           const { url } = await api('/google-calendar/login', { method: 'POST', body: { redirect_uri: location.origin + BASE + '/google.html', return_to: location.href } });

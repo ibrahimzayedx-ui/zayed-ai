@@ -28,6 +28,22 @@ db.exec(`
   );
 `);
 
+// Horários que a IA marcou: só esses ela pode remarcar ou cancelar (nunca os outros eventos da agenda).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS gcal_events (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id INTEGER NOT NULL,
+    event_id   TEXT NOT NULL,
+    start_ms   INTEGER NOT NULL,
+    end_ms     INTEGER NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'marcado',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS gcal_events_contact ON gcal_events (contact_id, start_ms);
+`);
+
 const pget = (k) => db.prepare('SELECT value FROM platform WHERE key = ?').get(k)?.value || '';
 const pset = (k, v) => db.prepare('INSERT OR REPLACE INTO platform (key, value) VALUES (?, ?)').run(k, String(v));
 /** App do Google da plataforma: o dono do Zayed AI cadastra uma vez; os clientes só clicam em "Conectar". */
@@ -112,15 +128,15 @@ async function gapi(uid, path, init = {}) {
 /** Compromissos ocupados entre dois instantes: [{start, end, allDay}] (sem título). */
 async function busy(uid, fromMs, toMs) {
   const tz = rowOf(uid).tz;
-  if (FAKE) return (fakeCal.get(uid) || []).filter((e) => e.end > fromMs && e.start < toMs).map(({ start, end }) => ({ start, end, allDay: false }));
+  if (FAKE) return (fakeCal.get(uid) || []).filter((e) => e.end > fromMs && e.start < toMs).map(({ id, start, end }) => ({ id, start, end, allDay: false }));
   const q = new URLSearchParams({ timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
   const j = await gapi(uid, `/calendars/primary/events?${q}`);
   if (j.timeZone && j.timeZone !== tz) db.prepare('UPDATE google_calendar SET tz = ? WHERE user_id = ?').run(j.timeZone, uid);
   const z = j.timeZone || tz;
   return (j.items || [])
     .filter((e) => e.status !== 'cancelled' && e.transparency !== 'transparent')
-    .map((e) => (e.start?.dateTime ? { start: Date.parse(e.start.dateTime), end: Date.parse(e.end.dateTime), allDay: false }
-      : { start: localToMs(`${e.start.date}T00:00`, z), end: localToMs(`${e.end.date}T00:00`, z), allDay: true }));
+    .map((e) => (e.start?.dateTime ? { id: e.id, start: Date.parse(e.start.dateTime), end: Date.parse(e.end.dateTime), allDay: false }
+      : { id: e.id, start: localToMs(`${e.start.date}T00:00`, z), end: localToMs(`${e.end.date}T00:00`, z), allDay: true }));
 }
 
 /** Texto para a IA: hoje, o fuso e os horários ocupados dos próximos dias. */
@@ -134,8 +150,9 @@ export async function agendaText(uid, days = 14) {
   return { now: `${fmt(now, tz, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}, ${hm(now)} (${localIso(now, tz)})`, tz, busy: lines.join('\n') || '- nenhum compromisso' };
 }
 
-/** Marca o compromisso. Confere antes se o horário continua livre. Devolve {ok, conflict, start, end}. */
-export async function bookEvent(uid, { inicio, minutos, titulo, descricao }) {
+const whenOf = (ms, tz) => `${fmt(ms, tz, { weekday: 'long', day: '2-digit', month: '2-digit' })} às ${fmt(ms, tz, { hour: '2-digit', minute: '2-digit' })}`;
+/** Confere um horário pedido. Devolve {start, end} ou {ok:false, past|conflict}. ignore = evento que está sendo remarcado. */
+async function slot(uid, inicio, minutos, ignore = null) {
   const tz = rowOf(uid).tz;
   const start = localToMs(inicio, tz);
   const min = Math.max(5, Math.min(600, Math.round(Number(minutos) || 60)));
@@ -143,15 +160,60 @@ export async function bookEvent(uid, { inicio, minutos, titulo, descricao }) {
   if (start < Date.now() - 5 * 60000) return { ok: false, past: true };
   if (start > Date.now() + 180 * 86400000) throw fail(400, 'Horário longe demais.');
   const end = start + min * 60000;
-  if ((await busy(uid, start, end)).some((e) => e.end > start && e.start < end)) return { ok: false, conflict: true, start, end };
-  const ev = { summary: String(titulo || 'Atendimento').slice(0, 200), description: String(descricao || '').slice(0, 2000) };
+  if ((await busy(uid, start, end)).some((e) => e.id !== ignore && e.end > start && e.start < end)) return { ok: false, conflict: true };
+  return { ok: true, start, end, tz };
+}
+const span = (s) => ({ start: { dateTime: `${localIso(s.start, s.tz)}:00`, timeZone: s.tz }, end: { dateTime: `${localIso(s.end, s.tz)}:00`, timeZone: s.tz } });
+
+/** Marca o compromisso. Confere antes se o horário continua livre. Devolve {ok, past|conflict, when}. */
+export async function bookEvent(uid, contactId, { inicio, minutos, titulo, descricao }) {
+  const s = await slot(uid, inicio, minutos);
+  if (!s.ok) return s;
+  const summary = String(titulo || 'Atendimento').slice(0, 200);
+  let eventId;
   if (FAKE) {
+    eventId = `fake${crypto.randomBytes(6).toString('hex')}`;
     if (!fakeCal.has(uid)) fakeCal.set(uid, []);
-    fakeCal.get(uid).push({ start, end, summary: ev.summary });
+    fakeCal.get(uid).push({ id: eventId, start: s.start, end: s.end, summary });
   } else {
-    await gapi(uid, '/calendars/primary/events', { method: 'POST', body: JSON.stringify({ ...ev, start: { dateTime: `${localIso(start, tz)}:00`, timeZone: tz }, end: { dateTime: `${localIso(end, tz)}:00`, timeZone: tz } }) });
+    eventId = (await gapi(uid, '/calendars/primary/events', { method: 'POST', body: JSON.stringify({ summary, description: String(descricao || '').slice(0, 2000), ...span(s) }) })).id;
   }
-  return { ok: true, start, end, when: `${fmt(start, tz, { weekday: 'long', day: '2-digit', month: '2-digit' })} às ${fmt(start, tz, { hour: '2-digit', minute: '2-digit' })}` };
+  db.prepare('INSERT INTO gcal_events (user_id, contact_id, event_id, start_ms, end_ms, title) VALUES (?, ?, ?, ?, ?, ?)').run(uid, contactId, eventId, s.start, s.end, summary);
+  return { ok: true, when: whenOf(s.start, s.tz) };
+}
+
+/** Horários futuros que a IA marcou para este cliente. */
+export function contactBookings(uid, contactId) {
+  const tz = rowOf(uid).tz;
+  return db.prepare("SELECT * FROM gcal_events WHERE user_id = ? AND contact_id = ? AND status = 'marcado' AND end_ms > ? ORDER BY start_ms").all(uid, contactId, Date.now())
+    .map((e) => ({ codigo: String(e.id), titulo: e.title, when: whenOf(e.start_ms, tz), minutos: Math.round((e.end_ms - e.start_ms) / 60000) }));
+}
+const bookingOf = (uid, contactId, codigo) => {
+  const e = db.prepare("SELECT * FROM gcal_events WHERE id = ? AND user_id = ? AND contact_id = ? AND status = 'marcado'").get(Number(codigo) || 0, uid, contactId);
+  if (!e) throw fail(404, 'Horário não encontrado para este cliente.');
+  return e;
+};
+
+/** Remarca um horário que a IA marcou para este cliente. */
+export async function moveEvent(uid, contactId, { codigo, inicio, minutos }) {
+  const e = bookingOf(uid, contactId, codigo);
+  const s = await slot(uid, inicio, minutos || Math.round((e.end_ms - e.start_ms) / 60000), e.event_id);
+  if (!s.ok) return s;
+  if (FAKE) Object.assign((fakeCal.get(uid) || []).find((x) => x.id === e.event_id) || {}, { start: s.start, end: s.end });
+  else await gapi(uid, `/calendars/primary/events/${encodeURIComponent(e.event_id)}`, { method: 'PATCH', body: JSON.stringify(span(s)) });
+  db.prepare('UPDATE gcal_events SET start_ms = ?, end_ms = ? WHERE id = ?').run(s.start, s.end, e.id);
+  return { ok: true, from: whenOf(e.start_ms, s.tz), when: whenOf(s.start, s.tz) };
+}
+
+/** Cancela (apaga da agenda) um horário que a IA marcou para este cliente. */
+export async function cancelEvent(uid, contactId, { codigo }) {
+  const e = bookingOf(uid, contactId, codigo);
+  if (FAKE) fakeCal.set(uid, (fakeCal.get(uid) || []).filter((x) => x.id !== e.event_id));
+  else await gapi(uid, `/calendars/primary/events/${encodeURIComponent(e.event_id)}`, { method: 'DELETE' }).catch((err) => {
+    if (!/410|404|deleted/i.test(err.message)) throw err; // já apagado na agenda: só marca aqui
+  });
+  db.prepare("UPDATE gcal_events SET status = 'cancelado' WHERE id = ?").run(e.id);
+  return { ok: true, when: whenOf(e.start_ms, rowOf(uid).tz) };
 }
 export const fakeEvents = (uid) => fakeCal.get(uid) || [];
 
