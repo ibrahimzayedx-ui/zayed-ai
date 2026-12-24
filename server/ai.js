@@ -13,7 +13,7 @@ import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
-import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent } from './gcal.js';
+import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent, checkMove } from './gcal.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -77,6 +77,23 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_owner_notes ON ai_owner_notes (contact_id, id);
 `);
+// Cliente pediu para remarcar: a IA confere a agenda e pergunta ao dono antes de mudar.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_reschedules (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    codigo     TEXT NOT NULL,
+    inicio     TEXT NOT NULL,
+    minutos    INTEGER NOT NULL DEFAULT 0,
+    titulo     TEXT NOT NULL DEFAULT '',
+    from_when  TEXT NOT NULL DEFAULT '',
+    to_when    TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'aguardando',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+const pendingMoves = (userId) => db.prepare("SELECT * FROM ai_reschedules WHERE user_id = ? AND status = 'aguardando' ORDER BY id").all(userId);
 const ownerNotes = (contactId) => db.prepare("SELECT note FROM ai_owner_notes WHERE contact_id = ? AND created_at > datetime('now', '-7 days') ORDER BY id").all(contactId).map((r) => r.note);
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -499,6 +516,8 @@ async function decide(userId, brain, contactId, extra = null) {
   let info = await cnpjContext(userId, contactId).catch((e) => (console.warn('[ia] cnpj:', e.message), ''));
   let schema = REPLY_SCHEMA;
   const notes = ownerNotes(contactId);
+  const waiting = db.prepare("SELECT * FROM ai_reschedules WHERE contact_id = ? AND status = 'aguardando' ORDER BY id DESC").get(contactId);
+  if (waiting) info += `\nPEDIDO DE REMARCAÇÃO AGUARDANDO O RESPONSÁVEL: de ${waiting.from_when} para ${waiting.to_when}. Se o cliente perguntar, diga que está aguardando a confirmação do responsável. Não use "remarcar" para esse mesmo pedido; só se o cliente pedir outro horário.\n`;
   if (notes.length) info += `\nORIENTAÇÕES DO DONO SOBRE ESTE CLIENTE (siga; valem mais que a base):\n${notes.map((n) => `- ${n}`).join('\n')}\n`;
   // O dono mandou marcar algo com este cliente: a agenda vale aqui mesmo com "consultar e marcar" desligado.
   if (calOn(userId, brain) || (notes.length && calendarOn(userId))) {
@@ -758,7 +777,33 @@ async function book(userId, contact, brain, out, text, heardAudio) {
   const ag = out.agendamento || {};
   const who = contact.name || formatPhoneBr(contact.phone) || 'cliente';
   const voice = () => replyVoice(userId, brain, contact.id, heardAudio);
-  if (out.acao !== 'agendar') {
+  // Remarcar: confere se o novo horário está livre e pergunta ao dono antes de mudar (ele aprova pelo WhatsApp).
+  if (out.acao === 'remarcar' && String(brain.notify_phone || '').replace(/\D/g, '').length >= 10) {
+    let c;
+    try {
+      c = await checkMove(userId, contact.id, { codigo: ag.codigo, inicio: ag.inicio, minutos: ag.minutos });
+    } catch (e) {
+      console.warn('[ia] conferir remarcação:', e.message);
+      await sendReply(userId, contact.id, 'Não consegui mudar esse horário na agenda agora. Vou chamar alguém da equipe para resolver com você.', null);
+      return callTeam(userId, contact, brain);
+    }
+    if (!c.ok) return sendReply(userId, contact.id, c.past ? 'Esse horário já passou. Qual outro dia e horário fica bom para você?' : 'Esse novo horário não está livre. Posso te sugerir outro?', voice());
+    db.prepare("UPDATE ai_reschedules SET status = 'substituido' WHERE contact_id = ? AND status = 'aguardando'").run(contact.id);
+    const { lastInsertRowid: id } = db
+      .prepare('INSERT INTO ai_reschedules (user_id, contact_id, codigo, inicio, minutos, titulo, from_when, to_when) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(userId, contact.id, String(ag.codigo), String(ag.inicio), Number(ag.minutos) || 0, c.titulo || '', c.from, c.when);
+    try {
+      await tellOwner(userId, brain, `🔁 *Pedido de remarcação* (nº ${id}) · ${who}\n\n${c.titulo ? `${c.titulo}\n` : ''}De: ${c.from}\nPara: *${c.when}*\n\nO novo horário está livre na agenda. Pode remarcar? Responda *sim* ou *não* (se quiser, sugira outro horário).`);
+    } catch (e) {
+      console.warn('[ia] pedir aprovação da remarcação:', e.message);
+      db.prepare("UPDATE ai_reschedules SET status = 'sem_dono' WHERE id = ?").run(id); // sem como perguntar: remarca direto, como antes
+      return moveNow();
+    }
+    addContactEvent(userId, contact.id, 'note', `Pediu para remarcar de ${c.from} para ${c.when}: aguardando a confirmação do dono`);
+    return sendReply(userId, contact.id, `Vou confirmar com o responsável se ${c.when} pode ficar e já te retorno, tá? 😊`, voice());
+  }
+  if (out.acao !== 'agendar') return moveNow();
+  async function moveNow() {
     let r;
     try {
       r = out.acao === 'remarcar'
@@ -1036,14 +1081,14 @@ const OWNER_TASK = {
   additionalProperties: false,
   required: ['tipo', 'duvida_id', 'cliente_id', 'texto', 'numero', 'inicio', 'minutos', 'titulo'],
   properties: {
-    tipo: { type: 'string', enum: ['responder_duvida', 'avisar_cliente', 'marcar', 'remarcar', 'cancelar'] },
+    tipo: { type: 'string', enum: ['responder_duvida', 'avisar_cliente', 'marcar', 'remarcar', 'cancelar', 'aprovar_remarcacao', 'recusar_remarcacao'] },
     duvida_id: { type: 'integer' }, cliente_id: { type: 'integer' }, texto: { type: 'string' },
     numero: { type: 'integer' }, inicio: { type: 'string' }, minutos: { type: 'integer' }, titulo: { type: 'string' },
   },
 };
 const OWNER_SCHEMA = { type: 'object', additionalProperties: false, required: ['tarefas', 'resposta'], properties: { tarefas: { type: 'array', items: OWNER_TASK }, resposta: { type: 'string' } } };
 
-function ownerSystem(userId, cal, open, clients) {
+function ownerSystem(userId, cal, open, clients, moves = []) {
   const biz = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'o negócio';
   const nameOf = (c) => c?.name || formatPhoneBr(c?.phone) || 'sem nome';
   return `Você é o Zayed, assistente do DONO de ${biz}. Nesta conversa você fala com o dono pelo WhatsApp pessoal dele (ele não é cliente).
@@ -1056,6 +1101,7 @@ O que fazer:
   - "marcar": cria um compromisso na agenda. inicio no formato AAAA-MM-DDTHH:MM (hora local), minutos, titulo. Se for com um cliente, cliente_id dele (e titulo com o nome, ex.: "Reunião com Maria").
   - "remarcar": numero = número do compromisso na AGENDA abaixo; o novo inicio (e minutos, se mudar).
   - "cancelar": numero = número do compromisso na AGENDA.
+  - "aprovar_remarcacao" / "recusar_remarcacao": resposta do dono a um PEDIDO DE REMARCAÇÃO de cliente (lista abaixo). numero = nº do pedido (se só houver um e ele disser "sim"/"pode", é esse). Em "recusar_remarcacao", texto = o motivo ou o horário alternativo que o dono sugeriu (ou "").
   - Campos que a tarefa não usa: 0 ou "".
 - "Marque a reunião com o cliente" sem dia e hora: é "avisar_cliente" pedindo para combinar o horário e marcar (não invente horário).
 - Perguntas sobre a agenda ("o que temos na quinta?", "como está a semana?"): responda em "resposta" usando a AGENDA, sem tarefa. Diga dia, horário e o título de cada compromisso.
@@ -1067,6 +1113,9 @@ ${cal ? `- Agora: ${cal.now} (fuso ${cal.tz}).\n${cal.text}` : '- A Google Agend
 
 DÚVIDAS ABERTAS (clientes esperando resposta):
 ${open.length ? open.map((q) => `- dúvida ${q.id} · cliente ${q.contact_id} (${nameOf(getContact(userId, q.contact_id))}): ${q.question}${q.client_text ? ` | o cliente escreveu: "${String(q.client_text).slice(0, 200)}"` : ''}`).join('\n') : '- nenhuma'}
+
+PEDIDOS DE REMARCAÇÃO (aguardando o dono):
+${moves.length ? moves.map((m) => `- pedido ${m.id} · cliente ${m.contact_id} (${nameOf(getContact(userId, m.contact_id))}): ${m.titulo ? `${m.titulo}, ` : ''}de ${m.from_when} para ${m.to_when}`).join('\n') : '- nenhum'}
 
 CLIENTES RECENTES (últimos 3 dias):
 ${clients.length ? clients.map((c) => `- cliente ${c.id} · ${nameOf(c)}${c.handoff ? ' · PEDIU ATENDENTE' : ''} · última mensagem: "${String(c.said || '').slice(0, 160)}"`).join('\n') : '- nenhum'}`;
@@ -1105,6 +1154,7 @@ async function ownerRun(userId, contactId) {
   if (!messages.length || messages[messages.length - 1].role !== 'user') return;
   const cal = calendarOn(userId) ? await ownerAgenda(userId).catch((e) => (console.warn('[ia] agenda do dono:', e.message), null)) : null;
   const open = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 15").all(userId);
+  const moves = pendingMoves(userId);
   const clients = db.prepare(
     `SELECT c.id, c.name, c.phone, MAX(m.id) AS last FROM contacts c JOIN messages m ON m.contact_id = c.id
       WHERE c.user_id = ? AND c.id <> ? AND COALESCE(c.is_test, 0) = 0 AND m.direction = 'in' AND m.created_at > datetime('now', '-3 days')
@@ -1116,7 +1166,7 @@ async function ownerRun(userId, contactId) {
   }));
   let r;
   try {
-    r = await ask({ system: ownerSystem(userId, cal, open, clients), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA });
+    r = await ask({ system: ownerSystem(userId, cal, open, clients, moves), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA });
   } catch (e) {
     aiCost(userId, 'ai_owner_fail', 'Falha no assistente do dono', e.usd);
     throw e;
@@ -1130,7 +1180,7 @@ async function ownerRun(userId, contactId) {
   const done = [];
   for (const t of tasks) {
     try {
-      done.push(await ownerTask(userId, brain, t, { cal, open, booked }));
+      done.push(await ownerTask(userId, brain, t, { cal, open, booked, moves }));
     } catch (e) {
       console.warn('[ia] tarefa do dono:', e.message);
       done.push(`⚠️ ${e.status ? e.message : 'Não consegui fazer uma das tarefas.'}`);
@@ -1140,7 +1190,7 @@ async function ownerRun(userId, contactId) {
   if (text) await sendToContact(userId, contact.id, text, 'ai');
 }
 
-async function ownerTask(userId, brain, t, { cal, open, booked }) {
+async function ownerTask(userId, brain, t, { cal, open, booked, moves = [] }) {
   const nameOf = (c) => c.name || formatPhoneBr(c.phone) || 'cliente';
   const client = Number(t.cliente_id) > 0 ? getContact(userId, Number(t.cliente_id)) : null;
   if (Number(t.cliente_id) > 0 && !client) return '⚠️ Não achei esse cliente.';
@@ -1167,6 +1217,29 @@ async function ownerTask(userId, brain, t, { cal, open, booked }) {
     }
     const x = await ownerMoveEvent(userId, ev, { inicio: t.inicio, minutos: t.minutos });
     return x.ok ? `🔁 Remarcado: *${ev.title || 'compromisso'}* · de ${x.from} para ${x.when}` : `${bad(x)} (${ev.title || 'compromisso'})`;
+  }
+  if (t.tipo === 'aprovar_remarcacao' || t.tipo === 'recusar_remarcacao') {
+    const p = moves.find((x) => x.id === Number(t.numero)) || (moves.length === 1 ? moves[0] : null);
+    if (!p) return '⚠️ Não achei esse pedido de remarcação.';
+    const c = getContact(userId, p.contact_id);
+    if (!c) return null;
+    const cb = brainRow(userId, c.connection_id);
+    if (t.tipo === 'recusar_remarcacao') {
+      db.prepare("UPDATE ai_reschedules SET status = 'recusado' WHERE id = ?").run(p.id);
+      addContactEvent(userId, c.id, 'note', `O dono não aprovou remarcar para ${p.to_when}`);
+      const said = String(t.texto || '').trim();
+      await replyNow(userId, c.id, `[Mensagem interna do dono do negócio, o cliente não vê: o horário de ${p.to_when} NÃO pode.${said ? ` O dono disse: "${said}".` : ''} Avise o cliente com educação que esse horário não vai dar e ofereça outro horário livre${said ? ' (ou o que o dono sugeriu)' : ''}. O horário atual dele (${p.from_when}) continua marcado.]`);
+      return `❌ Avisei ${nameOf(c)} que ${p.to_when} não dá.`;
+    }
+    const x = await moveEvent(userId, c.id, { codigo: p.codigo, inicio: p.inicio, minutos: p.minutos });
+    if (!x.ok) {
+      db.prepare("UPDATE ai_reschedules SET status = 'falhou' WHERE id = ?").run(p.id);
+      return `⚠️ ${p.to_when} não está mais livre na agenda. O horário de ${nameOf(c)} continua ${p.from_when}.`;
+    }
+    db.prepare("UPDATE ai_reschedules SET status = 'aprovado' WHERE id = ?").run(p.id);
+    addContactEvent(userId, c.id, 'note', `Horário remarcado na Google Agenda (aprovado pelo dono): de ${x.from} para ${x.when}`);
+    await sendReply(userId, c.id, `Tudo certo! O responsável confirmou: seu horário passou para ${x.when}. 😊`, replyVoice(userId, cb, c.id, false));
+    return `🔁 Remarcado: ${nameOf(c)} · de ${x.from} para ${x.when}`;
   }
   if (t.tipo === 'responder_duvida') {
     const q = open.find((x) => x.id === Number(t.duvida_id)) || (open.length === 1 ? open[0] : null);

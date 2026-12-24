@@ -194,6 +194,13 @@ const bookingOf = (uid, contactId, codigo) => {
   return e;
 };
 
+/** Confere se dá para remarcar (sem mudar nada). Devolve {ok, from, when} ou {ok:false, past|conflict}. */
+export async function checkMove(uid, contactId, { codigo, inicio, minutos }) {
+  const e = bookingOf(uid, contactId, codigo);
+  const s = await slot(uid, inicio, minutos || Math.round((e.end_ms - e.start_ms) / 60000), e.event_id);
+  return s.ok ? { ok: true, from: whenOf(e.start_ms, s.tz), when: whenOf(s.start, s.tz), titulo: e.title } : s;
+}
+
 /** Remarca um horário que a IA marcou para este cliente. */
 export async function moveEvent(uid, contactId, { codigo, inicio, minutos }) {
   const e = bookingOf(uid, contactId, codigo);
