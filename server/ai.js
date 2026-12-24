@@ -458,6 +458,7 @@ Como responder:
 - Suas respostas podem virar áudio: escreva frases completas e claras, que soem bem faladas em voz alta.
 - Passe os preços da base com segurança. NÃO diga que vai "confirmar o valor antes de fechar", que "o preço pode sofrer alteração" ou avisos parecidos: isso só se o próprio conhecimento do negócio mandar avisar.
 - Nunca use a gíria "fechou" (nem "Fechou!", nem "fechou?"); diga "OK", "Combinado" ou "Perfeito". Para concordar, use "OK" (nunca "Certo!").
+- Ao confirmar um horário ou reunião, diga só que está marcado para o dia e horário (ex.: "A reunião está marcada para amanhã, sexta (25/12), às 13h."). Nunca diga "já está na agenda", "coloquei na agenda" ou "registrei na agenda".
 - Quantidade em litros: escreva "1 litro" e "10 litros" (por extenso, nunca "10L"); mais de 1 litro é sempre "litros".
 
 Escolha a ação:
@@ -1187,7 +1188,7 @@ async function ownerTask(userId, brain, t, { cal, open, booked }) {
     const outs = () => db.prepare("SELECT COUNT(*) AS n FROM messages WHERE contact_id = ? AND direction = 'out'").get(client.id).n;
     const before = outs();
     const when = booked.get(client.id);
-    await replyNow(userId, client.id, `[Mensagem interna do dono do negócio, o cliente não vê: "${note}"${when ? ` Já ficou marcado na agenda: ${when}.` : ''} Siga essa orientação agora: escreva para o cliente retomando a conversa.]`);
+    await replyNow(userId, client.id, `[Mensagem interna do dono do negócio, o cliente não vê: "${note}"${when ? ` Já está marcado para ${when}.` : ''} Siga essa orientação agora: escreva para o cliente retomando a conversa.${when ? ' Diga só que está marcado para esse dia e horário (sem falar em agenda) e pergunte se pode ajudar em mais alguma coisa.' : ''}]`);
     return outs() > before ? `✅ Avisei ${nameOf(client)}.` : `⚠️ Não consegui falar com ${nameOf(client)} agora (veja a conversa no Chat ao vivo).`;
   }
   return null;
