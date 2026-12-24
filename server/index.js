@@ -21,6 +21,7 @@ const { voiceRouter } = await import('./voice.js');
 const { billingRouter, billingPublic } = await import('./billing.js');
 const { adminRouter } = await import('./adminApi.js');
 const { metaRouter, metaPublic } = await import('./metaAds.js');
+const { gcalRouter, gcalPublic } = await import('./gcal.js');
 const { inHookRouter } = await import('./inHooks.js');
 const { startTracking } = await import('./tracking.js');
 const { cloudPublicRouter } = await import('./waCloud.js');
@@ -52,6 +53,7 @@ app.use((req, res, next) => {
 app.use('/api/auth', authRouter);
 app.use('/api/public/billing', billingPublic); // aviso de pagamento do Mercado Pago
 app.use('/api/public', metaPublic); // volta do login com Facebook (Meta Ads)
+app.use('/api/public', gcalPublic); // volta do login com Google (Google Agenda)
 app.use('/api/public', cloudPublicRouter); // API oficial do WhatsApp (webhook da Meta)
 app.use('/api/public', uazPublicRouter); // uazapi (QR code na nuvem): mensagens, leituras e quedas
 app.use('/api/public', publicRouter);
@@ -63,6 +65,7 @@ app.use('/api', voiceRouter);
 app.use('/api', billingRouter);
 app.use('/api', adminRouter);
 app.use('/api', metaRouter);
+app.use('/api', gcalRouter);
 app.use('/api', inHookRouter);
 app.use('/api', salesRouter);
 app.use('/api', api);

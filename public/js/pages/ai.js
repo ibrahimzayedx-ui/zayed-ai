@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query, apiUrl } from '../api.js?v=202612222134';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612222134';
-import { openAiReport } from '../aiReport.js?v=202612222134';
+import { api, auth, query, apiUrl, BASE } from '../api.js?v=202612240206';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612240206';
+import { openAiReport } from '../aiReport.js?v=202612240206';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -13,6 +13,15 @@ export default {
     const agent = isAgent();
     let tab = agent || query().get('aba') === 'duvidas' ? 'questions' : 'brain';
     let data = null; // { configured, allowed, brains, reply_cost, learn_cost }
+    let gcal = null; // { ready, connected, email } da Google Agenda da conta
+    // Volta do login com Google.
+    const gq = query();
+    if (gq.get('gcal')) {
+      const ok = gq.get('gcal') === 'ok';
+      const msg = gq.get('msg');
+      history.replaceState(history.state, '', location.href.replace(/([?&])gcal=[^&#]*(&msg=[^&#]*)?&?/, '$1').replace(/[?&](#|$)/, '$1'));
+      setTimeout(() => toast(ok ? 'Google Agenda conectada. Agora ligue "A IA consulta e marca horários" no número que vai usar.' : `Não deu para conectar a Google Agenda: ${msg || 'tente de novo.'}`, ok ? undefined : 'error'), 300);
+    }
     let cid = Number(query().get('numero')) || null;
     let questions = [];
     let dirty = false;
@@ -245,6 +254,7 @@ export default {
             voice: 'A IA responde tudo em áudio nesta voz. Só respostas longas (tabelas, listas) vão em texto. Usa tokens de voz.',
           }[b.voice_mode] || 'Quando o cliente manda áudio, a IA escuta e responde em áudio nesta voz, intercalando com texto para a conversa ficar natural. Respostas longas (tabelas, listas) vão sempre em texto. Usa tokens de voz.'}</div>`
             : `<div class="hint" style="margin-top:14px">${icon('mic')} Clone uma voz em <a href="/app/configuracoes/vozes" data-link>Agentes de voz</a> e a IA passa a responder também em áudio com ela.</div>`}
+          ${gcalBlock(b)}
           <p class="muted small" style="margin:12px 0 0">${b.wa_ai ? 'Ligar aqui desmarca "Outra IA ou atendente responde neste número". ' : ''}Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
 
@@ -312,6 +322,7 @@ export default {
           render();
         }
       };
+      bindGcal(b, saveVoice);
       if ($('#voice')) {
         $('#voice').onchange = (e) => saveVoice({ voice_id: e.target.value }, () => 'Pronto: as respostas em áudio vão nesta voz.')();
         $('#voiceMode').onchange = (e) => saveVoice({ voice_mode: e.target.value }, () => ({ ratio: 'Pronto: 3 de cada 10 respostas vão em áudio.', text: 'Pronto: a IA responde somente em texto.', voice: 'Pronto: a IA responde somente em áudio.' }[b.voice_mode] || 'Pronto: a Zayed decide quando responder em áudio.'))();
@@ -495,10 +506,48 @@ export default {
       if (data) renderBrain();
     }
 
+    function gcalBlock(b) {
+      if (!gcal) return '';
+      const head = `<div class="gcal-head">${icon('calendar')} <b>Google Agenda</b>${gcal.connected ? `<span class="muted small">· ${esc(gcal.email || 'conectada')}</span><button class="btn btn-sm btn-ghost" type="button" id="gcalOff" style="margin-left:auto">Desconectar</button>` : ''}</div>`;
+      if (!gcal.ready) return `<div class="gcal-cfg">${head}<div class="hint">A conexão com a Google Agenda ainda não foi liberada nesta plataforma.</div></div>`;
+      if (!gcal.connected) return `<div class="gcal-cfg">${head}<div class="hint">Conecte a agenda do negócio e a IA passa a consultar os horários livres e marcar compromissos direto na conversa.</div>
+        <button class="btn" type="button" id="gcalOn" style="margin-top:8px">${icon('calendar')} Conectar Google Agenda</button></div>`;
+      const mins = [15, 20, 30, 40, 45, 60, 90, 120, 180];
+      if (!mins.includes(b.cal_minutes)) mins.push(b.cal_minutes);
+      return `<div class="gcal-cfg">${head}
+        <div class="voice-cfg">
+          <label class="toggle-row" style="margin:0;border:0;padding:0;gap:10px"><span>A IA consulta e marca horários</span>
+            <span class="switch"><input type="checkbox" id="calOn" ${b.cal_on ? 'checked' : ''} /><span></span></span></label>
+          <div class="field" style="margin:0" ${b.cal_on ? '' : 'hidden'}><label>Duração de cada horário</label>
+            <select class="input" id="calMin">${mins.sort((x, y) => x - y).map((m) => `<option value="${m}" ${m === b.cal_minutes ? 'selected' : ''}>${m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}min` : ''}`}</option>`).join('')}</select></div>
+        </div>
+        <div class="hint">${b.cal_on ? 'A IA vê só os horários ocupados (nunca o que é cada compromisso), oferece horários livres dentro do horário de funcionamento do conhecimento e, quando o cliente confirma, marca na agenda. Escreva no conhecimento os dias e horários de atendimento.' : 'Desligado: a IA não consulta nem marca horários neste número.'}</div></div>`;
+    }
+    function bindGcal(b, save) {
+      if ($('#gcalOn')) $('#gcalOn').onclick = async (e) => {
+        e.target.disabled = true;
+        try {
+          const { url } = await api('/google-calendar/login', { method: 'POST', body: { redirect_uri: location.origin + BASE + '/google.html', return_to: location.href } });
+          location.href = url;
+        } catch (err) {
+          toast(err.message, 'error');
+          e.target.disabled = false;
+        }
+      };
+      if ($('#gcalOff')) $('#gcalOff').onclick = async () => {
+        if (!confirm('Desconectar a Google Agenda? A IA para de consultar e marcar horários em todos os números.')) return;
+        gcal = await api('/google-calendar', { method: 'DELETE' }).catch((err) => (toast(err.message, 'error'), gcal));
+        render();
+      };
+      if ($('#calOn')) $('#calOn').onchange = (e) => save({ cal_on: e.target.checked }, () => (b.cal_on ? 'Pronto: a IA consulta e marca horários na Google Agenda.' : 'Pronto: a IA não mexe mais na agenda deste número.'))();
+      if ($('#calMin')) $('#calMin').onchange = (e) => save({ cal_minutes: Number(e.target.value) }, () => 'Pronto: duração dos horários salva.')();
+    }
+
     async function loadBrains() {
       if (agent) return;
-      const [d, bill] = await Promise.all([api('/ai/brains'), api('/billing').catch(() => ({}))]);
+      const [d, bill, g] = await Promise.all([api('/ai/brains'), api('/billing').catch(() => ({})), api('/google-calendar').catch(() => null)]);
       data = d;
+      gcal = g;
       packs = bill.ai_packs || [];
     }
     async function loadQuestions() {

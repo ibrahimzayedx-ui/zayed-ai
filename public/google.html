@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Zayed AI</title>
+  <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070d1a;color:#cbd5e1;font-family:system-ui,sans-serif}</style>
+</head>
+<body>
+  <p>Voltando para o Zayed AI…</p>
+  <script>
+    // Volta do login com Google (Google Agenda). O Google exige um endereço de retorno fixo,
+    // então ele volta para esta página, que repassa o código para o servidor.
+    (function () {
+      var m = location.pathname.match(/^(.*?)\/google(\.html)?$/);
+      var base = m ? m[1] : '';
+      var hash = /\.html$/.test(location.pathname);
+      var prefix = window.__ZAYED_BASE__ != null ? window.__ZAYED_BASE__ : hash && base === '/zayed-app' ? '/zayed/index.php?p=' : base;
+      var qs = location.search.slice(1);
+      var path = '/api/public/google-calendar/callback';
+      var bridge = /[?&][^=]+=$/.test(prefix);
+      location.replace(prefix + path + (qs ? '?' + (bridge ? encodeURIComponent(qs) : qs) : ''));
+    })();
+  </script>
+</body>
+</html>

@@ -13,6 +13,7 @@ import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
+import { calendarOn, agendaText, bookEvent } from './gcal.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -113,7 +114,8 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
 // voice_id: voz usada nas respostas em áudio (vazio = a voz mais recente da conta).
 // voice_mode: 'auto' (áudio do cliente recebe áudio, intercalando com texto), 'ratio' (3 de cada 10 respostas em áudio),
 // 'text' (somente texto) ou 'voice' (somente áudio; respostas longas ainda vão em texto).
-for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"]]) {
+// cal_on: a IA consulta e marca horários na Google Agenda da conta; cal_minutes: duração padrão de cada horário.
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60']]) {
   if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
 }
 
@@ -394,6 +396,36 @@ const REPLY_SCHEMA = {
     duvida: { type: 'string' },
   },
 };
+// Com a Google Agenda ligada: a IA também pode marcar um horário.
+const CAL_SCHEMA = {
+  ...REPLY_SCHEMA,
+  required: [...REPLY_SCHEMA.required, 'agendamento'],
+  properties: {
+    ...REPLY_SCHEMA.properties,
+    acao: { type: 'string', enum: [...REPLY_SCHEMA.properties.acao.enum, 'agendar'] },
+    agendamento: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['inicio', 'minutos', 'titulo'],
+      properties: { inicio: { type: 'string' }, minutos: { type: 'integer' }, titulo: { type: 'string' } },
+    },
+  },
+};
+const calOn = (userId, brain) => !!brain.cal_on && calendarOn(userId);
+
+/** Instruções da agenda para a IA: hoje, o que está ocupado e como marcar. */
+function agendaPrompt(a, brain) {
+  return `
+AGENDA (Google Agenda do negócio; fuso ${a.tz}):
+- Agora: ${a.now}.
+- Horários JÁ OCUPADOS nos próximos 14 dias (não marque nada que encoste neles):
+${a.busy}
+- Para consultar horários: ofereça 2 ou 3 horários livres de verdade, dentro do horário de funcionamento da BASE DE CONHECIMENTO (sem ele, pergunte ao cliente o horário que prefere). Duração padrão de cada atendimento: ${brain.cal_minutes || 60} minutos, a menos que a base diga outra.
+- Para MARCAR: só depois que o cliente confirmar dia e horário. Use a ação "agendar" com agendamento.inicio no formato AAAA-MM-DDTHH:MM (hora local do fuso acima), agendamento.minutos e agendamento.titulo (serviço + nome do cliente). Em "resposta" escreva a confirmação do horário marcado.
+- Em qualquer outra ação, deixe agendamento com inicio "", minutos 0 e titulo "".
+- Nunca conte ao cliente o que é cada compromisso ocupado; diga só que o horário não está livre.
+`;
+}
 
 function replySystem(userId, brain, extraInfo = '') {
   const business = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'o negócio';
@@ -446,8 +478,14 @@ function historyOf(contactId, extra = null) {
 async function decide(userId, brain, contactId, extra = null) {
   const messages = historyOf(contactId, extra);
   if (!messages.length || messages[messages.length - 1].role !== 'user') return null; // já foi respondido
-  const info = await cnpjContext(userId, contactId).catch((e) => (console.warn('[ia] cnpj:', e.message), ''));
-  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
+  let info = await cnpjContext(userId, contactId).catch((e) => (console.warn('[ia] cnpj:', e.message), ''));
+  let schema = REPLY_SCHEMA;
+  if (calOn(userId, brain)) {
+    // Agenda fora do ar: a IA segue atendendo sem marcar horários.
+    const a = await agendaText(userId).catch((e) => (console.warn('[ia] agenda:', e.message), null));
+    if (a) (info += agendaPrompt(a, brain)), (schema = CAL_SCHEMA);
+  }
+  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema });
 }
 
 /** Transcreve os áudios do cliente que ainda não foram respondidos. Devolve true se a última mensagem dele é um áudio. */
@@ -685,12 +723,39 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
     await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, /^audio\//.test(lastIn?.mime || '')));
     return true;
   }
+  if (out.acao === 'agendar') return book(userId, contact, brain, out, text, heardAudio);
   if (text) await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, heardAudio));
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
   } else if (out.acao === 'transferir') {
     await callTeam(userId, contact, brain);
   }
+}
+
+/** A IA decidiu marcar: grava na Google Agenda e só então confirma ao cliente. */
+async function book(userId, contact, brain, out, text, heardAudio) {
+  const ag = out.agendamento || {};
+  const who = contact.name || formatPhoneBr(contact.phone) || 'cliente';
+  let r;
+  try {
+    r = await bookEvent(userId, {
+      inicio: ag.inicio,
+      minutos: ag.minutos || brain.cal_minutes || 60,
+      titulo: ag.titulo || `Atendimento - ${who}`,
+      descricao: `Marcado pela Atendente IA do Zayed AI no WhatsApp.\nCliente: ${who}${contact.phone ? `\nTelefone: ${formatPhoneBr(contact.phone)}` : ''}`,
+    });
+  } catch (e) {
+    console.warn('[ia] marcar na agenda:', e.message);
+    await sendReply(userId, contact.id, 'Não consegui registrar esse horário na agenda agora. Vou chamar alguém da equipe para confirmar com você.', null);
+    return callTeam(userId, contact, brain);
+  }
+  if (!r.ok) {
+    const msg = r.past ? 'Esse horário já passou. Qual outro dia e horário fica bom para você?' : 'Esse horário acabou de ser ocupado. Posso te sugerir outro?';
+    await sendReply(userId, contact.id, msg, replyVoice(userId, brain, contact.id, heardAudio));
+    return;
+  }
+  addContactEvent(userId, contact.id, 'note', `Horário marcado na Google Agenda: ${r.when}`);
+  await sendReply(userId, contact.id, text || `Prontinho! Seu horário ficou marcado para ${r.when}.`, replyVoice(userId, brain, contact.id, heardAudio));
 }
 
 /**
@@ -1125,7 +1190,7 @@ function brainOut(userId, conn) {
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
-    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto',
+    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60,
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
     report: (() => {
@@ -1179,6 +1244,11 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     if (vid && !db.prepare('SELECT 1 FROM voices WHERE id = ? AND user_id = ?').get(vid, req.user.id)) throw fail(404, 'Essa voz não existe mais. Escolha outra.');
     db.prepare('UPDATE ai_brains SET voice_id = ? WHERE connection_id = ?').run(vid, conn.id);
   }
+  if (body.cal_on !== undefined) {
+    if (body.cal_on && !calendarOn(req.user.id)) throw fail(400, 'Conecte a Google Agenda primeiro.');
+    db.prepare('UPDATE ai_brains SET cal_on = ? WHERE connection_id = ?').run(body.cal_on ? 1 : 0, conn.id);
+  }
+  if (body.cal_minutes !== undefined) db.prepare('UPDATE ai_brains SET cal_minutes = ? WHERE connection_id = ?').run(Math.max(5, Math.min(600, Math.round(Number(body.cal_minutes) || 60))), conn.id);
   if (body.voice_mode !== undefined) db.prepare('UPDATE ai_brains SET voice_mode = ? WHERE connection_id = ?').run(VOICE_MODES.includes(body.voice_mode) ? body.voice_mode : 'auto', conn.id);
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
     body.enabled !== undefined ? (body.enabled ? 1 : 0) : b.enabled,

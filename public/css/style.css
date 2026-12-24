@@ -2444,3 +2444,9 @@ button.dd-item { width: 100%; background: none; border: 0; font: inherit; color:
 .buy-pack span { flex: 1; display: grid; }
 .buy-pack.featured b:first-child::after { content: ' · mais vendido'; font-weight: 400; font-size: 12px; color: var(--accent-strong); }
 .buy-price { font-size: 16px; }
+
+/* ---------- Atendente IA: Google Agenda ---------- */
+.gcal-cfg { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.gcal-cfg .voice-cfg { align-items: end; margin-top: 10px; }
+.gcal-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gcal-head .icon { width: 18px; height: 18px; }

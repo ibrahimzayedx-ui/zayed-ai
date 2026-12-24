@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612222134';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612222134';
-import { locale } from '../i18n.js?v=202612222134';
+import { api, url, query, apiUrl } from '../api.js?v=202612240206';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612240206';
+import { locale } from '../i18n.js?v=202612240206';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -40,7 +40,7 @@ export default {
       $('#body').innerHTML = { contas, planos, pacotes, ia, pagamentos, ajustes, voz, parceiros }[tab]();
       if (tab === 'voz') loadVoz();
       if (tab === 'parceiros') loadAff();
-      if (tab === 'ajustes') { loadCorreios(); loadMetaApp(); loadMail(); }
+      if (tab === 'ajustes') { loadCorreios(); loadMetaApp(); loadGoogleApp(); loadMail(); }
     }
 
     const roleBadge = (a) => (a.principal ? '<span class="badge ok">Administrador principal</span>' : a.platform_admin ? '<span class="badge ok">Administrador</span>' : '');
@@ -315,6 +315,27 @@ export default {
         </form>
       </div>
       <div class="card card-pad" style="max-width:720px;margin-top:16px">
+        <h2>Google Agenda dos clientes</h2>
+        <p class="muted small">Cadastre aqui, uma vez só, o app do Google do Zayed AI. Depois disso, cada cliente conecta a agenda em <b>Atendente IA</b> só clicando em <b>Conectar Google Agenda</b>, e a IA passa a consultar e marcar horários.</p>
+        <div id="googleAppState" class="muted small">Carregando…</div>
+        <details class="t17-more"><summary>Como criar o app (uma vez)</summary>
+          <ol class="meta-steps">
+            <li>Em <b>console.cloud.google.com</b>, crie um projeto (ex.: Zayed AI) e, em <b>APIs e serviços › Biblioteca</b>, ative a <b>Google Calendar API</b>.</li>
+            <li>Em <b>Tela de consentimento OAuth</b> (Google Auth Platform), escolha <b>Externo</b>, preencha nome, e-mail e logo, e adicione o escopo <b>…/auth/calendar.events</b>.</li>
+            <li>Em <b>Credenciais › Criar credenciais › ID do cliente OAuth</b>, tipo <b>Aplicativo da Web</b>. Em <b>URIs de redirecionamento autorizados</b>, cole: <button type="button" class="btn btn-sm" id="googleCopy">${icon('copy', 'mini')} Copiar endereço</button></li>
+            <li>Copie o <b>ID do cliente</b> e a <b>Chave secreta do cliente</b> para os campos abaixo.</li>
+            <li>Enquanto o app estiver em <b>Teste</b>, só conectam os e-mails que você adicionar como <b>usuários de teste</b> (até 100). Para qualquer cliente conectar, clique em <b>Publicar app</b> e peça a verificação do Google (a agenda é um acesso sensível).</li>
+          </ol>
+        </details>
+        <form id="googleAppForm">
+          <div class="grid-2">
+            <div class="field"><label>ID do cliente</label><input class="input" name="client_id" autocomplete="off" placeholder="….apps.googleusercontent.com" /></div>
+            <div class="field"><label>Chave secreta do cliente</label><input class="input" type="password" name="client_secret" autocomplete="new-password" placeholder="GOCSPX-…" /></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:4px"><button class="btn btn-primary" type="submit">Salvar app</button><button class="btn btn-ghost btn-danger" type="button" id="googleAppOff" hidden>Remover</button></div>
+        </form>
+      </div>
+      <div class="card card-pad" style="max-width:720px;margin-top:16px">
         <h2>E-mails automáticos</h2>
         <p class="muted small">Quando o plano ou o teste grátis de um cliente vence e o WhatsApp dele continua conectado, o sistema manda um aviso por dia para o e-mail do cadastro ("Faltam 3 dias para desconectarmos seu WhatsApp"). No fim do prazo, desconecta o número e avisa. Se o cliente renovar no meio do caminho, os avisos param.</p>
         <div id="mailState" class="muted small">Carregando…</div>
@@ -374,6 +395,21 @@ export default {
           card.classList.add('flash');
           card.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+      } catch (er) {
+        box.textContent = er.message;
+      }
+    }
+    async function loadGoogleApp() {
+      const box = $('#googleAppState');
+      if (!box) return;
+      try {
+        const g = await api('/admin/google-app');
+        box.innerHTML = g.ready ? `<div class="notice">${icon('check')}<span>Google Agenda liberada para os clientes${g.from_env ? ' (pelo .env)' : ''}.</span></div>`
+          : `<div class="notice">${icon('alert')}<span>Google Agenda ainda não liberada: os clientes veem o aviso de que não está disponível.</span></div>`;
+        const f = $('#googleAppForm');
+        f.client_id.value = g.client_id || '';
+        f.client_secret.placeholder = g.has_secret ? '•••••••• (guardada; deixe em branco para manter)' : 'GOCSPX-…';
+        $('#googleAppOff').hidden = !g.ready || g.from_env;
       } catch (er) {
         box.textContent = er.message;
       }
@@ -528,6 +564,14 @@ export default {
           }
           e.target.disabled = false;
           return;
+        }
+        if (e.target.closest('#googleCopy')) {
+          await navigator.clipboard.writeText(location.origin + (window.ZBASE || '') + '/google.html').catch(() => {});
+          return toast('Endereço copiado. Cole no Google Cloud.');
+        }
+        if (e.target.id === 'googleAppOff') {
+          await api('/admin/google-app', { method: 'PUT', body: { remove: true } }).catch((er) => toast(er.message, 'error'));
+          return loadGoogleApp();
         }
         if (e.target.id === 'metaAppOff') {
           await api('/admin/meta-app', { method: 'PUT', body: { remove: true } }).catch((er) => toast(er.message, 'error'));
@@ -720,6 +764,22 @@ export default {
           f.smtp_pass.value = '';
           toast('E-mail salvo.');
           await loadMail();
+        } catch (er) {
+          toast(er.message, 'error');
+        }
+        b.disabled = false;
+        return;
+      }
+      if (e.target.id === 'googleAppForm') {
+        e.preventDefault();
+        const f = e.target;
+        const b = f.querySelector('[type=submit]');
+        b.disabled = true;
+        try {
+          await api('/admin/google-app', { method: 'PUT', body: { client_id: f.client_id.value, client_secret: f.client_secret.value } });
+          f.client_secret.value = '';
+          toast('App do Google salvo. Os clientes já podem conectar a Google Agenda.');
+          await loadGoogleApp();
         } catch (er) {
           toast(er.message, 'error');
         }
