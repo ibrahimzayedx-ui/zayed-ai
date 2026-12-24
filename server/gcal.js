@@ -128,15 +128,15 @@ async function gapi(uid, path, init = {}) {
 /** Compromissos ocupados entre dois instantes: [{start, end, allDay}] (sem título). */
 async function busy(uid, fromMs, toMs) {
   const tz = rowOf(uid).tz;
-  if (FAKE) return (fakeCal.get(uid) || []).filter((e) => e.end > fromMs && e.start < toMs).map(({ id, start, end }) => ({ id, start, end, allDay: false }));
+  if (FAKE) return (fakeCal.get(uid) || []).filter((e) => e.end > fromMs && e.start < toMs).map(({ id, start, end, summary }) => ({ id, start, end, allDay: false, title: summary || '' }));
   const q = new URLSearchParams({ timeMin: new Date(fromMs).toISOString(), timeMax: new Date(toMs).toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
   const j = await gapi(uid, `/calendars/primary/events?${q}`);
   if (j.timeZone && j.timeZone !== tz) db.prepare('UPDATE google_calendar SET tz = ? WHERE user_id = ?').run(j.timeZone, uid);
   const z = j.timeZone || tz;
   return (j.items || [])
     .filter((e) => e.status !== 'cancelled' && e.transparency !== 'transparent')
-    .map((e) => (e.start?.dateTime ? { id: e.id, start: Date.parse(e.start.dateTime), end: Date.parse(e.end.dateTime), allDay: false }
-      : { id: e.id, start: localToMs(`${e.start.date}T00:00`, z), end: localToMs(`${e.end.date}T00:00`, z), allDay: true }));
+    .map((e) => (e.start?.dateTime ? { id: e.id, start: Date.parse(e.start.dateTime), end: Date.parse(e.end.dateTime), allDay: false, title: e.summary || '' }
+      : { id: e.id, start: localToMs(`${e.start.date}T00:00`, z), end: localToMs(`${e.end.date}T00:00`, z), allDay: true, title: e.summary || '' }));
 }
 
 /** Texto para a IA: hoje, o fuso e os horários ocupados dos próximos dias. */
@@ -216,6 +216,40 @@ export async function cancelEvent(uid, contactId, { codigo }) {
   return { ok: true, when: whenOf(e.start_ms, rowOf(uid).tz) };
 }
 export const fakeEvents = (uid) => fakeCal.get(uid) || [];
+
+/**
+ * Agenda completa para o DONO (com títulos), numerada: a IA devolve o número do compromisso para remarcar ou cancelar.
+ * Devolve { now, tz, text, events } — events[n-1] é o compromisso n.
+ */
+export async function ownerAgenda(uid, days = 31) {
+  const now = Date.now();
+  const tz = rowOf(uid).tz;
+  const events = await busy(uid, now - 12 * 3600000, now + days * 86400000);
+  const day = (ms) => fmt(ms, tz, { weekday: 'short', day: '2-digit', month: '2-digit' });
+  const hm = (ms) => fmt(ms, tz, { hour: '2-digit', minute: '2-digit' });
+  const text = events.map((e, i) => `${i + 1}. ${day(e.start)} ${e.allDay ? 'dia inteiro' : `${hm(e.start)}–${hm(e.end)}`} · ${e.title || '(sem título)'}`).join('\n') || '(nenhum compromisso)';
+  return { now: `${fmt(now, tz, { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}, ${hm(now)} (${localIso(now, tz)})`, tz, text, events };
+}
+
+/** O dono pediu: remarca qualquer compromisso da agenda dele. */
+export async function ownerMoveEvent(uid, ev, { inicio, minutos }) {
+  const s = await slot(uid, inicio, minutos || Math.round((ev.end - ev.start) / 60000), ev.id);
+  if (!s.ok) return s;
+  if (FAKE) Object.assign((fakeCal.get(uid) || []).find((x) => x.id === ev.id) || {}, { start: s.start, end: s.end });
+  else await gapi(uid, `/calendars/primary/events/${encodeURIComponent(ev.id)}`, { method: 'PATCH', body: JSON.stringify(span(s)) });
+  db.prepare("UPDATE gcal_events SET start_ms = ?, end_ms = ? WHERE user_id = ? AND event_id = ? AND status = 'marcado'").run(s.start, s.end, uid, ev.id);
+  return { ok: true, from: whenOf(ev.start, s.tz), when: whenOf(s.start, s.tz) };
+}
+
+/** O dono pediu: cancela (apaga) qualquer compromisso da agenda dele. */
+export async function ownerCancelEvent(uid, ev) {
+  if (FAKE) fakeCal.set(uid, (fakeCal.get(uid) || []).filter((x) => x.id !== ev.id));
+  else await gapi(uid, `/calendars/primary/events/${encodeURIComponent(ev.id)}`, { method: 'DELETE' }).catch((err) => {
+    if (!/410|404|deleted/i.test(err.message)) throw err;
+  });
+  db.prepare("UPDATE gcal_events SET status = 'cancelado' WHERE user_id = ? AND event_id = ?").run(uid, ev.id);
+  return { ok: true, when: whenOf(ev.start, rowOf(uid).tz) };
+}
 
 // ---------- rotas ----------
 export const gcalRouter = Router();

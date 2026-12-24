@@ -13,7 +13,7 @@ import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
-import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent } from './gcal.js';
+import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent } from './gcal.js';
 
 const MODEL = 'claude-opus-5-5';
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
@@ -66,7 +66,18 @@ for (const col of ['notify_contact_id INTEGER', 'notify_msg_id INTEGER']) {
   const name = col.split(' ')[0];
   if (!db.prepare('PRAGMA table_info(ai_questions)').all().some((c) => c.name === name)) db.exec(`ALTER TABLE ai_questions ADD COLUMN ${col}`);
 }
-
+// Orientações que o dono deu pelo WhatsApp sobre um cliente (ex.: "pode marcar a reunião"): a IA segue nos próximos dias.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_owner_notes (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+    note       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_owner_notes ON ai_owner_notes (contact_id, id);
+`);
+const ownerNotes = (contactId) => db.prepare("SELECT note FROM ai_owner_notes WHERE contact_id = ? AND created_at > datetime('now', '-7 days') ORDER BY id").all(contactId).map((r) => r.note);
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const keyOf = () => platform().anthropic_key || process.env.ANTHROPIC_API_KEY || '';
@@ -421,6 +432,7 @@ AGENDA (Google Agenda do negócio; fuso ${a.tz}):
 - Horários JÁ OCUPADOS nos próximos 14 dias (não marque nada que encoste neles):
 ${a.busy}
 - Para consultar horários: ofereça 2 ou 3 horários livres de verdade, dentro do horário de funcionamento da BASE DE CONHECIMENTO (sem ele, pergunte ao cliente o horário que prefere). Duração padrão de cada atendimento: ${brain.cal_minutes || 60} minutos, a menos que a base diga outra.
+- O cliente perguntou se pode um dia e horário específico: confira na lista de ocupados (considerando a duração). Ocupado: diga que esse horário não está disponível e ofereça 2 ou 3 horários livres próximos. Livre: diga que está disponível e peça para ele confirmar. Se ele já pediu para marcar ("pode marcar quinta às 15h"), marque direto.
 - Para MARCAR: só depois que o cliente confirmar dia e horário. Use a ação "agendar" com agendamento.inicio no formato AAAA-MM-DDTHH:MM (hora local do fuso acima), agendamento.minutos e agendamento.titulo (serviço + nome do cliente). Em "resposta" escreva a confirmação do horário marcado.
 - HORÁRIOS DESTE CLIENTE (marcados por você):
 ${mine.length ? mine.map((m) => `  - código ${m.codigo}: ${m.when} (${m.minutos} min) · ${m.titulo}`).join('\n') : '  - nenhum'}
@@ -485,7 +497,10 @@ async function decide(userId, brain, contactId, extra = null) {
   if (!messages.length || messages[messages.length - 1].role !== 'user') return null; // já foi respondido
   let info = await cnpjContext(userId, contactId).catch((e) => (console.warn('[ia] cnpj:', e.message), ''));
   let schema = REPLY_SCHEMA;
-  if (calOn(userId, brain)) {
+  const notes = ownerNotes(contactId);
+  if (notes.length) info += `\nORIENTAÇÕES DO DONO SOBRE ESTE CLIENTE (siga; valem mais que a base):\n${notes.map((n) => `- ${n}`).join('\n')}\n`;
+  // O dono mandou marcar algo com este cliente: a agenda vale aqui mesmo com "consultar e marcar" desligado.
+  if (calOn(userId, brain) || (notes.length && calendarOn(userId))) {
     // Agenda fora do ar: a IA segue atendendo sem marcar horários.
     const a = await agendaText(userId).catch((e) => (console.warn('[ia] agenda:', e.message), null));
     if (a) (info += agendaPrompt(a, brain, contactBookings(userId, contactId))), (schema = CAL_SCHEMA);
@@ -776,6 +791,7 @@ async function book(userId, contact, brain, out, text, heardAudio) {
     return;
   }
   addContactEvent(userId, contact.id, 'note', `Horário marcado na Google Agenda: ${r.when}`);
+  if (ownerNotes(contact.id).length) tellOwner(userId, brain, `📅 Marquei na agenda: *${ag.titulo || who}* · ${r.when}`).catch((e) => console.warn('[ia] avisar dono:', e.message));
   await sendReply(userId, contact.id, text || `Prontinho! Seu horário ficou marcado para ${r.when}.`, replyVoice(userId, brain, contact.id, heardAudio));
 }
 
@@ -845,7 +861,7 @@ async function callTeam(userId, contact, brain) {
   try {
     const admin = await adminContact(userId, contact.connection_id, phone);
     const said = db.prepare("SELECT body FROM messages WHERE contact_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(contact.id)?.body || '';
-    await sendToContact(userId, admin.id, `🙋 *Cliente pedindo atendente* · ${contact.name || formatPhoneBr(contact.phone)}${said ? `\n\n_O cliente escreveu: "${String(said).slice(0, 300)}"_` : ''}\n\nA IA continua respondendo até alguém abrir a conversa no Chat ao vivo e clicar em *Assumir*.`, 'ai');
+    await sendToContact(userId, admin.id, `🙋 *Cliente pedindo atendente* · ${contact.name || formatPhoneBr(contact.phone)}${said ? `\n\n_O cliente escreveu: "${String(said).slice(0, 300)}"_` : ''}\n\nA IA continua respondendo até alguém abrir a conversa no Chat ao vivo e clicar em *Assumir*.\n\n💬 Ou me diga aqui o que fazer (ex.: _avise que podemos marcar a reunião e coloque na agenda_).`, 'ai');
   } catch (e) {
     console.warn('[ia] aviso de atendente:', e.message);
   }
@@ -919,7 +935,7 @@ const samePhone = (a, b) => {
  * O administrador respondeu pelo WhatsApp: se a mensagem é a resposta de uma dúvida aberta da IA, a resposta vai para
  * o cliente que perguntou (texto pela IA; foto, documento ou áudio encaminhado) e a IA aprende. Devolve true se tratou.
  */
-async function adminReply(userId, contact, text, { mediaId = null, quotedId = null, quotedWa = null } = {}) {
+async function answerByWhatsApp(userId, contact, text, { mediaId = null, quotedId = null, quotedWa = null } = {}) {
   const open = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND status = 'open' AND notify_contact_id IS NOT NULL ORDER BY id DESC").all(userId);
   if (!open.length) {
     // O administrador escreveu de novo logo depois de responder (ex.: "já te respondi"): não é dúvida nem cliente.
@@ -987,6 +1003,208 @@ async function adminReply(userId, contact, text, { mediaId = null, quotedId = nu
   }
   const rest = mine.length - 1 - also.length;
   await sendToContact(userId, contact.id, `✅ Pronto! Passei a resposta para ${client.name || formatPhoneBr(client.phone)} e aprendi para as próximas vezes.${rest ? `\n\nAinda ${rest === 1 ? 'tem 1 dúvida aberta' : `tem ${rest} dúvidas abertas`}. Para responder uma específica, responda (citando) a mensagem dela.` : ''}`, 'ai').catch(() => {});
+  return true;
+}
+
+// ---------- assistente do dono (o WhatsApp pessoal cadastrado no Atendente IA) ----------
+/** O cérebro do número em que esta conversa é o WhatsApp do dono (ou null). */
+function ownerBrain(userId, contact) {
+  const all = db.prepare("SELECT connection_id, notify_phone, notify_contact_id FROM ai_brains WHERE user_id = ? AND notify_phone <> ''").all(userId)
+    .filter((b) => b.notify_contact_id === contact.id || samePhone(b.notify_phone, contact.phone));
+  const b = all.find((x) => x.connection_id === contact.connection_id) || all[0];
+  return b ? brainRow(userId, b.connection_id) : null;
+}
+
+async function tellOwner(userId, brain, text) {
+  const phone = String(brain.notify_phone || '').replace(/\D/g, '');
+  if (phone.length < 10) return;
+  const admin = await adminContact(userId, brain.connection_id, phone);
+  await sendToContact(userId, admin.id, text, 'ai');
+}
+
+/** Citou a mensagem de uma dúvida aberta? */
+function quotesOpenQuestion(userId, quotedWa) {
+  if (!quotedWa) return false;
+  const stanza = String(quotedWa).split('_').pop();
+  return db.prepare("SELECT m.wa_msg_id AS w FROM ai_questions q JOIN messages m ON m.id = q.notify_msg_id WHERE q.user_id = ? AND q.status = 'open' AND m.wa_msg_id IS NOT NULL").all(userId)
+    .some(({ w }) => w === quotedWa || String(w).split('_').pop() === stanza);
+}
+
+const OWNER_TASK = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['tipo', 'duvida_id', 'cliente_id', 'texto', 'numero', 'inicio', 'minutos', 'titulo'],
+  properties: {
+    tipo: { type: 'string', enum: ['responder_duvida', 'avisar_cliente', 'marcar', 'remarcar', 'cancelar'] },
+    duvida_id: { type: 'integer' }, cliente_id: { type: 'integer' }, texto: { type: 'string' },
+    numero: { type: 'integer' }, inicio: { type: 'string' }, minutos: { type: 'integer' }, titulo: { type: 'string' },
+  },
+};
+const OWNER_SCHEMA = { type: 'object', additionalProperties: false, required: ['tarefas', 'resposta'], properties: { tarefas: { type: 'array', items: OWNER_TASK }, resposta: { type: 'string' } } };
+
+function ownerSystem(userId, cal, open, clients) {
+  const biz = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'o negócio';
+  const nameOf = (c) => c?.name || formatPhoneBr(c?.phone) || 'sem nome';
+  return `Você é o Zayed, assistente do DONO de ${biz}. Nesta conversa você fala com o dono pelo WhatsApp pessoal dele (ele não é cliente).
+
+O que fazer:
+- Leia as mensagens do dono que chegaram DEPOIS da sua última resposta e faça TODAS as tarefas pedidas, na ordem. Ele pode pedir duas ou mais coisas numa mensagem só ou em mensagens seguidas: cada uma vira um item em "tarefas". Nunca refaça tarefas de mensagens que você já respondeu.
+- Tarefas:
+  - "responder_duvida": responde uma DÚVIDA ABERTA. duvida_id = número dela; texto = a informação que o dono deu. Se ele respondeu sem dizer qual e só há uma aberta, é essa.
+  - "avisar_cliente": um recado ou orientação do dono para um cliente (dos CLIENTES RECENTES ou das dúvidas). cliente_id; texto = a orientação escrita como instrução para você seguir com o cliente (ex.: "O dono aceitou a reunião. Combine dia e horário com o cliente e marque na agenda quando ele confirmar."). Você escreve a mensagem ao cliente depois, no tom do atendimento.
+  - "marcar": cria um compromisso na agenda. inicio no formato AAAA-MM-DDTHH:MM (hora local), minutos, titulo. Se for com um cliente, cliente_id dele (e titulo com o nome, ex.: "Reunião com Maria").
+  - "remarcar": numero = número do compromisso na AGENDA abaixo; o novo inicio (e minutos, se mudar).
+  - "cancelar": numero = número do compromisso na AGENDA.
+  - Campos que a tarefa não usa: 0 ou "".
+- "Marque a reunião com o cliente" sem dia e hora: é "avisar_cliente" pedindo para combinar o horário e marcar (não invente horário).
+- Perguntas sobre a agenda ("o que temos na quinta?", "como está a semana?"): responda em "resposta" usando a AGENDA, sem tarefa. Diga dia, horário e o título de cada compromisso.
+- Faltou informação ou o cliente é ambíguo: não invente; pergunte em "resposta".
+- "resposta": mensagem curta para o dono, em português do Brasil, com a formatação do WhatsApp. Diga o que você entendeu e vai fazer; não diga que deu certo (o sistema confere cada tarefa e manda o resultado logo abaixo).
+
+AGENDA (Google Agenda do dono):
+${cal ? `- Agora: ${cal.now} (fuso ${cal.tz}).\n${cal.text}` : '- A Google Agenda não está conectada. Para marcar ou consultar, o dono precisa conectar em Atendente IA › Conectar Google Agenda.'}
+
+DÚVIDAS ABERTAS (clientes esperando resposta):
+${open.length ? open.map((q) => `- dúvida ${q.id} · cliente ${q.contact_id} (${nameOf(getContact(userId, q.contact_id))}): ${q.question}${q.client_text ? ` | o cliente escreveu: "${String(q.client_text).slice(0, 200)}"` : ''}`).join('\n') : '- nenhuma'}
+
+CLIENTES RECENTES (últimos 3 dias):
+${clients.length ? clients.map((c) => `- cliente ${c.id} · ${nameOf(c)}${c.handoff ? ' · PEDIU ATENDENTE' : ''} · última mensagem: "${String(c.said || '').slice(0, 160)}"`).join('\n') : '- nenhum'}`;
+}
+
+const ownerTimers = new Map(); // conversa do dono -> espera ele terminar de mandar as mensagens
+
+/** O dono mandou mensagem: espera ele terminar (pode mandar várias seguidas) e faz tudo de uma vez. */
+function ownerQueue(userId, contactId) {
+  clearTimeout(ownerTimers.get(contactId));
+  ownerTimers.set(contactId, setTimeout(() => {
+    ownerTimers.delete(contactId);
+    ownerRun(userId, contactId).catch((e) => {
+      console.error('[ia] assistente do dono:', e.status ? e.message : e);
+      sendToContact(userId, contactId, `⚠️ Não consegui fazer isso agora: ${e.status ? e.message : 'falha na IA'}. Tente de novo em instantes.`, 'ai').catch(() => {});
+    });
+  }, DEBOUNCE_MS));
+}
+
+async function ownerRun(userId, contactId) {
+  const contact = getContact(userId, contactId);
+  const brain = contact && ownerBrain(userId, contact);
+  if (!brain) return;
+  const cost = platform().ai_reply_cost;
+  try {
+    aiCanSpend(userId, cost);
+  } catch {
+    creditsOut(userId);
+    // Sem créditos: a resposta de uma dúvida ainda vai direto para o cliente (como antes); o resto espera a recarga.
+    const last = db.prepare("SELECT body, media_id FROM messages WHERE contact_id = ? AND direction = 'in' ORDER BY id DESC LIMIT 1").get(contact.id);
+    if (last && (await answerByWhatsApp(userId, contact, last.body, { mediaId: last.media_id }))) return;
+    return sendToContact(userId, contact.id, '⚠️ Os créditos da IA acabaram. Recarregue no painel para eu voltar a te ajudar por aqui.', 'ai');
+  }
+  await hearAudios(userId, contact.id); // áudios do dono viram texto
+  const messages = historyOf(contact.id);
+  if (!messages.length || messages[messages.length - 1].role !== 'user') return;
+  const cal = calendarOn(userId) ? await ownerAgenda(userId).catch((e) => (console.warn('[ia] agenda do dono:', e.message), null)) : null;
+  const open = db.prepare("SELECT * FROM ai_questions WHERE user_id = ? AND status = 'open' ORDER BY id DESC LIMIT 15").all(userId);
+  const clients = db.prepare(
+    `SELECT c.id, c.name, c.phone, MAX(m.id) AS last FROM contacts c JOIN messages m ON m.contact_id = c.id
+      WHERE c.user_id = ? AND c.id <> ? AND COALESCE(c.is_test, 0) = 0 AND m.direction = 'in' AND m.created_at > datetime('now', '-3 days')
+      GROUP BY c.id ORDER BY last DESC LIMIT 20`
+  ).all(userId, contact.id).map((c) => ({
+    ...c,
+    said: db.prepare("SELECT COALESCE(transcript, body) AS t FROM messages WHERE id = ?").get(c.last)?.t,
+    handoff: !!db.prepare("SELECT 1 FROM contact_events WHERE contact_id = ? AND kind = 'ai_handoff' AND created_at > datetime('now', '-3 days')").get(c.id),
+  }));
+  let r;
+  try {
+    r = await ask({ system: ownerSystem(userId, cal, open, clients), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA });
+  } catch (e) {
+    aiCost(userId, 'ai_owner_fail', 'Falha no assistente do dono', e.usd);
+    throw e;
+  }
+  aiSpend(userId, cost, 'ai_owner', 'Assistente do dono no WhatsApp', r.usd);
+  const tasks = Array.isArray(r.out.tarefas) ? r.out.tarefas : [];
+  // Agenda primeiro: o recado ao cliente já pode dizer o horário marcado.
+  const order = { marcar: 0, remarcar: 0, cancelar: 0, responder_duvida: 1, avisar_cliente: 2 };
+  tasks.sort((a, b) => (order[a.tipo] ?? 3) - (order[b.tipo] ?? 3));
+  const booked = new Map(); // cliente -> quando ficou marcado
+  const done = [];
+  for (const t of tasks) {
+    try {
+      done.push(await ownerTask(userId, brain, t, { cal, open, booked }));
+    } catch (e) {
+      console.warn('[ia] tarefa do dono:', e.message);
+      done.push(`⚠️ ${e.status ? e.message : 'Não consegui fazer uma das tarefas.'}`);
+    }
+  }
+  const text = [String(r.out.resposta || '').trim(), done.filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+  if (text) await sendToContact(userId, contact.id, text, 'ai');
+}
+
+async function ownerTask(userId, brain, t, { cal, open, booked }) {
+  const nameOf = (c) => c.name || formatPhoneBr(c.phone) || 'cliente';
+  const client = Number(t.cliente_id) > 0 ? getContact(userId, Number(t.cliente_id)) : null;
+  if (Number(t.cliente_id) > 0 && !client) return '⚠️ Não achei esse cliente.';
+  if (['marcar', 'remarcar', 'cancelar'].includes(t.tipo) && !cal) return '⚠️ A Google Agenda não está conectada. Conecte em Atendente IA › Conectar Google Agenda.';
+  const bad = (x) => (x.past ? '⚠️ Esse horário já passou.' : '⚠️ Esse horário não está livre na agenda.');
+  if (t.tipo === 'marcar') {
+    const titulo = String(t.titulo || '').trim() || (client ? `Reunião com ${nameOf(client)}` : 'Compromisso');
+    const x = await bookEvent(userId, client?.id || 0, {
+      inicio: t.inicio,
+      minutos: t.minutos || brain.cal_minutes || 60,
+      titulo,
+      descricao: `Marcado pelo dono no WhatsApp, pelo Zayed AI.${client ? `\nCliente: ${nameOf(client)}${client.phone ? ` · ${formatPhoneBr(client.phone)}` : ''}` : ''}`,
+    });
+    if (!x.ok) return `${bad(x)} (${titulo})`;
+    if (client) booked.set(client.id, x.when), addContactEvent(userId, client.id, 'note', `Horário marcado na Google Agenda pelo dono: ${x.when}`);
+    return `📅 Marcado: *${titulo}* · ${x.when}`;
+  }
+  if (t.tipo === 'remarcar' || t.tipo === 'cancelar') {
+    const ev = cal.events[Number(t.numero) - 1];
+    if (!ev) return '⚠️ Não achei esse compromisso na agenda.';
+    if (t.tipo === 'cancelar') {
+      const x = await ownerCancelEvent(userId, ev);
+      return `🗑️ Cancelado: *${ev.title || 'compromisso'}* · ${x.when}`;
+    }
+    const x = await ownerMoveEvent(userId, ev, { inicio: t.inicio, minutos: t.minutos });
+    return x.ok ? `🔁 Remarcado: *${ev.title || 'compromisso'}* · de ${x.from} para ${x.when}` : `${bad(x)} (${ev.title || 'compromisso'})`;
+  }
+  if (t.tipo === 'responder_duvida') {
+    const q = open.find((x) => x.id === Number(t.duvida_id)) || (open.length === 1 ? open[0] : null);
+    if (!q) return '⚠️ Não achei essa dúvida (talvez já tenha sido respondida).';
+    if (q.done) return null; // já respondida junto com outra dúvida do mesmo cliente
+    const c = getContact(userId, q.contact_id);
+    // O cliente fez várias perguntas: a mesma resposta fecha todas as dele.
+    const also = open.filter((x) => x !== q && x.contact_id === q.contact_id && !x.done);
+    await answerQuestion(userId, userId, q.id, String(t.texto || '').trim(), { also: also.map((x) => x.id) });
+    for (const x of [q, ...also]) x.done = true;
+    return `✅ Respondi ${c ? nameOf(c) : 'o cliente'} e aprendi a resposta.`;
+  }
+  if (t.tipo === 'avisar_cliente') {
+    if (!client) return '⚠️ Não identifiquei para qual cliente é o recado.';
+    const note = String(t.texto || '').trim().slice(0, 1000);
+    if (!note) return null;
+    db.prepare('INSERT INTO ai_owner_notes (user_id, contact_id, note) VALUES (?, ?, ?)').run(userId, client.id, note);
+    addContactEvent(userId, client.id, 'note', `Orientação do dono: ${note}`);
+    const outs = () => db.prepare("SELECT COUNT(*) AS n FROM messages WHERE contact_id = ? AND direction = 'out'").get(client.id).n;
+    const before = outs();
+    const when = booked.get(client.id);
+    await replyNow(userId, client.id, `[Mensagem interna do dono do negócio, o cliente não vê: "${note}"${when ? ` Já ficou marcado na agenda: ${when}.` : ''} Siga essa orientação agora: escreva para o cliente retomando a conversa.]`);
+    return outs() > before ? `✅ Avisei ${nameOf(client)}.` : `⚠️ Não consegui falar com ${nameOf(client)} agora (veja a conversa no Chat ao vivo).`;
+  }
+  return null;
+}
+
+/**
+ * Mensagem que chega antes da IA e dos fluxos. No WhatsApp do dono: citou uma dúvida (ou mandou arquivo) = resposta
+ * da dúvida, como antes; qualquer outra mensagem = assistente do dono (várias tarefas, agenda, recados para clientes).
+ */
+async function adminReply(userId, contact, text, opts = {}) {
+  const brain = ownerBrain(userId, contact);
+  if (!brain || !configured()) return answerByWhatsApp(userId, contact, text, opts);
+  const media = opts.mediaId ? db.prepare('SELECT mime FROM media WHERE id = ? AND user_id = ?').get(opts.mediaId, userId) : null;
+  if ((media && !/^audio\//.test(String(media.mime || ''))) || quotesOpenQuestion(userId, opts.quotedWa)) {
+    if (await answerByWhatsApp(userId, contact, text, opts)) return true;
+  }
+  ownerQueue(userId, contact.id);
   return true;
 }
 setInboundHook(adminReply);
