@@ -11,7 +11,7 @@ import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
-import { platform, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
+import { platform, isSuper, payer, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
 import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent, checkMove } from './gcal.js';
 
@@ -112,6 +112,15 @@ const usdOf = (u = {}) =>
   ((u.input_tokens || 0) * PRICE.input + (u.cache_creation_input_tokens || 0) * PRICE.cacheWrite +
     (u.cache_read_input_tokens || 0) * PRICE.cacheRead + (u.output_tokens || 0) * PRICE.output) / 1e6;
 
+/** Erro do Claude em português. O original (em inglês) fica só no registro do servidor. */
+function claudeError(e) {
+  console.error('[ia] Claude:', e.status || '', e.message);
+  // Sem saldo ou no limite de gasto da conta da Anthropic: só o administrador da plataforma resolve.
+  if (/credit balance|usage limits/i.test(e.message)) return Object.assign(fail(503, 'A IA está fora do ar no momento. Se continuar, fale com o suporte da Zayed AI.'), { noBalance: true });
+  if (!e.status || e.status === 429 || e.status >= 500) return fail(503, 'A IA está sobrecarregada agora. Tente de novo em alguns minutos.');
+  return fail(503, 'A IA não conseguiu responder agora. Se continuar, fale com o suporte da Zayed AI.');
+}
+
 /**
  * Chamada ao Claude. Se o Claude recusar, o próprio servidor da Anthropic tenta outro modelo (fallbacks).
  * Devolve { out, usd }: a resposta e quanto custou (só o administrador da plataforma vê esse valor).
@@ -126,7 +135,7 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
     messages,
     output_config: { effort, ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
   });
-  const msg = await stream.finalMessage();
+  const msg = await stream.finalMessage().catch((e) => { throw claudeError(e); });
   const usd = usdOf(msg.usage);
   if (msg.stop_reason === 'refusal') throw Object.assign(fail(422, 'A IA não quis responder esta mensagem.'), { usd });
   const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
@@ -1139,7 +1148,10 @@ function ownerQueue(userId, contactId) {
     ownerTimers.delete(contactId);
     ownerRun(userId, contactId).catch((e) => {
       console.error('[ia] assistente do dono:', e.status ? e.message : e);
-      sendToContact(userId, contactId, `⚠️ Não consegui fazer isso agora: ${e.status ? e.message : 'falha na IA'}. Tente de novo em instantes.`, 'ai').catch(() => {});
+      const why = e.noBalance && isSuper(db.prepare('SELECT * FROM users WHERE id = ?').get(payer(userId)))
+        ? 'Acabou o saldo (ou o limite de gasto) da conta da Anthropic, e a IA parou de responder. Recarregue em https://platform.claude.com/settings/billing e me mande a mensagem de novo.'
+        : e.status ? e.message : 'Tente de novo em alguns minutos.';
+      sendToContact(userId, contactId, `⚠️ Não consegui fazer isso agora. ${why}`, 'ai').catch(() => {});
     });
   }, DEBOUNCE_MS));
 }
