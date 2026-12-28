@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612281251';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612281251';
-import { openAiReport } from '../aiReport.js?v=202612281251';
+import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612281703';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612281703';
+import { openAiReport } from '../aiReport.js?v=202612281703';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -22,7 +22,7 @@ export default {
       const ok = gq.get('gcal') === 'ok';
       const msg = gq.get('msg');
       history.replaceState(history.state, '', location.href.replace(/([?&])gcal=[^&#]*(&msg=[^&#]*)?&?/, '$1').replace(/[?&](#|$)/, '$1'));
-      setTimeout(() => toast(ok ? 'Google Agenda conectada. Agora ligue "A IA consulta e marca horários" no número que vai usar.' : `Não deu para conectar a Google Agenda: ${msg || 'tente de novo.'}`, ok ? undefined : 'error'), 300);
+      setTimeout(() => toast(ok ? 'Google Agenda conectada. A IA já consulta e marca horários por ela.' : `Não deu para conectar a Google Agenda: ${msg || 'tente de novo.'}`, ok ? undefined : 'error'), 300);
     }
     if (gq.get('gcontatos')) {
       importNow = gq.get('gcontatos') === 'ok';
@@ -590,7 +590,7 @@ export default {
     function gcalBlock(b) {
       if (!gcal) return '';
       const head = `<div class="gcal-head">${icon('calendar')} <b>Google Agenda</b>${gcal.connected ? `<span class="muted small">· ${esc(gcal.email || 'conectada')}</span><button class="btn btn-sm btn-ghost" type="button" id="gcalOff" style="margin-left:auto">Desconectar</button>` : ''}</div>`;
-      if (!gcal.connected) return `<div class="gcal-cfg">${head}<div class="hint">Conecte a agenda do negócio e a IA passa a consultar os horários livres e marcar compromissos direto na conversa.</div>
+      if (!gcal.connected) return `<div class="gcal-cfg">${head}<div class="hint">${gcal.lost ? `<b>⚠️ O Google encerrou a conexão com ${esc(gcal.email)} e a IA parou de consultar a agenda.</b> Conecte de novo para voltar.` : 'Conecte a agenda do negócio e a IA passa a consultar os horários livres e marcar compromissos direto na conversa.'}</div>
         <button class="btn btn-primary" type="button" id="gcalOn" style="margin-top:8px">${icon('calendar')} Conectar Google Agenda</button>
         ${gcal.ready ? '' : `<div class="hint">${auth.user?.is_super ? 'Falta cadastrar o app do Google da plataforma (uma vez só): o botão leva você para lá.' : 'A plataforma ainda está liberando a conexão com o Google. Se o botão avisar, fale com o suporte do Zayed AI.'}</div>`}</div>`;
       const mins = [15, 20, 30, 40, 45, 60, 90, 120, 180];
@@ -602,7 +602,7 @@ export default {
           <div class="field" style="margin:0" ${b.cal_on ? '' : 'hidden'}><label>Duração de cada horário</label>
             <select class="input" id="calMin">${mins.sort((x, y) => x - y).map((m) => `<option value="${m}" ${m === b.cal_minutes ? 'selected' : ''}>${m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}min` : ''}`}</option>`).join('')}</select></div>
         </div>
-        <div class="hint">${b.cal_on ? 'A IA vê só os horários ocupados (nunca o que é cada compromisso), oferece horários livres dentro do horário de funcionamento do conhecimento e, quando o cliente confirma, marca na agenda. Escreva no conhecimento os dias e horários de atendimento.' : 'Desligado: a IA não consulta nem marca horários neste número.'}</div></div>`;
+        <div class="hint">${b.cal_on ? 'A IA vê só os horários ocupados (nunca o que é cada compromisso), oferece horários livres dentro do horário de funcionamento do conhecimento e, quando o cliente confirma, marca na agenda. Escreva no conhecimento os dias e horários de atendimento.' : '<b>⚠️ Desligado: a IA não consulta nem marca horários neste número.</b> Ligue a chave acima para ela usar a agenda.'}</div></div>`;
     }
     function gcontactsBlock() {
       if (!gcontacts) return '';

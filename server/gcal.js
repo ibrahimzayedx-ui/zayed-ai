@@ -72,7 +72,7 @@ const rowOf = (uid, g = CALENDAR) => {
 export const calendarOn = (uid) => !!db.prepare('SELECT 1 FROM google_calendar WHERE user_id = ? AND refresh_token IS NOT NULL').get(uid);
 const status = (uid, g = CALENDAR) => {
   const r = rowOf(uid, g);
-  return { ready: !!app(), connected: !!r.refresh_token, email: r.email || '', tz: r.tz };
+  return { ready: !!app(), connected: !!r.refresh_token, lost: !r.refresh_token && !!r.email, email: r.email || '', tz: r.tz };
 };
 
 // ---------- horário no fuso da agenda ----------
@@ -144,7 +144,7 @@ async function busy(uid, fromMs, toMs) {
 }
 
 /** Texto para a IA: hoje, o fuso e os horários ocupados dos próximos dias. */
-export async function agendaText(uid, days = 14) {
+export async function agendaText(uid, days = 31) {
   const now = Date.now();
   const list = await busy(uid, now, now + days * 86400000);
   const tz = rowOf(uid).tz;
@@ -417,6 +417,8 @@ gcalPublic.get('/google-calendar/callback', wrap(async (req, res) => {
   db.prepare(`UPDATE ${g.table} SET refresh_token = COALESCE(?, refresh_token), access_token = ?, expires_at = ?, email = ?, updated_at = datetime('now') WHERE user_id = ?`)
     .run(j.refresh_token || null, j.access_token, Date.now() + (j.expires_in || 3600) * 1000, j.email || null, row.user_id);
   if (!rowOf(row.user_id, g).refresh_token) return back(false, 'O Google não liberou o acesso permanente. Remova o Zayed AI em myaccount.google.com › Segurança › Apps de terceiros e conecte de novo.');
+  // Conectou a agenda: a IA já passa a consultar. Reconexão respeita os números que o dono deixou desligados.
+  if (g === CALENDAR && !db.prepare('SELECT 1 FROM ai_brains WHERE user_id = ? AND cal_on = 1').get(row.user_id)) db.prepare('UPDATE ai_brains SET cal_on = 1 WHERE user_id = ?').run(row.user_id);
   if (g === CALENDAR) try {
     await busy(row.user_id, Date.now(), Date.now() + 86400000); // já descobre o fuso da agenda
   } catch {}

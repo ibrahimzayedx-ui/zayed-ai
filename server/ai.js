@@ -169,7 +169,7 @@ function connectionOf(userId, cid) {
 function brainRow(userId, cid) {
   let b = db.prepare('SELECT * FROM ai_brains WHERE connection_id = ?').get(cid);
   if (!b) {
-    db.prepare('INSERT INTO ai_brains (connection_id, user_id) VALUES (?, ?)').run(cid, userId);
+    db.prepare('INSERT INTO ai_brains (connection_id, user_id, cal_on) VALUES (?, ?, ?)').run(cid, userId, calendarOn(userId) ? 1 : 0);
     b = db.prepare('SELECT * FROM ai_brains WHERE connection_id = ?').get(cid);
   }
   return b;
@@ -489,8 +489,9 @@ function agendaPrompt(a, brain, mine) {
   return `
 AGENDA (Google Agenda do negócio; fuso ${a.tz}):
 - Agora: ${a.now}.
-- Horários JÁ OCUPADOS nos próximos 14 dias (não marque nada que encoste neles):
+- Horários JÁ OCUPADOS nos próximos 31 dias (não marque nada que encoste neles):
 ${a.busy}
+- Pergunta sobre horário, vaga, disponibilidade ou marcação: responda você mesmo, agora, por esta agenda (ação "responder"). Não diga que vai confirmar nem use "perguntar_atendente" para isso. Se conversas antigas ou a base disserem que é a equipe quem confere os horários, vale esta agenda.
 - Para consultar horários: ofereça 2 ou 3 horários livres de verdade, dentro do horário de funcionamento da BASE DE CONHECIMENTO (sem ele, pergunte ao cliente o horário que prefere). Duração padrão de cada atendimento: ${brain.cal_minutes || 60} minutos, a menos que a base diga outra.
 - O cliente perguntou se pode um dia e horário específico: confira na lista de ocupados (considerando a duração). Ocupado: diga que esse horário não está disponível e ofereça 2 ou 3 horários livres próximos. Livre: diga que está disponível e peça para ele confirmar. Se ele já pediu para marcar ("pode marcar quinta às 15h"), marque direto.
 - Para MARCAR: só depois que o cliente confirmar dia e horário. Use a ação "agendar" com agendamento.inicio no formato AAAA-MM-DDTHH:MM (hora local do fuso acima), agendamento.minutos e agendamento.titulo (serviço + nome do cliente). Em "resposta" escreva a confirmação do horário marcado.
@@ -569,6 +570,8 @@ async function decide(userId, brain, contactId, extra = null) {
   if (calOn(userId, brain) || (notes.length && calendarOn(userId))) {
     // Agenda fora do ar: a IA segue atendendo sem marcar horários.
     const a = await agendaText(userId).catch((e) => (console.warn('[ia] agenda:', e.message), null));
+    // O Google encerrou a conexão agora (daqui em diante calendarOn é falso): avisa o dono uma vez só.
+    if (!a && !calendarOn(userId)) tellOwner(userId, brain, '⚠️ *Google Agenda desconectada*\n\nO Google encerrou o acesso à sua agenda e eu parei de consultar e marcar horários. Abra *Atendente IA* no painel e clique em *Conectar Google Agenda*.').catch((e) => console.warn('[ia] avisar dono:', e.message));
     if (a) (info += agendaPrompt(a, brain, contactBookings(userId, contactId))), (schema = CAL_SCHEMA);
   }
   return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: withPlace(schema, brain) });

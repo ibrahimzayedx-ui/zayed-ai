@@ -1,24 +1,24 @@
 // Painel: navegação entre telas, menu lateral e eventos em tempo real.
-import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612281251';
-import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612281251';
-import { canUse, lockedFeature } from './plan.js?v=202612281251';
-import overview from './pages/overview.js?v=202612281251';
-import chats from './pages/chats.js?v=202612281251';
-import contacts from './pages/contacts.js?v=202612281251';
-import flows from './pages/flows.js?v=202612281251';
-import editor from './pages/editor.js?v=202612281251';
-import flowDefaults from './pages/flowDefaults.js?v=202612281251';
-import metrics from './pages/metrics.js?v=202612281251';
-import orders from './pages/orders.js?v=202612281251';
-import config from './pages/config.js?v=202612281251';
-import referral from './pages/referral.js?v=202612281251';
-import news from './pages/news.js?v=202612281251';
-import help from './pages/help.js?v=202612281251';
-import admin from './pages/admin.js?v=202612281251';
-import aiPage from './pages/ai.js?v=202612281251';
-import { checkout, lockedPage } from './pages/billing.js?v=202612281251';
-import { deliveryPopup } from './deliveryPopup.js?v=202612281251';
-import { startTour, tourSeen } from './tour.js?v=202612281251';
+import { api, auth, connectEvents, url, appPath, appSearch } from './api.js?v=202612281703';
+import { icon, initials, esc, toast, confirmDialog, modal } from './ui.js?v=202612281703';
+import { canUse, lockedFeature } from './plan.js?v=202612281703';
+import overview from './pages/overview.js?v=202612281703';
+import chats from './pages/chats.js?v=202612281703';
+import contacts from './pages/contacts.js?v=202612281703';
+import flows from './pages/flows.js?v=202612281703';
+import editor from './pages/editor.js?v=202612281703';
+import flowDefaults from './pages/flowDefaults.js?v=202612281703';
+import metrics from './pages/metrics.js?v=202612281703';
+import orders from './pages/orders.js?v=202612281703';
+import config from './pages/config.js?v=202612281703';
+import referral from './pages/referral.js?v=202612281703';
+import news from './pages/news.js?v=202612281703';
+import help from './pages/help.js?v=202612281703';
+import admin from './pages/admin.js?v=202612281703';
+import aiPage from './pages/ai.js?v=202612281703';
+import { checkout, lockedPage } from './pages/billing.js?v=202612281703';
+import { deliveryPopup } from './deliveryPopup.js?v=202612281703';
+import { startTour, tourSeen } from './tour.js?v=202612281703';
 
 // admin: só para o dono e administradores (atendentes veem o chat, os contatos e parte das configurações).
 const MENU = [
