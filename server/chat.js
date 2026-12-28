@@ -135,6 +135,25 @@ export async function sendToContact(userId, contactId, body, source = 'manual', 
   return recordMessage(userId, contact, 'out', text, source, { waMsgId, quotedId: q.quotedId, ack: contact.is_test ? 1 : 0, sentBy });
 }
 
+/** Localização do estabelecimento: ponto no mapa ou, sem ponto (ou se ele falhar), o endereço com o link do mapa. */
+export async function sendPlaceToContact(userId, contactId, p, source = 'ai') {
+  const contact = getContact(userId, contactId);
+  if (!contact) throw err(404, 'Contato não encontrado.');
+  const link = p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.lat != null ? `${p.lat},${p.lng}` : p.address)}`;
+  const text = [`📍 *${p.name}*`, p.address, link].filter(Boolean).join('\n');
+  let waMsgId = null;
+  if (!contact.is_test) {
+    if (p.lat == null) return sendToContact(userId, contactId, text, source);
+    try {
+      waMsgId = await wa.sendLocation(userId, chatIdOf(contact), p);
+    } catch (e) {
+      console.warn('[whatsapp] enviar localização:', e.message);
+      return sendToContact(userId, contactId, text, source);
+    }
+  }
+  return recordMessage(userId, contact, 'out', text, source, { waMsgId, ack: contact.is_test ? 1 : 0 });
+}
+
 /** Modelo aprovado da API oficial (chama o cliente mesmo fora da janela de 24 horas). */
 export async function sendTemplateToContact(userId, contactId, { name, language, params = [], body = '', sentBy = null }) {
   const contact = getContact(userId, contactId);

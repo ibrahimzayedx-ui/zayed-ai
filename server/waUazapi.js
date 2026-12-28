@@ -158,6 +158,9 @@ export function uazClient(row) {
         ...(caption && type !== 'audio' ? { text: caption } : {}), ...(type === 'document' ? { docName: filename || path.basename(file) } : {}), ...(quotedMsg ? { replyid: quotedMsg } : {}),
       } }));
     },
+    async sendLocation(chatId, { lat, lng, name, address }) {
+      return sentId(await r('/send/location', { method: 'POST', body: { number: numberOf(chatId), latitude: lat, longitude: lng, name, address } }));
+    },
     async sendSticker(chatId, file, quoted) {
       return sentId(await r('/send/media', { method: 'POST', body: { number: numberOf(chatId), type: 'sticker', file: dataUrl(file, 'image/webp'), ...(quoted ? { replyid: quoted } : {}) } }));
     },

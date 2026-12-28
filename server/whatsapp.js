@@ -637,6 +637,13 @@ export async function sendText(userId, chatId, text, { quotedWaId = null } = {})
   return idOf(r?.id);
 }
 
+/** Ponto no mapa (localização fixa). p: { lat, lng, name, address }. */
+export async function sendLocation(userId, chatId, { lat, lng, name, address }) {
+  if (FAKE) return fakeSend(userId, chatId);
+  const r = await clientFor(userId, chatId).sendLocation(chatId, { lat, lng, name, address });
+  return idOf(r?.id);
+}
+
 export async function sendMedia(userId, chatId, { file, name, caption, voice, sticker = false, quotedWaId = null }) {
   if (FAKE) return fakeSend(userId, chatId);
   const client = clientFor(userId, chatId);

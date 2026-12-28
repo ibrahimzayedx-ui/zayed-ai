@@ -145,6 +145,10 @@ export function cloudClient(row) {
       const media = { id, ...(caption && type !== 'audio' ? { caption } : {}), ...(type === 'document' ? { filename: filename || path.basename(file) } : {}) };
       return send(chatId, { type, [type]: media }, quotedMsg);
     },
+    async sendLocation(chatId, { lat, lng, name, address }) {
+      ensureWindow(chatId);
+      return send(chatId, { type: 'location', location: { latitude: lat, longitude: lng, ...(name ? { name } : {}), ...(address ? { address } : {}) } });
+    },
     async sendSticker(chatId, file, quoted) {
       ensureWindow(chatId);
       const id = await upload(file, 'image/webp');

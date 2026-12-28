@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612281009';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612281009';
-import { openAiReport } from '../aiReport.js?v=202612281009';
+import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612281042';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612281042';
+import { openAiReport } from '../aiReport.js?v=202612281042';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -181,7 +181,7 @@ export default {
             const r = await api(`/ai/brains/${cid}/test`, { method: 'POST', body: { text: f.text.value } });
             const label = { responder: 'Responderia', perguntar_atendente: 'Perguntaria para a equipe', transferir: 'Passaria para um atendente' }[r.acao] || r.acao;
             out.innerHTML = `<div class="ai-test"><div class="muted small">${esc(label)}</div><div class="bubble">${esc(r.resposta).replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/\n/g, '<br>')}</div>
-              ${r.duvida ? `<div class="muted small" style="margin-top:8px">Dúvida para a equipe: <b>${esc(r.duvida)}</b></div>` : ''}</div>`;
+              ${r.enviar_localizacao ? `<div class="muted small" style="margin-top:8px">${icon('pin')} E enviaria a localização do estabelecimento.</div>` : ''}${r.duvida ? `<div class="muted small" style="margin-top:8px">Dúvida para a equipe: <b>${esc(r.duvida)}</b></div>` : ''}</div>`;
           } catch (err) {
             out.innerHTML = '';
             throw err;
@@ -255,6 +255,7 @@ export default {
           }[b.voice_mode] || 'Quando o cliente manda áudio, a IA escuta e responde em áudio nesta voz, intercalando com texto para a conversa ficar natural. Respostas longas (tabelas, listas) vão sempre em texto. Usa tokens de voz.'}</div>`
             : `<div class="hint" style="margin-top:14px">${icon('mic')} Clone uma voz em <a href="/app/configuracoes/vozes" data-link>Agentes de voz</a> e a IA passa a responder também em áudio com ela.</div>`}
           ${gcalBlock(b)}
+          ${placeBlock(b)}
           <p class="muted small" style="margin:12px 0 0">${b.wa_ai ? 'Ligar aqui desmarca "Outra IA ou atendente responde neste número". ' : ''}Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
 
@@ -323,6 +324,7 @@ export default {
         }
       };
       bindGcal(b, saveVoice);
+      bindPlace(b);
       if ($('#voice')) {
         $('#voice').onchange = (e) => saveVoice({ voice_id: e.target.value }, () => 'Pronto: as respostas em áudio vão nesta voz.')();
         $('#voiceMode').onchange = (e) => saveVoice({ voice_mode: e.target.value }, () => ({ ratio: 'Pronto: 3 de cada 10 respostas vão em áudio.', text: 'Pronto: a IA responde somente em texto.', voice: 'Pronto: a IA responde somente em áudio.' }[b.voice_mode] || 'Pronto: a Zayed decide quando responder em áudio.'))();
@@ -504,6 +506,64 @@ export default {
       paintTabs();
       if (tab === 'questions') return renderQuestions();
       if (data) renderBrain();
+    }
+
+    // ---------- localização do estabelecimento ----------
+    const mapUrl = (p) => p.url || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.lat != null ? `${p.lat},${p.lng}` : p.address)}`;
+    function placeBlock(b) {
+      const p = b.place;
+      const status = !p ? 'Cadastre onde fica o seu estabelecimento. Quando um cliente pedir a localização, a Zayed envia na hora.'
+        : p.lat != null ? 'Quando um cliente pedir a localização, a Zayed envia o ponto no mapa. Clique em Ver no mapa e confira se está no lugar certo.'
+          : 'Quando um cliente pedir a localização, a Zayed envia o endereço com o link do mapa. Para enviar o ponto no mapa, use "Estou no local agora" quando estiver no estabelecimento.';
+      return `<div class="gcal-cfg" id="placeBox">
+        <div class="gcal-head">${icon('pin')} <b>Localização do estabelecimento</b>${p ? `<a class="btn btn-sm btn-ghost" style="margin-left:auto" href="${esc(mapUrl(p))}" target="_blank" rel="noopener">${icon('external')} Ver no mapa</a>` : ''}</div>
+        <div class="hint">${status}</div>
+        <div class="voice-cfg">
+          <div class="field" style="margin:0"><label for="placeName">Nome do local</label><input class="input" id="placeName" maxlength="100" placeholder="ex.: Loja Centro" value="${esc(p?.name || '')}" /></div>
+          <div class="field" style="margin:0"><label for="placeAddr">Endereço completo</label><input class="input" id="placeAddr" maxlength="300" autocomplete="street-address" placeholder="Rua, número, bairro, cidade" value="${esc(p?.address || '')}" /></div>
+          <div class="field" style="margin:0"><label for="placePoint">Link do Google Maps (opcional)</label><input class="input" id="placePoint" maxlength="2000" placeholder="Cole o link do local" value="${esc(p ? p.url || (p.lat != null ? `${p.lat}, ${p.lng}` : '') : '')}" /></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn btn-primary" type="button" id="placeSave">${icon('save')} Salvar localização</button>
+          <button class="btn" type="button" id="placeHere">${icon('pin')} Estou no local agora</button>
+          ${p ? '<button class="btn btn-ghost" type="button" id="placeOff">Remover</button>' : ''}
+        </div></div>`;
+    }
+    function bindPlace(b) {
+      const save = async (btn, place, msg) => {
+        btn.disabled = true;
+        try {
+          b.place = (await api(`/ai/brains/${b.connection_id}`, { method: 'PUT', body: { place } })).place;
+          toast(msg);
+          // Redesenha só este bloco: o que a pessoa está escrevendo no resto da tela fica.
+          if (b.connection_id !== cid || !$('#placeBox')) return;
+          $('#placeBox').outerHTML = placeBlock(b);
+          bindPlace(b);
+        } catch (err) {
+          btn.disabled = false;
+          toast(err.message, 'error');
+        }
+      };
+      $('#placeSave').onclick = (e) => save(e.currentTarget, { name: $('#placeName').value, address: $('#placeAddr').value, point: $('#placePoint').value }, 'Localização salva. A Zayed envia quando o cliente pedir.');
+      if ($('#placeOff')) $('#placeOff').onclick = (e) => {
+        if (confirm('Remover a localização? A Zayed para de enviar o mapa aos clientes deste número.')) save(e.currentTarget, null, 'Localização removida.');
+      };
+      $('#placeHere').onclick = (e) => {
+        const btn = e.currentTarget;
+        if (!navigator.geolocation) return toast('Este navegador não informa a localização. Cole o link do Google Maps.', 'error');
+        btn.disabled = true;
+        navigator.geolocation.getCurrentPosition(({ coords }) => {
+          btn.disabled = false;
+          if (!$('#placePoint')) return;
+          $('#placePoint').value = `${coords.latitude.toFixed(6)}, ${coords.longitude.toFixed(6)}`;
+          // Computador costuma errar por quilômetros: avisa para conferir.
+          if (coords.accuracy > 100) toast(`Localização aproximada (erro de até ${coords.accuracy >= 1000 ? `${Math.round(coords.accuracy / 1000)} km` : `${Math.round(coords.accuracy)} m`}). Tente pelo celular ou cole o link do Google Maps.`, 'error');
+          else toast('Ponto encontrado. Agora clique em Salvar localização.');
+        }, (err) => {
+          btn.disabled = false;
+          toast(err.code === 1 ? 'Permita o acesso à localização no navegador e tente de novo.' : 'Não consegui achar a sua localização. Tente pelo celular ou cole o link do Google Maps.', 'error');
+        }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+      };
     }
 
     function gcalBlock(b) {

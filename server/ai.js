@@ -10,9 +10,10 @@ import { requireAuth, roleGuard } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
-import { getContact, sendToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
+import { getContact, sendToContact, sendPlaceToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
 import { platform, isSuper, payer, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
+import { resolvePoint } from './mapsPoint.js';
 import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent, checkMove } from './gcal.js';
 
 const MODEL = 'claude-opus-5-5';
@@ -152,7 +153,8 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
 // voice_mode: 'auto' (áudio do cliente recebe áudio, intercalando com texto), 'ratio' (3 de cada 10 respostas em áudio),
 // 'text' (somente texto) ou 'voice' (somente áudio; respostas longas ainda vão em texto).
 // cal_on: a IA consulta e marca horários na Google Agenda da conta; cal_minutes: duração padrão de cada horário.
-for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60']]) {
+// place: localização do estabelecimento em JSON { name, address, lat, lng, url } (vazio = não cadastrada).
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60'], ['place', "TEXT NOT NULL DEFAULT ''"]]) {
   if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
 }
 
@@ -457,6 +459,21 @@ const CAL_SCHEMA = {
     },
   },
 };
+const placeOf = (brain) => (brain?.place ? JSON.parse(brain.place) : null);
+/** Com a localização cadastrada, a IA também decide se manda o mapa. */
+const withPlace = (schema, brain) => (placeOf(brain)
+  ? { ...schema, required: [...schema.required, 'enviar_localizacao'], properties: { ...schema.properties, enviar_localizacao: { type: 'boolean' } } }
+  : schema);
+function placePrompt(brain) {
+  const p = placeOf(brain);
+  if (!p) return '';
+  return `
+LOCALIZAÇÃO DO ESTABELECIMENTO (cadastrada pelo dono; vale mais que a base):
+- ${[p.name, p.address].filter(Boolean).join(' · ')}
+- O cliente pediu a localização, o endereço, o mapa, onde fica ou como chegar: use "responder" com "enviar_localizacao": true e, em "resposta", uma frase curta${p.address ? ' com o endereço' : ''} (ex.: "Claro! Vou te mandar a localização 😊"). O sistema envia o mapa logo depois da sua mensagem: não escreva links nem 📍 e nunca diga que não consegue enviar a localização, mesmo que isso tenha sido dito antes na conversa.
+- Em qualquer outro caso, "enviar_localizacao": false. Se o mapa já foi enviado e o cliente não pediu de novo, não reenvie.
+`;
+}
 const calOn = (userId, brain) => !!brain.cal_on && calendarOn(userId);
 
 /** Instruções da agenda para a IA: hoje, o que está ocupado e como marcar. */
@@ -502,7 +519,7 @@ Escolha a ação:
 - Pedido de tabela de preços, lista de produtos ou valores que estão na base (de varejo/cliente final, ou de atacado quando as regras deixarem): é "responder". Mande você mesmo a tabela, sem esperar nem chamar a equipe, mesmo que ninguém da equipe tenha assumido a conversa.
 - "transferir": o cliente pede para falar com uma pessoa, reclama, tem um problema com pedido ou pagamento, ou o assunto exige um humano. Em "resposta" avise que chamou alguém da equipe e que, enquanto isso, você continua ajudando no que puder. "duvida" vazia. Se a equipe já foi chamada nesta conversa, não chame de novo: siga ajudando com "responder".
 ${brain.instructions?.trim() ? `\nORIENTAÇÕES DO DONO DO NEGÓCIO (siga sempre):\n${brain.instructions.trim()}\n` : ''}
-${extraInfo}
+${placePrompt(brain)}${extraInfo}
 BASE DE CONHECIMENTO:
 ${brain.knowledge?.trim() || '(ainda vazia: use "perguntar_atendente" para qualquer informação sobre o negócio)'}`;
 }
@@ -543,7 +560,7 @@ async function decide(userId, brain, contactId, extra = null) {
     const a = await agendaText(userId).catch((e) => (console.warn('[ia] agenda:', e.message), null));
     if (a) (info += agendaPrompt(a, brain, contactBookings(userId, contactId))), (schema = CAL_SCHEMA);
   }
-  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema });
+  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: withPlace(schema, brain) });
 }
 
 /** Transcreve os áudios do cliente que ainda não foram respondidos. Devolve true se a última mensagem dele é um áudio. */
@@ -773,16 +790,24 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   const out = r.out;
   aiSpend(userId, cost, 'ai_reply', `Resposta para ${contact.name || contact.phone}`, r.usd);
   const text = dropSlang(dropRepeatedName(contact, String(out.resposta || '').trim()));
+  // O mapa vai logo depois da resposta. Se falhar, a conversa segue.
+  const sendPlace = () => out.enviar_localizacao && placeOf(brain) && sendPlaceToContact(userId, contact.id, placeOf(brain)).catch((e) => console.warn('[ia] localização:', e.message));
   if (answer) {
     // Resposta da equipe: só a mensagem para o cliente (sem nova dúvida nem transferência).
     if (!text || out.acao !== 'responder') return false;
     // Cliente vinha falando por áudio: a resposta pode ir na voz clonada (seguindo o intercalar de áudio e texto).
     const lastIn = db.prepare("SELECT md.mime FROM messages m LEFT JOIN media md ON md.id = m.media_id WHERE m.contact_id = ? AND m.direction = 'in' ORDER BY m.id DESC LIMIT 1").get(contact.id);
     await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, /^audio\//.test(lastIn?.mime || '')));
+    await sendPlace();
     return true;
   }
-  if (['agendar', 'remarcar', 'cancelar_horario'].includes(out.acao)) return book(userId, contact, brain, out, text, heardAudio);
+  if (['agendar', 'remarcar', 'cancelar_horario'].includes(out.acao)) {
+    const r = await book(userId, contact, brain, out, text, heardAudio);
+    await sendPlace();
+    return r;
+  }
   if (text) await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, heardAudio));
+  await sendPlace();
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain);
   } else if (out.acao === 'transferir') {
@@ -904,6 +929,7 @@ export async function aiFlowReply(userId, contact, { connectionId = null, instru
   aiSpend(userId, cost, 'ai_flow', `Resposta no fluxo para ${contact.name || contact.phone}`, r.usd);
   const text = dropSlang(dropRepeatedName(contact, String(out.resposta || '').trim()));
   if (text) await sendToContact(userId, contact.id, text, 'ai');
+  if (out.enviar_localizacao && placeOf(brain)) await sendPlaceToContact(userId, contact.id, placeOf(brain)).catch((e) => console.warn('[ia] localização:', e.message));
   // Não sabia: a dúvida vai para a equipe (aba Dúvidas). A resposta da equipe vai para o cliente e a IA aprende.
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim() && !contact.is_test) {
     await openQuestion(userId, contact, String(out.duvida).trim(), brain).catch((e) => console.error('[ia] dúvida no fluxo:', e.message));
@@ -1524,7 +1550,7 @@ function brainOut(userId, conn) {
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
-    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60,
+    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60, place: placeOf(b),
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
     report: (() => {
@@ -1583,6 +1609,18 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     db.prepare('UPDATE ai_brains SET cal_on = ? WHERE connection_id = ?').run(body.cal_on ? 1 : 0, conn.id);
   }
   if (body.cal_minutes !== undefined) db.prepare('UPDATE ai_brains SET cal_minutes = ? WHERE connection_id = ?').run(Math.max(5, Math.min(600, Math.round(Number(body.cal_minutes) || 60))), conn.id);
+  if (body.place !== undefined) {
+    let place = '';
+    if (body.place) {
+      const clean = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+      const address = clean(body.place.address, 300);
+      const point = clean(body.place.point, 2000);
+      if (!address && !point) throw fail(400, 'Preencha o endereço ou o ponto no mapa.');
+      const name = clean(body.place.name, 100) || db.prepare('SELECT name FROM users WHERE id = ?').get(req.user.id).name;
+      place = JSON.stringify({ name, address, ...(point ? await resolvePoint(point) : { lat: null, lng: null, url: '' }) });
+    }
+    db.prepare('UPDATE ai_brains SET place = ? WHERE connection_id = ?').run(place, conn.id);
+  }
   if (body.voice_mode !== undefined) db.prepare('UPDATE ai_brains SET voice_mode = ? WHERE connection_id = ?').run(VOICE_MODES.includes(body.voice_mode) ? body.voice_mode : 'auto', conn.id);
   db.prepare("UPDATE ai_brains SET enabled = ?, knowledge = ?, instructions = ?, notify_phone = ?, updated_at = datetime('now') WHERE connection_id = ?").run(
     body.enabled !== undefined ? (body.enabled ? 1 : 0) : b.enabled,
@@ -1728,7 +1766,8 @@ aiRouter.post('/ai/brains/:cid/test', wrap(async (req, res) => {
   if (!text) throw fail(400, 'Escreva uma pergunta de cliente para testar.');
   const cost = platform().ai_reply_cost;
   aiCanSpend(req.user.id, cost);
-  const r = await ask({ system: replySystem(req.user.id, brainRow(req.user.id, conn.id)), messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low', schema: REPLY_SCHEMA });
+  const brain = brainRow(req.user.id, conn.id);
+  const r = await ask({ system: replySystem(req.user.id, brain), messages: [{ role: 'user', content: text }], maxTokens: 3000, effort: 'low', schema: withPlace(REPLY_SCHEMA, brain) });
   aiSpend(req.user.id, cost, 'ai_test', 'Teste no painel', r.usd);
   res.json(r.out);
 }));

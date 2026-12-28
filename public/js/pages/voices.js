@@ -1,8 +1,8 @@
 // Agentes de voz: vozes prontas com IA (ElevenLabs), clonagem de voz (MiniMax) e as vozes da conta.
-import { api, auth, apiUrl } from '../api.js?v=202612281009';
-import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612281009';
-import { locale } from '../i18n.js?v=202612281009';
-import { canUse } from '../plan.js?v=202612281009';
+import { api, auth, apiUrl } from '../api.js?v=202612281042';
+import { icon, esc, toast, modal, confirmDialog, parseDate } from '../ui.js?v=202612281042';
+import { locale } from '../i18n.js?v=202612281042';
+import { canUse } from '../plan.js?v=202612281042';
 
 /**
  * Porcentagem no botão enquanto espera. O servidor não informa o progresso real, então é uma estimativa:
