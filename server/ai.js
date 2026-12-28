@@ -127,7 +127,7 @@ function claudeError(e) {
  * Chamada à IA: a própria (Ollama), se estiver ligada no .env, ou o Claude.
  * Devolve { out, usd }: a resposta e quanto custou (só o administrador da plataforma vê esse valor).
  */
-async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema = null }) {
+async function askOnce({ system, messages, maxTokens = 4000, effort = 'low', schema = null }) {
   if (localAi()) return askLocal({ system, messages, maxTokens, schema });
   const stream = claude().beta.messages.stream({
     model: MODEL,
@@ -145,6 +145,21 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
     return { out: JSON.parse(text), usd };
   } catch {
     throw Object.assign(fail(422, 'A IA devolveu uma resposta incompleta. Tente de novo.'), { usd });
+  }
+}
+
+/** missing(out) diz o que faltou na resposta ('' = nada): faltou, pede mais uma vez. Quem chama trata se faltar de novo. */
+async function ask({ missing, ...o }) {
+  const r = await askOnce(o);
+  const gap = missing?.(r.out);
+  if (!gap) return r;
+  console.warn('[ia] resposta incompleta, pedindo de novo:', gap);
+  try {
+    const again = await askOnce({ ...o, messages: [...o.messages, { role: 'assistant', content: JSON.stringify(r.out) }, { role: 'user', content: `[Aviso do sistema: sua resposta veio incompleta. ${gap} Devolva a resposta inteira de novo, corrigida.]` }] });
+    return { out: again.out, usd: r.usd + again.usd };
+  } catch (e) {
+    console.warn('[ia] segunda tentativa:', e.message);
+    return { out: r.out, usd: r.usd + (e.usd || 0) };
   }
 }
 
@@ -557,6 +572,11 @@ function historyOf(contactId, extra = null) {
   return out;
 }
 
+/** O que faltou na resposta ao cliente. Marcar, remarcar e cancelar têm texto pronto do sistema. */
+const replyGap = (o) =>
+  o.acao === 'perguntar_atendente' && !String(o.duvida || '').trim() ? 'Em "perguntar_atendente", "duvida" precisa ter a pergunta para o atendente.'
+    : ['responder', 'perguntar_atendente', 'transferir'].includes(o.acao) && !String(o.resposta || '').trim() ? '"resposta" precisa ter a mensagem para o cliente.' : '';
+
 async function decide(userId, brain, contactId, extra = null) {
   const messages = historyOf(contactId, extra);
   if (!messages.length || messages[messages.length - 1].role !== 'user') return null; // já foi respondido
@@ -574,7 +594,7 @@ async function decide(userId, brain, contactId, extra = null) {
     if (!a && !calendarOn(userId)) tellOwner(userId, brain, '⚠️ *Google Agenda desconectada*\n\nO Google encerrou o acesso à sua agenda e eu parei de consultar e marcar horários. Abra *Atendente IA* no painel e clique em *Conectar Google Agenda*.').catch((e) => console.warn('[ia] avisar dono:', e.message));
     if (a) (info += agendaPrompt(a, brain, contactBookings(userId, contactId))), (schema = CAL_SCHEMA);
   }
-  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: withPlace(schema, brain) });
+  return ask({ system: replySystem(userId, brain, info), messages, maxTokens: 3000, effort: 'low', schema: withPlace(schema, brain), missing: replyGap });
 }
 
 /** Transcreve os áudios do cliente que ainda não foram respondidos. Devolve true se a última mensagem dele é um áudio. */
@@ -823,8 +843,9 @@ async function replyNow(userId, contactId, extra = null, { answer = false } = {}
   }
   if (text) await sendReply(userId, contact.id, text, replyVoice(userId, brain, contact.id, heardAudio));
   await sendPlace();
-  if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim()) {
-    await openQuestion(userId, contact, String(out.duvida).trim(), brain);
+  if (out.acao === 'perguntar_atendente') {
+    // Sem a pergunta escrita, a dúvida é aberta mesmo assim: o cliente já ouviu "vou confirmar".
+    await openQuestion(userId, contact, String(out.duvida || '').trim() || 'O que respondo para este cliente?', brain);
   } else if (out.acao === 'transferir') {
     await callTeam(userId, contact, brain);
   }
@@ -946,8 +967,8 @@ export async function aiFlowReply(userId, contact, { connectionId = null, instru
   if (text) await sendToContact(userId, contact.id, aiSigned(userId, brain, text), 'ai');
   if (out.enviar_localizacao && placeOf(brain)) await sendPlaceToContact(userId, contact.id, placeOf(brain)).catch((e) => console.warn('[ia] localização:', e.message));
   // Não sabia: a dúvida vai para a equipe (aba Dúvidas). A resposta da equipe vai para o cliente e a IA aprende.
-  if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim() && !contact.is_test) {
-    await openQuestion(userId, contact, String(out.duvida).trim(), brain).catch((e) => console.error('[ia] dúvida no fluxo:', e.message));
+  if (out.acao === 'perguntar_atendente' && !contact.is_test) {
+    await openQuestion(userId, contact, String(out.duvida || '').trim() || 'O que respondo para este cliente?', brain).catch((e) => console.error('[ia] dúvida no fluxo:', e.message));
   }
   return { ok: true, acao: out.acao };
 }
@@ -1161,6 +1182,7 @@ O que fazer:
   - "remarcar": numero = número do compromisso na AGENDA abaixo; o novo inicio (e minutos, se mudar).
   - "cancelar": numero = número do compromisso na AGENDA.
   - "aprovar_remarcacao" / "recusar_remarcacao": resposta do dono a um PEDIDO DE REMARCAÇÃO de cliente (lista abaixo). numero = nº do pedido (se só houver um e ele disser "sim"/"pode", é esse). Em "recusar_remarcacao", texto = o motivo ou o horário alternativo que o dono sugeriu (ou "").
+  - Em "responder_duvida" e "avisar_cliente", texto é OBRIGATÓRIO: é só ele que chega ao cliente (o que você escreve em "resposta" vai só para o dono). O dono ainda não deu a informação: não crie a tarefa, pergunte em "resposta".
   - Campos que a tarefa não usa: 0 ou "".
 - "Marque a reunião com o cliente" sem dia e hora: é "avisar_cliente" pedindo para combinar o horário e marcar (não invente horário).
 - Perguntas sobre a agenda ("o que temos na quinta?", "como está a semana?"): responda em "resposta" usando a AGENDA, sem tarefa. Diga dia, horário e o título de cada compromisso.
@@ -1179,6 +1201,9 @@ ${moves.length ? moves.map((m) => `- pedido ${m.id} · cliente ${m.contact_id} (
 CLIENTES RECENTES (últimos 3 dias):
 ${clients.length ? clients.map((c) => `- cliente ${c.id} · ${nameOf(c)}${c.handoff ? ' · PEDIU ATENDENTE' : ''} · última mensagem: "${String(c.said || '').slice(0, 160)}"`).join('\n') : '- nenhum'}`;
 }
+
+const noText = (t) => ['responder_duvida', 'avisar_cliente'].includes(t.tipo) && !String(t.texto || '').trim();
+const ownerGap = (o) => (o.tarefas?.some(noText) ? 'Há tarefa "responder_duvida" ou "avisar_cliente" com "texto" vazio. Se o dono deu a informação, escreva-a em "texto"; se não deu, tire a tarefa e pergunte em "resposta".' : '');
 
 const ownerTimers = new Map(); // conversa do dono -> espera ele terminar de mandar as mensagens
 
@@ -1228,13 +1253,14 @@ async function ownerRun(userId, contactId) {
   }));
   let r;
   try {
-    r = await ask({ system: ownerSystem(userId, cal, open, clients, moves), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA });
+    r = await ask({ system: ownerSystem(userId, cal, open, clients, moves), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA, missing: ownerGap });
   } catch (e) {
     aiCost(userId, 'ai_owner_fail', 'Falha no assistente do dono', e.usd);
     throw e;
   }
   aiSpend(userId, cost, 'ai_owner', 'Assistente do dono no WhatsApp', r.usd);
-  const tasks = Array.isArray(r.out.tarefas) ? r.out.tarefas : [];
+  const asked = Array.isArray(r.out.tarefas) ? r.out.tarefas : [];
+  const tasks = asked.filter((t) => !noText(t));
   // Agenda primeiro: o recado ao cliente já pode dizer o horário marcado.
   const order = { marcar: 0, remarcar: 0, cancelar: 0, responder_duvida: 1, avisar_cliente: 2 };
   tasks.sort((a, b) => (order[a.tipo] ?? 3) - (order[b.tipo] ?? 3));
@@ -1248,6 +1274,7 @@ async function ownerRun(userId, contactId) {
       done.push(`⚠️ ${e.status ? e.message : 'Não consegui fazer uma das tarefas.'}`);
     }
   }
+  if (tasks.length < asked.length) done.push('⚠️ Essa resposta ainda não foi para o cliente. Segure a mensagem da dúvida aqui na conversa, toque em *Responder* e escreva de novo.');
   const text = [String(r.out.resposta || '').trim(), done.filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
   if (text) await sendToContact(userId, contact.id, text, 'ai');
 }
