@@ -13,6 +13,7 @@ import { recordTagSales } from './sales.js';
 import { requireFeature } from './billing.js';
 import { queueAvatars, AVATAR_DIR } from './avatars.js';
 import { salesFunnelFlows } from './funnelTemplate.js';
+import { handedBack } from './ai.js';
 
 /** Rotas sem login: só a leitura de fluxos compartilhados por link. */
 export const publicRouter = Router();
@@ -115,11 +116,11 @@ api.get('/chats', (req, res) => {
     )
     .all(req.user.id);
   const mine = rows.filter((c) => canSee(req, c));
-  // Robô ligado nesta conversa: tem automação para o número e ninguém da equipe assumiu (robô não pausado).
+  // Há robô para o número desta conversa. Se está pausado ou com a equipe, a tela confere na hora (muda sem recarregar).
   const cover = new Map();
   for (const c of mine) {
     if (!cover.has(c.connection_id)) cover.set(c.connection_id, botCovers(req.user.id, c.connection_id));
-    c.bot_on = !c.bot_paused && !c.in_service && cover.get(c.connection_id);
+    c.bot_on = cover.get(c.connection_id);
   }
   res.json(mine);
   queueAvatars(mine.slice(0, 60)); // fotos de perfil: as conversas mais recentes primeiro
@@ -156,7 +157,7 @@ api.get('/chats/:id/messages', wrap(async (req, res) => {
   const who = db.prepare('SELECT name FROM users WHERE id = ?');
   const events = db.prepare("SELECT * FROM contact_events WHERE contact_id = ? AND kind NOT IN ('transfer_req', 'ai_question') AND created_at >= ? AND created_at < ? ORDER BY id")
     .all(contact.id, from, until).map((e) => ({ ...e, by_name: e.by_user ? who.get(e.by_user)?.name || null : null }));
-  contact.bot_on = !contact.bot_paused && !contact.in_service && botCovers(req.user.id, contact.connection_id);
+  contact.bot_on = botCovers(req.user.id, contact.connection_id);
   res.json({ contact, messages: decorate(list), events, window: contact.is_test ? null : wa.cloudWindow(req.user.id, contact) });
   queueAvatars([contact]);
   wa.watchPresence(req.user.id, [contact], contact).catch(() => {});
@@ -223,6 +224,7 @@ api.post('/chats/:id/service', wrap(async (req, res) => {
   // Ao assumir, a mensagem sai depois de pausar o robô; ao finalizar, antes de devolver a ele.
   if (action === 'finish' && text) await sendToContact(req.user.id, contactId, text, 'manual', { sentBy: req.member.id });
   const c = setService(req.user.id, contactId, action, req.member.id);
+  if (action === 'finish') handedBack(req.user.id, contactId);
   if (action === 'take' && before.assigned_to !== req.member.id) await introduceAgent(req.user.id, contactId, req.member.id);
   if (action === 'take' && text) await sendToContact(req.user.id, contactId, text, 'manual', { sentBy: req.member.id });
   res.json(getContact(req.user.id, contactId) || c);
@@ -677,6 +679,11 @@ api.patch('/contacts/:id', wrap(async (req, res) => {
   }
   if (b.is_lead !== undefined && !!b.is_lead !== !!c.is_lead) updateContact(req.user.id, c, { is_lead: b.is_lead ? 1 : 0 });
   if (paused) resetRun(c.id);
+  // Religou o robô: é o mesmo que devolver a conversa (senão ela segue "em atendimento" e a IA não responde).
+  if (b.bot_paused === false && (c.bot_paused || c.in_service) && b.in_service === undefined) {
+    setService(req.user.id, c.id, 'finish');
+    handedBack(req.user.id, c.id);
+  }
   const updated = getContact(req.user.id, c.id);
   publish(req.user.id, 'contact', { contact: updated });
   res.json(updated);

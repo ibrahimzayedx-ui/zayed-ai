@@ -390,11 +390,20 @@ export function aiHandles(userId, contact) {
   // Sem créditos da IA: o número volta a funcionar como antes (fluxos e equipe).
   const ai = aiState(userId);
   if (!ai.unlimited && ai.credits < platform().ai_reply_cost) return false;
-  // Alguém da equipe respondeu há pouco: deixa a conversa com a pessoa.
+  // Alguém da equipe respondeu há pouco (e não devolveu a conversa depois): deixa a conversa com a pessoa.
   const human = db
-    .prepare(`SELECT 1 FROM messages WHERE contact_id = ? AND direction = 'out' AND source IN ('manual', 'phone') AND created_at > datetime('now', ?) LIMIT 1`)
-    .get(contact.id, `-${HUMAN_QUIET_MIN} minutes`);
+    .prepare(`SELECT 1 FROM messages WHERE contact_id = ? AND id > ? AND direction = 'out' AND source IN ('manual', 'phone') AND created_at > datetime('now', ?) LIMIT 1`)
+    .get(contact.id, contact.handed_back_msg || 0, `-${HUMAN_QUIET_MIN} minutes`);
   return !human;
+}
+
+/** A equipe devolveu a conversa: se o cliente ficou esperando resposta (últimas 24 h), a IA já responde. */
+export function handedBack(userId, contactId) {
+  const c = getContact(userId, contactId);
+  if (!c || ownerBrain(userId, c) || !aiHandles(userId, c)) return;
+  if (db.prepare('SELECT 1 FROM connections WHERE id = ? AND (paused = 1 OR wa_ai = 1)').get(c.connection_id)) return;
+  const last = db.prepare("SELECT direction, created_at > datetime('now', '-1 day') AS recent FROM messages WHERE contact_id = ? AND COALESCE(deleted, 0) = 0 ORDER BY id DESC LIMIT 1").get(c.id);
+  if (last?.direction === 'in' && last.recent) scheduleReply(userId, c.id);
 }
 
 const timers = new Map();

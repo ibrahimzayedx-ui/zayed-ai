@@ -271,6 +271,12 @@ addColumn('messages', 'deleted INTEGER NOT NULL DEFAULT 0');
 addColumn('messages', 'edited INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'archived INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'service_taken INTEGER NOT NULL DEFAULT 0'); // um atendente assumiu a conversa
+// Última mensagem quando a conversa voltou para o robô: o que a equipe escreveu até ali não cala mais a IA.
+addColumn('contacts', 'handed_back_msg INTEGER NOT NULL DEFAULT 0');
+// No banco para valer em todo caminho que devolve a conversa (botão, chave do robô, bloco dos fluxos).
+db.exec(`CREATE TRIGGER IF NOT EXISTS contacts_handed_back AFTER UPDATE OF bot_paused, in_service ON contacts
+  WHEN (OLD.bot_paused = 1 OR OLD.in_service = 1) AND NEW.bot_paused = 0 AND NEW.in_service = 0
+  BEGIN UPDATE contacts SET handed_back_msg = COALESCE((SELECT MAX(id) FROM messages WHERE contact_id = NEW.id), 0) WHERE id = NEW.id; END`);
 addColumn('media', 'hidden INTEGER NOT NULL DEFAULT 0');
 addColumn('flows', 'position INTEGER NOT NULL DEFAULT 0'); // ordem na lista de automações
 addColumn('flow_runs', 'execution_id INTEGER');

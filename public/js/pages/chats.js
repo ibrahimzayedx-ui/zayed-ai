@@ -1,10 +1,10 @@
 // Conversas: chat ao vivo com o WhatsApp (texto, arquivos, voz, respostas prontas e atendimento).
-import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612240613';
-import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612240613';
-import { dispatchFlow } from '../dispatch.js?v=202612240613';
-import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612240613';
-import { openAiReport } from '../aiReport.js?v=202612240613';
-import { canUse, FEATURE_LABEL } from '../plan.js?v=202612240613';
+import { api, auth, apiUrl, url, photoUrl } from '../api.js?v=202612281009';
+import { icon, esc, initials, contactName, formatPhone, timeLabel, clock, dayLabel, toast, modal, tagChips, parseDate, numLabel } from '../ui.js?v=202612281009';
+import { dispatchFlow } from '../dispatch.js?v=202612281009';
+import { openSendPicker, sendReplyFlow, flowSteps, stepLabel } from '../sendPicker.js?v=202612281009';
+import { openAiReport } from '../aiReport.js?v=202612281009';
+import { canUse, FEATURE_LABEL } from '../plan.js?v=202612281009';
 
 const TABS = [
   ['all', 'Todas'],
@@ -1201,8 +1201,8 @@ export default {
         <h3>${esc(contactName(contact))}</h3>
         <div class="phone">${esc(formatPhone(contact.phone))}</div>
         <div class="info-row">
-          <div><div style="font-weight:600">${stageText}</div><div class="small muted">${contact.is_lead ? 'Marcado como lead · ' : ''}Automações ${contact.bot_paused ? 'pausadas' : 'ativas'}</div></div>
-          <label class="switch" title="Robô ativo"><input type="checkbox" id="botToggle" ${contact.bot_paused ? '' : 'checked'} /><span></span></label>
+          <div><div style="font-weight:600">${stageText}</div><div class="small muted">${contact.is_lead ? 'Marcado como lead · ' : ''}Automações ${contact.bot_paused || contact.in_service ? 'pausadas' : 'ativas'}</div></div>
+          <label class="switch" title="Robô ativo"><input type="checkbox" id="botToggle" ${contact.bot_paused || contact.in_service ? '' : 'checked'} /><span></span></label>
         </div>
         <div class="info-row" style="display:block">
           <div class="field"><label for="cName">Nome</label><input class="input" id="cName" value="${esc(contact.name || '')}" placeholder="Nome do contato" /></div>
