@@ -272,6 +272,8 @@ addColumn('messages', 'edited INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'archived INTEGER NOT NULL DEFAULT 0');
 addColumn('contacts', 'service_taken INTEGER NOT NULL DEFAULT 0'); // um atendente assumiu a conversa
 // Última mensagem quando a conversa voltou para o robô: o que a equipe escreveu até ali não cala mais a IA.
+addColumn('contacts', 'imported INTEGER NOT NULL DEFAULT 0'); // veio da agenda do Google: não conta como contato novo nas métricas
+addColumn('users', 'sign_name TEXT'); // nome que o cliente vê nas mensagens (vazio = o nome do perfil)
 addColumn('contacts', 'handed_back_msg INTEGER NOT NULL DEFAULT 0');
 // No banco para valer em todo caminho que devolve a conversa (botão, chave do robô, bloco dos fluxos).
 db.exec(`CREATE TRIGGER IF NOT EXISTS contacts_handed_back AFTER UPDATE OF bot_paused, in_service ON contacts

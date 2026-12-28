@@ -35,8 +35,14 @@ export function getTestContact(userId) {
 export function upsertWaContact(userId, waId, pushName, realPhone = null, connectionId = null) {
   // Procura primeiro pelo endereço do WhatsApp, depois pelo telefone.
   const byWa = db.prepare('SELECT * FROM contacts WHERE user_id = ? AND wa_id = ?').get(userId, waId);
-  const phone = byWa?.phone || realPhone || String(waId).replace(/@.*/, '');
+  let phone = byWa?.phone || realPhone || String(waId).replace(/@.*/, '');
   let c = byWa || db.prepare('SELECT * FROM contacts WHERE user_id = ? AND phone = ?').get(userId, phone);
+  // Contato cadastrado sem conversa ainda (ex.: veio do Google): no Brasil o WhatsApp pode usar o número com ou sem o 9.
+  const m = !c && String(phone).match(/^(55\d{2})(9?)(\d{8})$/);
+  if (m) {
+    c = db.prepare('SELECT * FROM contacts WHERE user_id = ? AND phone = ? AND wa_id IS NULL').get(userId, m[1] + (m[2] ? '' : '9') + m[3]);
+    if (c) phone = c.phone;
+  }
   if (!c) {
     db.prepare('INSERT INTO contacts (user_id, phone, wa_id, name) VALUES (?, ?, ?, ?)').run(
       userId,
@@ -116,8 +122,8 @@ export const signTitle = (t, nome) => (SIGN_TITLES.includes(t) ? t : tituloPeloN
 /** Assinatura: em cima da mensagem do atendente, em negrito, o cliente vê "Consultor Nome:" (ou Consultora / Atendente, como a pessoa escolher). */
 function signed(userId, sentBy, text) {
   if (!sentBy || !getSettings(userId).signature) return text;
-  const u = db.prepare('SELECT name, sign_title FROM users WHERE id = ?').get(sentBy);
-  const name = String(u?.name || '').trim();
+  const u = db.prepare('SELECT name, sign_name, sign_title FROM users WHERE id = ?').get(sentBy);
+  const name = String(u?.sign_name || u?.name || '').trim();
   return name ? `*${signTitle(u.sign_title, name)} ${name}:*\n${text}` : text;
 }
 
@@ -357,7 +363,7 @@ export function autoAssign(userId, contactId) {
 export async function introduceAgent(userId, contactId, memberId) {
   try {
     if (!memberId || !getSettings(userId).intro_photo) return null;
-    const u = db.prepare('SELECT name, sign_title, photo_media FROM users WHERE id = ?').get(memberId);
+    const u = db.prepare('SELECT COALESCE(sign_name, name) AS name, sign_title, photo_media FROM users WHERE id = ?').get(memberId);
     if (!u?.photo_media) return null;
     const first = String(u.name || '').trim();
     return await sendMediaToContact(userId, contactId, u.photo_media, {

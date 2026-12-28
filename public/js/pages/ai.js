@@ -1,7 +1,7 @@
 // Atendente IA: a IA aprende com as conversas de cada número, responde os clientes e pergunta à equipe quando não sabe.
-import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612281042';
-import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612281042';
-import { openAiReport } from '../aiReport.js?v=202612281042';
+import { api, auth, query, apiUrl, BASE, url } from '../api.js?v=202612281053';
+import { icon, esc, toast, timeLabel, modal, contactName } from '../ui.js?v=202612281053';
+import { openAiReport } from '../aiReport.js?v=202612281053';
 
 const isAgent = () => auth.user?.role === 'agent';
 const fmt = (n) => Number(n || 0).toLocaleString('pt-BR');
@@ -14,6 +14,8 @@ export default {
     let tab = agent || query().get('aba') === 'duvidas' ? 'questions' : 'brain';
     let data = null; // { configured, allowed, brains, reply_cost, learn_cost }
     let gcal = null; // { ready, connected, email } da Google Agenda da conta
+    let gcontacts = null; // o mesmo, do Google Contatos
+    let importNow = false; // acabou de autorizar os contatos: já carrega
     // Volta do login com Google.
     const gq = query();
     if (gq.get('gcal')) {
@@ -21,6 +23,12 @@ export default {
       const msg = gq.get('msg');
       history.replaceState(history.state, '', location.href.replace(/([?&])gcal=[^&#]*(&msg=[^&#]*)?&?/, '$1').replace(/[?&](#|$)/, '$1'));
       setTimeout(() => toast(ok ? 'Google Agenda conectada. Agora ligue "A IA consulta e marca horários" no número que vai usar.' : `Não deu para conectar a Google Agenda: ${msg || 'tente de novo.'}`, ok ? undefined : 'error'), 300);
+    }
+    if (gq.get('gcontatos')) {
+      importNow = gq.get('gcontatos') === 'ok';
+      const msg = gq.get('msg');
+      history.replaceState(history.state, '', location.href.replace(/([?&])gcontatos=[^&#]*(&msg=[^&#]*)?&?/, '$1').replace(/[?&](#|$)/, '$1'));
+      if (!importNow) setTimeout(() => toast(`Não deu para conectar o Google Contatos: ${msg || 'tente de novo.'}`, 'error'), 300);
     }
     let cid = Number(query().get('numero')) || null;
     let questions = [];
@@ -235,6 +243,12 @@ export default {
           <div class="field" style="margin:14px 0 0"><label>Seu celular principal com WhatsApp <span style="color:#ef4444">*</span></label>
             <input class="input" id="notify" inputmode="tel" maxlength="20" placeholder="ex.: 5571999999999" value="${esc(b.notify_phone)}" style="max-width:260px" />
             ${(b.notify_phone || '').length < 12 ? `<div class="notice" style="margin-top:8px">${icon('alert')}<span><b>Obrigatório para ligar a IA.</b> Quando ela não souber responder, pergunta direto neste WhatsApp. Você responde por lá (texto, foto, documento ou áudio), a resposta vai para o cliente e a IA aprende.</span></div>` : '<div class="hint">A IA acha este WhatsApp, salva como Administrador e se apresenta por lá. Quando ela não souber responder, pergunta direto nele, pelo próprio número da conversa. É só responder por lá (texto, foto, documento ou áudio): a resposta vai para o cliente e a IA aprende.</div>'}</div>
+          <div class="field" style="margin:14px 0 0"><label for="signTitle">Quando a IA responde, o cliente vê</label>
+            <select class="input" id="signTitle" style="max-width:360px">
+              ${['Consultor', 'Consultora', 'Atendente'].map((t) => `<option value="${t}" ${b.sign_title === t ? 'selected' : ''}>${t} ${esc(b.business)}</option>`).join('')}
+              <option value="" ${b.sign_title ? '' : 'selected'}>Sem assinatura</option>
+            </select>
+            <div class="hint">Aparece em negrito em cima das mensagens de texto da IA. O nome da empresa e o nome do consultor que aparece quando uma pessoa assume a conversa ficam em <a href="/app/configuracoes/perfil" data-link>Configurações › Perfil</a>.</div></div>
           ${(data.voices || []).length ? `<div class="voice-cfg">
             <div class="field" style="margin:0"><label>Como a IA responde</label>
               <select class="input" id="voiceMode">
@@ -255,6 +269,7 @@ export default {
           }[b.voice_mode] || 'Quando o cliente manda áudio, a IA escuta e responde em áudio nesta voz, intercalando com texto para a conversa ficar natural. Respostas longas (tabelas, listas) vão sempre em texto. Usa tokens de voz.'}</div>`
             : `<div class="hint" style="margin-top:14px">${icon('mic')} Clone uma voz em <a href="/app/configuracoes/vozes" data-link>Agentes de voz</a> e a IA passa a responder também em áudio com ela.</div>`}
           ${gcalBlock(b)}
+          ${gcontactsBlock()}
           ${placeBlock(b)}
           <p class="muted small" style="margin:12px 0 0">${b.wa_ai ? 'Ligar aqui desmarca "Outra IA ou atendente responde neste número". ' : ''}Com a IA ligada, ela responde as mensagens deste número. Fluxos continuam disparando pelas palavras-chave, e quando alguém da equipe responde ou assume a conversa, a IA fica quieta.</p>
         </div>
@@ -324,6 +339,8 @@ export default {
         }
       };
       bindGcal(b, saveVoice);
+      bindGcontacts();
+      $('#signTitle').onchange = (e) => saveVoice({ sign_title: e.target.value }, () => (b.sign_title ? `Pronto: a IA assina como ${b.sign_title} ${b.business}.` : 'Pronto: as respostas da IA vão sem assinatura.'))();
       bindPlace(b);
       if ($('#voice')) {
         $('#voice').onchange = (e) => saveVoice({ voice_id: e.target.value }, () => 'Pronto: as respostas em áudio vão nesta voz.')();
@@ -583,22 +600,54 @@ export default {
         </div>
         <div class="hint">${b.cal_on ? 'A IA vê só os horários ocupados (nunca o que é cada compromisso), oferece horários livres dentro do horário de funcionamento do conhecimento e, quando o cliente confirma, marca na agenda. Escreva no conhecimento os dias e horários de atendimento.' : 'Desligado: a IA não consulta nem marca horários neste número.'}</div></div>`;
     }
-    function bindGcal(b, save) {
-      if ($('#gcalOn')) $('#gcalOn').onclick = async (e) => {
+    function gcontactsBlock() {
+      if (!gcontacts) return '';
+      const on = gcontacts.connected;
+      return `<div class="gcal-cfg"><div class="gcal-head">${icon('contact')} <b>Google Contatos</b>${on ? `<span class="muted small">· ${esc(gcontacts.email || 'conectado')}</span><button class="btn btn-sm btn-ghost" type="button" id="gctOff" style="margin-left:auto">Desconectar</button>` : ''}</div>
+        <div class="hint">${on ? 'Os nomes e telefones da sua conta Google vão para Contatos. Adicionou alguém no Google? Clique em Atualizar contatos.' : 'Autorize a sua conta Google e o sistema carrega os nomes e telefones da sua agenda de contatos. Ele só lê: não muda nada no Google e não manda mensagem para ninguém.'}</div>
+        <button class="btn ${on ? '' : 'btn-primary'}" type="button" id="${on ? 'gctSync' : 'gctOn'}" style="margin-top:8px">${on ? `${icon('refresh')} Atualizar contatos` : `${icon('contact')} Conectar Google Contatos`}</button></div>`;
+    }
+    function bindGcontacts() {
+      if ($('#gctOn')) $('#gctOn').onclick = googleLogin('google-contacts');
+      if ($('#gctOff')) $('#gctOff').onclick = async () => {
+        if (!confirm('Desconectar o Google Contatos? Os contatos já carregados continuam em Contatos.')) return;
+        gcontacts = await api('/google-contacts', { method: 'DELETE' }).catch((err) => (toast(err.message, 'error'), gcontacts));
+        render();
+      };
+      const sync = $('#gctSync');
+      if (!sync) return;
+      sync.onclick = async () => {
+        sync.disabled = true;
+        sync.innerHTML = `${icon('hourglass')} Carregando contatos…`;
+        try {
+          const r = await api('/google-contacts/sync', { method: 'POST', body: {} });
+          toast(`${r.added === 1 ? '1 contato novo' : `${fmt(r.added)} contatos novos`}, ${fmt(r.existing + r.named)} já estavam no sistema${r.skipped ? ` e ${fmt(r.skipped)} sem DDD ficaram de fora` : ''}.`);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        sync.disabled = false;
+        sync.innerHTML = `${icon('refresh')} Atualizar contatos`;
+      };
+      if (importNow) { importNow = false; sync.click(); }
+    }
+    /** Botão Conectar da Google Agenda e do Google Contatos. */
+    const googleLogin = (path) => async (e) => {
         // App do Google ainda não cadastrado: o dono da plataforma vai direto para o cadastro.
-        if (!gcal.ready) {
+        if (!gcal?.ready) {
           if (auth.user?.is_super) return (location.href = url('/app/admin?aba=ajustes&google_setup=1'));
-          return toast('A conexão com a Google Agenda ainda não foi liberada nesta plataforma. Fale com o suporte do Zayed AI.', 'error');
+          return toast('A conexão com o Google ainda não foi liberada nesta plataforma. Fale com o suporte do Zayed AI.', 'error');
         }
         e.target.disabled = true;
         try {
-          const { url } = await api('/google-calendar/login', { method: 'POST', body: { redirect_uri: location.origin + BASE + '/google.html', return_to: location.href } });
+          const { url } = await api(`/${path}/login`, { method: 'POST', body: { redirect_uri: location.origin + BASE + '/google.html', return_to: location.href } });
           location.href = url;
         } catch (err) {
           toast(err.message, 'error');
           e.target.disabled = false;
         }
-      };
+    };
+    function bindGcal(b, save) {
+      if ($('#gcalOn')) $('#gcalOn').onclick = googleLogin('google-calendar');
       if ($('#gcalOff')) $('#gcalOff').onclick = async () => {
         if (!confirm('Desconectar a Google Agenda? A IA para de consultar e marcar horários em todos os números.')) return;
         gcal = await api('/google-calendar', { method: 'DELETE' }).catch((err) => (toast(err.message, 'error'), gcal));
@@ -610,9 +659,10 @@ export default {
 
     async function loadBrains() {
       if (agent) return;
-      const [d, bill, g] = await Promise.all([api('/ai/brains'), api('/billing').catch(() => ({})), api('/google-calendar').catch(() => null)]);
+      const [d, bill, g, gc] = await Promise.all([api('/ai/brains'), api('/billing').catch(() => ({})), api('/google-calendar').catch(() => null), api('/google-contacts').catch(() => null)]);
       data = d;
       gcal = g;
+      gcontacts = gc;
       packs = bill.ai_packs || [];
     }
     async function loadQuestions() {

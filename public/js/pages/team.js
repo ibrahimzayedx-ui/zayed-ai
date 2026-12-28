@@ -1,6 +1,6 @@
 // Equipe: quem acessa o painel, com que papel, e os convites esperando resposta.
-import { api, BASE, HASH, photoUrl, uploadPhoto } from '../api.js?v=202612281042';
-import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612281042';
+import { api, BASE, HASH, photoUrl, uploadPhoto } from '../api.js?v=202612281053';
+import { icon, esc, initials, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612281053';
 
 const ROLE = { owner: 'Dono', admin: 'Administrador', agent: 'Atendente' };
 const ROLE_HINT = {
@@ -35,7 +35,8 @@ export default {
               <td><div class="person"><label class="avatar ph-pick" title="${m.photo ? 'Trocar a foto' : 'Enviar foto'}">${esc(initials(m.name))}${m.photo ? `<img class="av-img" src="${photoUrl(m.id, m.photo)}" alt="" />` : ''}<span class="ph-cam">${icon('camera', 'mini')}</span><input type="file" accept="image/*" data-photo hidden /></label><div><b>${esc(m.name)}</b>${m.id === me ? ' <span class="muted small">(você)</span>' : ''}<div class="muted small">${esc(m.email)}</div></div></div></td>
               <td>${m.role === 'owner' ? `<span class="badge badge-green">${ROLE.owner}</span>` : `<select class="input input-sm" data-role style="min-width:140px" ${m.id === me ? 'disabled' : ''}><option value="agent" ${m.role === 'agent' ? 'selected' : ''}>Atendente</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Administrador</option></select>`}
                 ${m.active ? '' : ' <span class="badge badge-red">Desativado</span>'}</td>
-              <td><select class="input input-sm" data-sign style="min-width:130px">${['Consultor', 'Consultora', 'Atendente'].map((t) => `<option ${m.sign_title === t ? 'selected' : ''}>${t}</option>`).join('')}</select></td>
+              <td><select class="input input-sm" data-sign style="min-width:130px">${['Consultor', 'Consultora', 'Atendente'].map((t) => `<option ${m.sign_title === t ? 'selected' : ''}>${t}</option>`).join('')}</select>
+                <input class="input input-sm" data-signname maxlength="60" style="min-width:130px;margin-top:6px" aria-label="Nome que o cliente vê" title="Nome que o cliente vê" placeholder="${esc(m.name)}" value="${esc(m.sign_name)}" /></td>
               <td class="num">${m.open_chats}</td>
               <td class="muted small">${timeLabel(m.created_at)}</td>
               <td style="text-align:right;white-space:nowrap">${m.role === 'owner' || m.id === me ? '' : `
@@ -99,14 +100,14 @@ export default {
         }
         return;
       }
-      const sg = e.target.closest('[data-sign]');
+      const sg = e.target.closest('[data-sign], [data-signname]');
       if (sg) {
         // Como a pessoa assina no WhatsApp (você mesmo: pelo perfil).
         const id = Number(sg.closest('tr').dataset.id);
         try {
-          if (id === data.me) await api('/me', { method: 'PATCH', body: { sign_title: sg.value } });
-          else await api(`/team/${id}`, { method: 'PATCH', body: { sign_title: sg.value } });
-          toast(`Assinatura salva: ${sg.value}.`);
+          const body = { [sg.matches('[data-sign]') ? 'sign_title' : 'sign_name']: sg.value };
+          await api(id === data.me ? '/me' : `/team/${id}`, { method: 'PATCH', body });
+          toast('Assinatura salva.');
         } catch (err) {
           toast(err.message, 'error');
           await load();

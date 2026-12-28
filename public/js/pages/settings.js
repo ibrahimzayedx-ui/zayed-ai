@@ -1,7 +1,7 @@
 // Seções de Configurações: perfil, segurança, horário e fila, dispositivos e meu plano.
-import { api, auth, photoUrl, uploadPhoto } from '../api.js?v=202612281042';
-import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612281042';
-import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612281042';
+import { api, auth, photoUrl, uploadPhoto } from '../api.js?v=202612281053';
+import { icon, esc, toast, confirmDialog, timeLabel } from '../ui.js?v=202612281053';
+import { locale, lang, setLang, LANGS } from '../i18n.js?v=202612281053';
 
 const DAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TZS = [
@@ -45,6 +45,8 @@ export const profile = {
             <button type="button" class="btn btn-sm btn-ghost" id="phDel" hidden>${icon('trash')} Remover</button></div></div></div>
           <p class="hint" style="margin-top:-8px">Sua foto aparece para a equipe no chat e, se a opção estiver ligada em Horário e fila, é enviada ao cliente quando você assume a conversa.</p>
           <div class="field"><label>Nome</label><input class="input" name="name" maxlength="80" /></div>
+          <div class="field"><label>Nome que o cliente vê</label><input class="input" name="sign_name" maxlength="60" placeholder="Seu nome de consultor, ex.: Ana" />
+            <p class="hint">Aparece quando você assume a conversa. Vazio: usa o nome acima.</p></div>
           <div class="field"><label>Assinar mensagens como</label><select class="input" name="sign_title"><option>Consultor</option><option>Consultora</option><option>Atendente</option></select>
             <p class="hint">O cliente vê isso e o seu nome em cima das mensagens que você manda, em negrito. Ex.: <b>Consultora Ana:</b></p></div>
           <div class="field"><label>E-mail de acesso</label><input class="input" name="email" type="email" /></div>
@@ -54,7 +56,7 @@ export const profile = {
         </form>
         ${isAdmin() ? `<form class="card card-pad" id="biz" novalidate>
           <h2>Empresa</h2>
-          <p class="card-sub">Aparece no menu, nos convites da equipe e para quem atende.</p>
+          <p class="card-sub">Aparece no menu, nos convites da equipe e em cima das respostas da IA para o cliente.</p>
           <div class="field"><label>Nome da empresa</label><input class="input" name="business_name" maxlength="80" placeholder="ex.: Doces da Clara" /></div>
           <div class="alert" hidden></div>
           <button class="btn btn-primary" type="submit">${icon('save')} Salvar</button>
@@ -105,6 +107,7 @@ export const profile = {
     const paint = (u) => {
       me.name.value = u.name;
       me.email.value = u.email;
+      me.sign_name.value = u.sign_name || '';
       me.sign_title.value = u.sign_title || 'Consultor';
       $('#av').textContent = u.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
       if (u.photo) $('#av').insertAdjacentHTML('beforeend', `<img class="av-img" src="${photoUrl(u.id, u.photo)}" alt="" />`);
@@ -142,7 +145,7 @@ export const profile = {
       e.preventDefault();
       me.querySelector('.alert').hidden = true;
       try {
-        const body = { name: me.name.value, email: me.email.value, sign_title: me.sign_title.value };
+        const body = { name: me.name.value, email: me.email.value, sign_title: me.sign_title.value, sign_name: me.sign_name.value };
         if (me.current_password.value) body.current_password = me.current_password.value;
         const { user } = await api('/me', { method: 'PATCH', body });
         auth.save({ token: auth.token, user });
@@ -270,7 +273,7 @@ export const service = {
       $('#account').innerHTML = `
         <h2>Atendimento em equipe</h2>
         <p class="card-sub">Vale para todos que atendem nesta conta.</p>
-        ${toggleRow('signature', 'Assinar as mensagens', 'Em cima de cada mensagem da equipe, em negrito, o cliente vê "Consultor" ou "Consultora" e o nome de quem está atendendo, com dois-pontos (ex.: Consultora Ana:). Cada pessoa pode trocar em Equipe ou no Perfil.', s.signature)}
+        ${toggleRow('signature', 'Assinar as mensagens', 'Em cima de cada mensagem da equipe, em negrito, o cliente vê "Consultor" ou "Consultora" e o nome de quem está atendendo (ex.: Consultora Ana:). Cada pessoa pode trocar em Equipe ou no Perfil. Quando é a IA, aparece o nome da empresa. Desligado: ninguém assina, nem a IA.', s.signature)}
         ${toggleRow('intro_photo', 'Apresentar quem vai atender', 'Quando alguém assume a conversa (ou recebe uma transferência), o cliente recebe a foto dessa pessoa com "A partir de agora quem vai te atender é a Consultora Ana". Só para quem tem foto no perfil.', s.intro_photo)}
         ${toggleRow('auto_assign', 'Distribuir a fila automaticamente', 'Quando o robô chama um atendente, a conversa vai para quem recebeu conversa há mais tempo.', s.auto_assign)}
         ${toggleRow('agents_see_all', 'Atendentes veem todas as conversas', 'Desligado: cada atendente vê só as conversas dele e as que estão sem responsável.', s.agents_see_all)}

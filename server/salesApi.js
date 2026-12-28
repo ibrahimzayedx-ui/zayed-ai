@@ -82,7 +82,7 @@ function periodStats(uid, from, to, mod, conn = 0) {
       ...r
     ),
     leads: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND lead_at IS NOT NULL AND ${inRange('lead_at')}${F.contacts}`, uid, ...r),
-    newContacts: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND ${inRange('created_at')}${F.contacts}`, uid, ...r),
+    newContacts: one(`SELECT COUNT(*) FROM contacts WHERE user_id = ? AND is_test = 0 AND imported = 0 AND ${inRange('created_at')}${F.contacts}`, uid, ...r),
     received: one(
       `SELECT COUNT(*) FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.user_id = ? AND c.is_test = 0 AND m.direction = 'in' AND ${inRange('m.created_at')}${F.c}`,
       uid,
@@ -185,7 +185,7 @@ salesRouter.get('/metrics/flows', (req, res) => {
     .all(req.user.id, p.mod, p.from, p.to, conn, conn);
   // Resumo do topo: leads que chegaram no período e conversas em atendimento agora (por número, se escolhido).
   const byConn = 'AND (? = 0 OR connection_id = ?)';
-  const leads = db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE user_id = ? AND is_test = 0 AND date(created_at, ?) BETWEEN ? AND ? ${byConn}`).get(req.user.id, p.mod, p.from, p.to, conn, conn).n;
+  const leads = db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE user_id = ? AND is_test = 0 AND imported = 0 AND date(created_at, ?) BETWEEN ? AND ? ${byConn}`).get(req.user.id, p.mod, p.from, p.to, conn, conn).n;
   const inService = db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE user_id = ? AND is_test = 0 AND in_service = 1 ${byConn}`).get(req.user.id, conn, conn).n;
   res.json({ period: p, flows: rows, summary: { leads, in_service: inService } });
 });

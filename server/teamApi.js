@@ -92,6 +92,8 @@ teamRouter.delete('/products/:id', mainOnly, wrap(async (req, res) => {
 }));
 
 // ---------- equipe ----------
+// Nome que o cliente vê: vai em negrito no WhatsApp, então sem asterisco nem quebra de linha. Vazio = nome do perfil.
+const signName = (v) => String(v ?? '').replace(/[*\s]+/g, ' ').trim().slice(0, 60) || null;
 const memberOut = (u) => ({
   id: u.id,
   name: u.name,
@@ -100,6 +102,7 @@ const memberOut = (u) => ({
   active: !!u.active,
   created_at: u.created_at,
   sign_title: signTitle(u.sign_title, u.name),
+  sign_name: u.sign_name || '',
   photo: u.photo_media || null,
   open_chats: db.prepare('SELECT COUNT(*) AS n FROM contacts WHERE assigned_to = ?').get(u.id).n,
 });
@@ -143,9 +146,10 @@ function ownMember(req) {
 
 teamRouter.patch('/team/:id', adminOnly, wrap(async (req, res) => {
   const m = ownMember(req);
-  if (req.body?.sign_title !== undefined) {
-    // Como a pessoa assina as mensagens (Consultor / Consultora / Atendente).
-    db.prepare('UPDATE users SET sign_title = ? WHERE id = ?').run(signTitle(req.body.sign_title), m.id);
+  if (req.body?.sign_title !== undefined || req.body?.sign_name !== undefined) {
+    // Como a pessoa assina as mensagens (Consultor / Consultora / Atendente e o nome).
+    if (req.body.sign_title !== undefined) db.prepare('UPDATE users SET sign_title = ? WHERE id = ?').run(signTitle(req.body.sign_title), m.id);
+    if (req.body.sign_name !== undefined) db.prepare('UPDATE users SET sign_name = ? WHERE id = ?').run(signName(req.body.sign_name), m.id);
     if (req.body.role === undefined && req.body.active === undefined) return res.json(memberOut(db.prepare('SELECT * FROM users WHERE id = ?').get(m.id)));
   }
   if (m.id === req.member.id) throw fail(400, 'Você não pode mudar o seu próprio acesso.');
@@ -235,7 +239,7 @@ teamRouter.patch('/me', wrap(async (req, res) => {
     hash = await bcrypt.hash(String(b.new_password), 10);
   }
   const title = b.sign_title !== undefined ? signTitle(b.sign_title) : me.sign_title;
-  db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ?, sign_title = ? WHERE id = ?').run(name, email, hash, title, me.id);
+  db.prepare('UPDATE users SET name = ?, email = ?, password_hash = ?, sign_title = ?, sign_name = ? WHERE id = ?').run(name, email, hash, title, b.sign_name !== undefined ? signName(b.sign_name) : me.sign_name, me.id);
   res.json({ user: publicUser(db.prepare('SELECT * FROM users WHERE id = ?').get(me.id), req) });
 }));
 

@@ -1,7 +1,7 @@
 // Administração da plataforma (só a conta dona do Zayed AI): planos, pacotes de tokens, clientes e pagamentos.
-import { api, url, query, apiUrl } from '../api.js?v=202612281042';
-import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612281042';
-import { locale } from '../i18n.js?v=202612281042';
+import { api, url, query, apiUrl } from '../api.js?v=202612281053';
+import { icon, esc, toast, modal, parseDate } from '../ui.js?v=202612281053';
+import { locale } from '../i18n.js?v=202612281053';
 
 const num = (n) => Number(n || 0).toLocaleString(locale());
 const brl = (c) => (c / 100).toLocaleString(locale(), { style: 'currency', currency: 'BRL' });
@@ -320,8 +320,8 @@ export default {
         <div id="googleAppState" class="muted small">Carregando…</div>
         <details class="t17-more"><summary>Como criar o app (uma vez)</summary>
           <ol class="meta-steps">
-            <li>Em <b>console.cloud.google.com</b>, crie um projeto (ex.: Zayed AI) e, em <b>APIs e serviços › Biblioteca</b>, ative a <b>Google Calendar API</b>.</li>
-            <li>Em <b>Tela de consentimento OAuth</b> (Google Auth Platform), escolha <b>Externo</b>, preencha nome, e-mail e logo, e adicione o escopo <b>…/auth/calendar.events</b>.</li>
+            <li>Em <b>console.cloud.google.com</b>, crie um projeto (ex.: Zayed AI) e, em <b>APIs e serviços › Biblioteca</b>, ative a <b>Google Calendar API</b> e a <b>People API</b> (Google Contatos).</li>
+            <li>Em <b>Tela de consentimento OAuth</b> (Google Auth Platform), escolha <b>Externo</b>, preencha nome, e-mail e logo, e adicione os escopos <b>…/auth/calendar.events</b> e <b>…/auth/contacts.readonly</b>.</li>
             <li>Em <b>Credenciais › Criar credenciais › ID do cliente OAuth</b>, tipo <b>Aplicativo da Web</b>. Em <b>URIs de redirecionamento autorizados</b>, cole: <button type="button" class="btn btn-sm" id="googleCopy">${icon('copy', 'mini')} Copiar endereço</button></li>
             <li>Copie o <b>ID do cliente</b> e a <b>Chave secreta do cliente</b> para os campos abaixo.</li>
             <li>Enquanto o app estiver em <b>Teste</b>, só conectam os e-mails que você adicionar como <b>usuários de teste</b> (até 100). Para qualquer cliente conectar, clique em <b>Publicar app</b> e peça a verificação do Google (a agenda é um acesso sensível).</li>

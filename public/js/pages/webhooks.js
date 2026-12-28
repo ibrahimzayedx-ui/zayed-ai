@@ -1,8 +1,8 @@
 // Webhooks de venda: o endereço que o checkout chama, regras por situação, histórico e teste.
-import { api, apiUrl, appSearch } from '../api.js?v=202612281042';
-import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612281042';
-import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612281042';
-import { openMetaAds } from '../metaAds.js?v=202612281042';
+import { api, apiUrl, appSearch } from '../api.js?v=202612281053';
+import { icon, esc, timeLabel, toast, modal, confirmDialog } from '../ui.js?v=202612281053';
+import { ORDER_STATUS, money, sourceLabel } from '../charts.js?v=202612281053';
+import { openMetaAds } from '../metaAds.js?v=202612281053';
 
 const SAMPLE = {
   order_id: 'TESTE-001',

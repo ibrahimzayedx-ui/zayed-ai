@@ -6,11 +6,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { db, MEDIA_DIR } from './db.js';
-import { requireAuth, roleGuard } from './auth.js';
+import { requireAuth, roleGuard, getSettings } from './auth.js';
 import { publish } from './events.js';
 import * as wa from './whatsapp.js';
 import { cnpjContext } from './cnpj.js';
-import { getContact, sendToContact, sendPlaceToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook } from './chat.js';
+import { getContact, sendToContact, sendPlaceToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook, SIGN_TITLES } from './chat.js';
 import { platform, isSuper, payer, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
 import { resolvePoint } from './mapsPoint.js';
@@ -154,7 +154,8 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
 // 'text' (somente texto) ou 'voice' (somente áudio; respostas longas ainda vão em texto).
 // cal_on: a IA consulta e marca horários na Google Agenda da conta; cal_minutes: duração padrão de cada horário.
 // place: localização do estabelecimento em JSON { name, address, lat, lng, url } (vazio = não cadastrada).
-for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60'], ['place', "TEXT NOT NULL DEFAULT ''"]]) {
+// sign_title: como a IA assina (Consultor, Consultora, Atendente) antes do nome da empresa; '' = sem assinatura.
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60'], ['place', "TEXT NOT NULL DEFAULT ''"], ['sign_title', "TEXT NOT NULL DEFAULT 'Consultor'"]]) {
   if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
 }
 
@@ -459,6 +460,12 @@ const CAL_SCHEMA = {
     },
   },
 };
+const businessOf = (userId) => getSettings(userId).business_name || db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || '';
+/** Resposta da IA ao cliente: em cima, em negrito, "Consultora Nome da Empresa:". A pessoa da equipe assina com o nome dela. */
+function aiSigned(userId, brain, text) {
+  const name = businessOf(userId).replace(/[*\s]+/g, ' ').trim();
+  return brain.sign_title && name && getSettings(userId).signature ? `*${brain.sign_title} ${name}:*\n${text}` : text;
+}
 const placeOf = (brain) => (brain?.place ? JSON.parse(brain.place) : null);
 /** Com a localização cadastrada, a IA também decide se manda o mapa. */
 const withPlace = (schema, brain) => (placeOf(brain)
@@ -497,7 +504,7 @@ ${mine.length ? mine.map((m) => `  - código ${m.codigo}: ${m.when} (${m.minutos
 }
 
 function replySystem(userId, brain, extraInfo = '') {
-  const business = db.prepare('SELECT name FROM users WHERE id = ?').get(userId)?.name || 'o negócio';
+  const business = businessOf(userId) || 'o negócio';
   return `Você é o atendente virtual no WhatsApp de ${business}. Você conversa com clientes de verdade.
 
 Como responder:
@@ -626,7 +633,8 @@ async function sendReply(userId, contactId, text, voiceId) {
       console.warn('[ia] responder em áudio:', e.message);
     }
   }
-  await sendToContact(userId, contactId, text, 'ai');
+  const cid = getContact(userId, contactId)?.connection_id;
+  await sendToContact(userId, contactId, cid ? aiSigned(userId, brainRow(userId, cid), text) : text, 'ai');
 }
 
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -654,7 +662,7 @@ export function dropRepeatedName(contact, text, saidBefore = null) {
   const said = saidBefore ?? db
     .prepare("SELECT body FROM messages WHERE contact_id = ? AND direction = 'out' AND source = 'ai' ORDER BY id DESC LIMIT 30")
     .all(contact.id)
-    .some((m) => name.test(m.body || ''));
+    .some((m) => name.test(unsign(m.body)));
   if (!said) return text;
   const n = escRe(first);
   const out = text
@@ -928,7 +936,7 @@ export async function aiFlowReply(userId, contact, { connectionId = null, instru
   const out = r.out;
   aiSpend(userId, cost, 'ai_flow', `Resposta no fluxo para ${contact.name || contact.phone}`, r.usd);
   const text = dropSlang(dropRepeatedName(contact, String(out.resposta || '').trim()));
-  if (text) await sendToContact(userId, contact.id, text, 'ai');
+  if (text) await sendToContact(userId, contact.id, aiSigned(userId, brain, text), 'ai');
   if (out.enviar_localizacao && placeOf(brain)) await sendPlaceToContact(userId, contact.id, placeOf(brain)).catch((e) => console.warn('[ia] localização:', e.message));
   // Não sabia: a dúvida vai para a equipe (aba Dúvidas). A resposta da equipe vai para o cliente e a IA aprende.
   if (out.acao === 'perguntar_atendente' && String(out.duvida || '').trim() && !contact.is_test) {
@@ -1366,7 +1374,7 @@ async function answerQuestion(userId, memberId, id, answer, { silent = false, le
   if (!sent) {
     // A IA não conseguiu escrever (sem créditos, falha, ou não quis responder): a resposta da equipe vai como está.
     console.warn(`[ia] dúvida ${q.id}: IA não respondeu, mandando a resposta da equipe direto ao cliente`);
-    await sendToContact(userId, contact.id, a, 'ai', { sentBy: memberId || null });
+    await sendToContact(userId, contact.id, memberId ? a : aiSigned(userId, brainRow(userId, contact.connection_id), a), 'ai', { sentBy: memberId || null });
   }
 }
 
@@ -1550,7 +1558,7 @@ function brainOut(userId, conn) {
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
-    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60, place: placeOf(b),
+    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60, place: placeOf(b), sign_title: b.sign_title, business: businessOf(userId),
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
     report: (() => {
@@ -1609,6 +1617,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
     db.prepare('UPDATE ai_brains SET cal_on = ? WHERE connection_id = ?').run(body.cal_on ? 1 : 0, conn.id);
   }
   if (body.cal_minutes !== undefined) db.prepare('UPDATE ai_brains SET cal_minutes = ? WHERE connection_id = ?').run(Math.max(5, Math.min(600, Math.round(Number(body.cal_minutes) || 60))), conn.id);
+  if (body.sign_title !== undefined) db.prepare('UPDATE ai_brains SET sign_title = ? WHERE connection_id = ?').run(SIGN_TITLES.includes(body.sign_title) ? body.sign_title : '', conn.id);
   if (body.place !== undefined) {
     let place = '';
     if (body.place) {
