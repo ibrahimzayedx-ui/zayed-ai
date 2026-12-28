@@ -11,6 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { db, MEDIA_DIR } from './db.js';
+import { localStt, transcribeLocal } from './aiLocal.js';
 import { adminOnly } from './auth.js';
 import { platform, isSuper, canSpend, spendTokens, limitsOf, requireFeature, billingState, tokenPrice, zvTarget, zvPull } from './billing.js';
 
@@ -703,7 +704,10 @@ export async function transcribeMedia(userId, md) {
   canSpend(userId, sttTokens(md.size / 2000), 'a transcrição de áudio', { needVoice: false });
   let text;
   let seconds;
-  if (zvOn()) {
+  if (localStt()) {
+    text = await transcribeLocal(fs.readFileSync(file), md.mime);
+    seconds = Math.max(1, Math.round(md.size / 2000));
+  } else if (zvOn()) {
     // Zayed Voz ligado: transcreve no nosso motor (Whisper), sem ElevenLabs.
     if (ZV_FAKE()) text = 'Transcrição de teste: olá, eu queria saber se o produto funciona mesmo e quanto tempo demora para chegar.';
     else {
@@ -744,7 +748,7 @@ export async function transcribeMedia(userId, md) {
   spendTokens(userId, tokens, 'stt', `Transcrição de áudio (${seconds} s)`, { needVoice: false });
   const charged = billingState(userId)?.unlimited ? 0 : tokens;
   db.prepare('INSERT INTO voice_usage (user_id, provider, kind, units, tokens, cost) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(userId, 'eleven', 'stt', seconds, charged, (seconds / 3600) * STT_COST_HOUR);
+    .run(userId, 'eleven', 'stt', seconds, charged, localStt() ? 0 : (seconds / 3600) * STT_COST_HOUR);
   return { text, seconds, tokens: charged };
 }
 

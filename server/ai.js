@@ -13,12 +13,13 @@ import { cnpjContext } from './cnpj.js';
 import { getContact, sendToContact, sendPlaceToContact, sendMediaToContact, upsertWaContact, autoAssign, addContactEvent, setInboundHook, SIGN_TITLES } from './chat.js';
 import { platform, isSuper, payer, planActive, planAllows, requireFeature, planGate, aiState, aiCanSpend, aiSpend, aiCost, aiTrialGrant, aiTrialRead } from './billing.js';
 import { synthesize, transcribeMessage, transcribeMedia, zvWarm, speakable } from './voice.js';
+import { localAi, askLocal } from './aiLocal.js';
 import { resolvePoint } from './mapsPoint.js';
 import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent, checkMove } from './gcal.js';
 
-const MODEL = 'claude-opus-5-5';
+const MODEL = 'claude-haiku-5-5'; // trocou o modelo? Troque também PRICE
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
-const BATCH_CHARS = 60000; // conversas lidas por chamada ao aprender
+const BATCH_CHARS = localAi() ? 25000 : 60000; // conversas lidas por chamada ao aprender
 const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 3000; // espera o cliente terminar de digitar
 // Tempo máximo esperando o motor de voz (desligado ele leva ~1 min para ligar): passou disso, segue sem ele.
 const HEAR_WAIT_MS = Number(process.env.AI_HEAR_WAIT_MS) || 15000; // áudios antigos quando o cliente já escreveu depois
@@ -107,8 +108,8 @@ function claude() {
   return clientCache.client;
 }
 
-// Preço do Claude Opus 5.5 por milhão de tokens (US$): entrada, gravação no cache, leitura do cache e saída.
-const PRICE = { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 };
+// Preço do Claude Haiku 5.5 por milhão de tokens (US$): entrada, gravação no cache, leitura do cache e saída.
+const PRICE = { input: 0.1, cacheWrite: 0.125, cacheRead: 0.01, output: 0.5 }; // pedidos de até 100 mil tokens
 const usdOf = (u = {}) =>
   ((u.input_tokens || 0) * PRICE.input + (u.cache_creation_input_tokens || 0) * PRICE.cacheWrite +
     (u.cache_read_input_tokens || 0) * PRICE.cacheRead + (u.output_tokens || 0) * PRICE.output) / 1e6;
@@ -123,15 +124,14 @@ function claudeError(e) {
 }
 
 /**
- * Chamada ao Claude. Se o Claude recusar, o próprio servidor da Anthropic tenta outro modelo (fallbacks).
+ * Chamada à IA: a própria (Ollama), se estiver ligada no .env, ou o Claude.
  * Devolve { out, usd }: a resposta e quanto custou (só o administrador da plataforma vê esse valor).
  */
 async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema = null }) {
+  if (localAi()) return askLocal({ system, messages, maxTokens, schema });
   const stream = claude().beta.messages.stream({
     model: MODEL,
     max_tokens: maxTokens,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
     system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     messages,
     output_config: { effort, ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
@@ -393,7 +393,7 @@ async function learn(userId, cid, { importHistory = true, report = false } = {})
 }
 
 // ---------- atender os clientes ----------
-const configured = () => !!keyOf();
+const configured = () => localAi() || !!keyOf();
 
 /** A IA deve responder esta conversa? */
 export function aiHandles(userId, contact) {
@@ -1706,7 +1706,7 @@ async function learnOwnerAudio(userId, cid, md, job) {
 aiRouter.post('/ai/brains/:cid/owner-audio', wrap(async (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);
   requireFeature(req.user.id, 'ai_agent');
-  claude();
+  if (!configured()) claude();
   const cur = ownerJobs.get(conn.id);
   if (cur && !['done', 'error'].includes(cur.state)) throw fail(409, 'Ainda estou aprendendo com o seu último áudio. Aguarde terminar.');
   const md = db.prepare('SELECT * FROM media WHERE id = ? AND user_id = ?').get(Number(req.body?.media_id), req.user.id);
@@ -1728,7 +1728,7 @@ aiRouter.get('/ai/brains/:cid/owner-audio', wrap(async (req, res) => {
 aiRouter.post('/ai/brains/:cid/report', wrap(async (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);
   requireFeature(req.user.id, 'ai_agent');
-  claude();
+  if (!configured()) claude();
   if (running.has(conn.id) || reporting.has(conn.id)) throw fail(409, 'A IA já está trabalhando neste número. Aguarde terminar.');
   if (!brainRow(req.user.id, conn.id).knowledge.trim()) throw fail(409, 'A IA ainda não leu as conversas deste número. Vá em Atendente IA e clique em Aprender com as conversas.');
   reporting.add(conn.id);
@@ -1764,7 +1764,7 @@ aiRouter.post('/ai/brains/:cid/learn/cancel', wrap(async (req, res) => {
 aiRouter.post('/ai/brains/:cid/learn', wrap(async (req, res) => {
   const conn = connectionOf(req.user.id, req.params.cid);
   requireFeature(req.user.id, 'ai_agent');
-  claude();
+  if (!configured()) claude();
   if (running.has(conn.id)) throw fail(409, 'Este número já está aprendendo. Aguarde terminar.');
   aiCanSpend(req.user.id, 1);
   const st = aiState(req.user.id);

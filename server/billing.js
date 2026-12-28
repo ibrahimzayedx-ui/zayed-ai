@@ -9,6 +9,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { db } from './db.js';
+import { localAi } from './aiLocal.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const wrap = (fn) => async (req, res) => {
@@ -206,7 +207,7 @@ export function applyAutoPrice() {
   return { token_price: tp, packs: packs.length, clone_cost: clone };
 }
 // IA liberada para venda só quando a chave da Anthropic estiver configurada (até lá: fase de teste).
-const aiReady = () => !!(platform().anthropic_key || process.env.ANTHROPIC_API_KEY);
+const aiReady = () => localAi() || !!(platform().anthropic_key || process.env.ANTHROPIC_API_KEY);
 
 export function platform() {
   const out = { ...PLATFORM_DEFAULTS };
@@ -1228,8 +1229,8 @@ billingRouter.put('/admin/ai-packs/:id', superOnly, wrap(async (req, res) => {
 /** Saldo estimado da Anthropic = valor informado na última recarga menos o custo real registrado desde então.
  *  owed_usd: quanto custariam os créditos que os clientes ainda têm para usar (pela média real por resposta). */
 export function aiBalance(p = platform()) {
-  const avg = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd FROM ai_ledger WHERE kind = 'ai_reply' AND usd > 0").get();
-  const perCredit = avg.n ? avg.usd / avg.n : 0.03;
+  const avg = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(usd), 0) AS usd FROM (SELECT usd FROM ai_ledger WHERE kind = 'ai_reply' AND usd > 0 ORDER BY id DESC LIMIT 100)").get(); // só as últimas: o preço muda quando troca o modelo
+  const perCredit = avg.n ? avg.usd / avg.n : 0.001;
   const credits = db.prepare('SELECT COALESCE(SUM(ai_credits), 0) AS c FROM users WHERE account_id IS NULL AND unlimited = 0 AND ai_credits > 0').get().c;
   const owed = Math.round(credits * perCredit * 100) / 100;
   if (!p.anthropic_balance_at) return { informed: null, owed_usd: owed, owed_credits: credits };
@@ -1240,7 +1241,7 @@ export function aiBalance(p = platform()) {
 const usd = (v) => 'US$ ' + Number(v).toFixed(2).replace('.', ',');
 /** Avisos do saldo da Anthropic (só para o administrador da plataforma). */
 export function aiBalanceAlerts() {
-  if (!aiReady()) return [];
+  if (localAi() || !aiReady()) return []; // na IA própria não há saldo da Anthropic
   const p = platform();
   const b = aiBalance(p);
   const href = '/app/admin?aba=ia';
@@ -1264,8 +1265,8 @@ function aiCostReport(p = platform()) {
   const brl = (usd) => Math.round(usd * p.ai_usd_brl * 100);
   return {
     cost_cents: brl(r.usd), replies: r.replies, sold_cents: sold,
-    // Média real por resposta; sem uso ainda, a estimativa (~US$ 0,03 por resposta com o Claude Opus 5.5).
-    per_reply_cents: r.replies ? brl(r.reply_usd / r.replies) : brl(0.03), estimated: !r.replies,
+    // Média real por resposta; sem uso ainda, a estimativa (~US$ 0,001 por resposta com o Claude Haiku 5.5).
+    per_reply_cents: r.replies ? brl(r.reply_usd / r.replies) : brl(0.001), estimated: !r.replies,
   };
 }
 
