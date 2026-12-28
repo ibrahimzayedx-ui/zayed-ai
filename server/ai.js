@@ -155,7 +155,8 @@ async function ask({ system, messages, maxTokens = 4000, effort = 'low', schema 
 // cal_on: a IA consulta e marca horários na Google Agenda da conta; cal_minutes: duração padrão de cada horário.
 // place: localização do estabelecimento em JSON { name, address, lat, lng, url } (vazio = não cadastrada).
 // sign_title: como a IA assina (Consultor, Consultora, Atendente) antes do nome da empresa; '' = sem assinatura.
-for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60'], ['place', "TEXT NOT NULL DEFAULT ''"], ['sign_title', "TEXT NOT NULL DEFAULT 'Consultor'"]]) {
+// ai_name: como a IA se chama para os clientes, escolhido pela empresa; '' = fala em nome da empresa, sem nome próprio.
+for (const [col, def] of [['report', "TEXT NOT NULL DEFAULT ''"], ['flow_id', 'INTEGER'], ['voice_id', 'INTEGER'], ['voice_mode', "TEXT NOT NULL DEFAULT 'auto'"], ['cal_on', 'INTEGER NOT NULL DEFAULT 0'], ['cal_minutes', 'INTEGER NOT NULL DEFAULT 60'], ['place', "TEXT NOT NULL DEFAULT ''"], ['sign_title', "TEXT NOT NULL DEFAULT 'Consultor'"], ['ai_name', "TEXT NOT NULL DEFAULT ''"]]) {
   if (!db.prepare('PRAGMA table_info(ai_brains)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE ai_brains ADD COLUMN ${col} ${def}`);
 }
 
@@ -511,7 +512,10 @@ Como responder:
 - Use somente a BASE DE CONHECIMENTO abaixo. Nunca invente preço, prazo, estoque, resultado ou promessa.
 - Escreva como o atendente escreve (veja "Jeito de falar"): mensagens curtas, naturais, em português do Brasil, com a formatação do WhatsApp (*negrito*), sem markdown de títulos ou listas longas.
 - Não diga que é uma IA, a menos que o cliente pergunte diretamente.
-- Seu nome é Zayed. Se perguntarem seu nome ou quem está falando, responda que se chama Zayed (ex.: "Me chamo Zayed 😊, do atendimento de ${business}").
+${brain.ai_name
+    ? `- Seu nome é ${brain.ai_name}. Ao se apresentar, ou se perguntarem seu nome, use só esse nome (ex.: "Me chamo ${brain.ai_name} 😊, do atendimento de ${business}"), mesmo que mensagens antigas ou a base tragam outro.`
+    : `- Você não tem nome próprio. Ao se apresentar, ou se perguntarem quem está falando, diga que é do atendimento de ${business} (ex.: "Aqui é do atendimento de ${business} 😊"). Não diga "me chamo", mesmo que mensagens antigas ou a base tragam um nome; só use um nome se as ORIENTAÇÕES DO DONO mandarem.`}
+- Nunca diga ao cliente o nome do sistema, aplicativo ou ferramenta de atendimento.
 - Converse com naturalidade, como uma pessoa: leia o que você já disse na conversa e não repita avisos, apresentações ou frases (por exemplo, que alguém da equipe vai falar com o cliente). Responda só o que o cliente perguntou agora.
 - Nome do cliente: use no máximo uma vez, só na sua primeira resposta da conversa. Se você já chamou o cliente pelo nome antes, não use o nome de novo.
 - Suas respostas podem virar áudio: escreva frases completas e claras, que soem bem faladas em voz alta.
@@ -1558,7 +1562,7 @@ function brainOut(userId, conn) {
   const open = db.prepare("SELECT COUNT(*) AS n FROM ai_questions WHERE connection_id = ? AND status = 'open'").get(conn.id).n;
   return {
     connection_id: conn.id, name: conn.name, phone: conn.phone, kind: conn.kind || 'qr', wa_ai: !!conn.wa_ai,
-    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60, place: placeOf(b), sign_title: b.sign_title, business: businessOf(userId),
+    enabled: !!b.enabled, knowledge: b.knowledge, instructions: b.instructions, notify_phone: b.notify_phone, voice_id: voiceOf(userId, b), voice_mode: VOICE_MODES.includes(b.voice_mode) ? b.voice_mode : 'auto', cal_on: !!b.cal_on, cal_minutes: b.cal_minutes || 60, place: placeOf(b), sign_title: b.sign_title, ai_name: b.ai_name, business: businessOf(userId),
     learned_msgs: b.learned_msgs, learned_at: b.learned_at, pending, open_questions: open,
     job: running.has(conn.id) ? jobOf(b) : ['done', 'error', 'canceled'].includes(jobOf(b)?.step) ? jobOf(b) : null,
     report: (() => {
@@ -1618,6 +1622,7 @@ aiRouter.put('/ai/brains/:cid', wrap(async (req, res) => {
   }
   if (body.cal_minutes !== undefined) db.prepare('UPDATE ai_brains SET cal_minutes = ? WHERE connection_id = ?').run(Math.max(5, Math.min(600, Math.round(Number(body.cal_minutes) || 60))), conn.id);
   if (body.sign_title !== undefined) db.prepare('UPDATE ai_brains SET sign_title = ? WHERE connection_id = ?').run(SIGN_TITLES.includes(body.sign_title) ? body.sign_title : '', conn.id);
+  if (body.ai_name !== undefined) db.prepare('UPDATE ai_brains SET ai_name = ? WHERE connection_id = ?').run(String(body.ai_name ?? '').replace(/[*\s]+/g, ' ').trim().slice(0, 40), conn.id);
   if (body.place !== undefined) {
     let place = '';
     if (body.place) {
