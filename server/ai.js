@@ -18,6 +18,7 @@ import { resolvePoint } from './mapsPoint.js';
 import { calendarOn, agendaText, bookEvent, contactBookings, moveEvent, cancelEvent, ownerAgenda, ownerMoveEvent, ownerCancelEvent, checkMove } from './gcal.js';
 
 const MODEL = 'claude-haiku-5-5'; // trocou o modelo? Troque também PRICE
+const OWNER_MODEL = 'claude-opus-5-5'; // conversa com o dono: poucas mensagens, e o Haiku deixava tarefas sem texto
 const MAX_KNOWLEDGE = 40000; // caracteres do conhecimento de um número
 const BATCH_CHARS = localAi() ? 25000 : 60000; // conversas lidas por chamada ao aprender
 const DEBOUNCE_MS = Number(process.env.AI_DEBOUNCE_MS) || 3000; // espera o cliente terminar de digitar
@@ -108,11 +109,14 @@ function claude() {
   return clientCache.client;
 }
 
-// Preço do Claude Haiku 5.5 por milhão de tokens (US$): entrada, gravação no cache, leitura do cache e saída.
-const PRICE = { input: 0.1, cacheWrite: 0.125, cacheRead: 0.01, output: 0.5 }; // pedidos de até 100 mil tokens
-const usdOf = (u = {}) =>
-  ((u.input_tokens || 0) * PRICE.input + (u.cache_creation_input_tokens || 0) * PRICE.cacheWrite +
-    (u.cache_read_input_tokens || 0) * PRICE.cacheRead + (u.output_tokens || 0) * PRICE.output) / 1e6;
+// Preço por milhão de tokens (US$): entrada, gravação no cache, leitura do cache e saída.
+const PRICE = {
+  [MODEL]: { input: 0.1, cacheWrite: 0.125, cacheRead: 0.01, output: 0.5 }, // pedidos de até 100 mil tokens
+  [OWNER_MODEL]: { input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 },
+};
+const usdOf = (u = {}, p = PRICE[MODEL]) =>
+  ((u.input_tokens || 0) * p.input + (u.cache_creation_input_tokens || 0) * p.cacheWrite +
+    (u.cache_read_input_tokens || 0) * p.cacheRead + (u.output_tokens || 0) * p.output) / 1e6;
 
 /** Erro do Claude em português. O original (em inglês) fica só no registro do servidor. */
 function claudeError(e) {
@@ -127,17 +131,17 @@ function claudeError(e) {
  * Chamada à IA: a própria (Ollama), se estiver ligada no .env, ou o Claude.
  * Devolve { out, usd }: a resposta e quanto custou (só o administrador da plataforma vê esse valor).
  */
-async function askOnce({ system, messages, maxTokens = 4000, effort = 'low', schema = null }) {
+async function askOnce({ system, messages, maxTokens = 4000, effort = 'low', schema = null, model = MODEL }) {
   if (localAi()) return askLocal({ system, messages, maxTokens, schema });
   const stream = claude().beta.messages.stream({
-    model: MODEL,
+    model,
     max_tokens: maxTokens,
     system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }],
     messages,
     output_config: { effort, ...(schema ? { format: { type: 'json_schema', schema } } : {}) },
   });
   const msg = await stream.finalMessage().catch((e) => { throw claudeError(e); });
-  const usd = usdOf(msg.usage);
+  const usd = usdOf(msg.usage, PRICE[model]);
   if (msg.stop_reason === 'refusal') throw Object.assign(fail(422, 'A IA não quis responder esta mensagem.'), { usd });
   const text = msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
   if (!schema) return { out: text, usd };
@@ -1253,7 +1257,7 @@ async function ownerRun(userId, contactId) {
   }));
   let r;
   try {
-    r = await ask({ system: ownerSystem(userId, cal, open, clients, moves), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA, missing: ownerGap });
+    r = await ask({ system: ownerSystem(userId, cal, open, clients, moves), messages, maxTokens: 3000, effort: 'low', schema: OWNER_SCHEMA, missing: ownerGap, model: OWNER_MODEL });
   } catch (e) {
     aiCost(userId, 'ai_owner_fail', 'Falha no assistente do dono', e.usd);
     throw e;
